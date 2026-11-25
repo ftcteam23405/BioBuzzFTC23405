@@ -59,7 +59,7 @@ public class Teleop extends OpMode {
         joinedTelemetry.addData("Follower Pose", robot.follower.pose().toString());
         joinedTelemetry.addLine("Gamepad 1 back: reset pose to (70.5, 72, 0)");
         joinedTelemetry.update();
-        robot.turret.setAimSource(Turret.AimSource.ODOMETRY);
+        robot.turret.setAimSource(Turret.AimSource.FUSED); // pedro + limelight through GoalAngleFilter
     }
 
     @Override

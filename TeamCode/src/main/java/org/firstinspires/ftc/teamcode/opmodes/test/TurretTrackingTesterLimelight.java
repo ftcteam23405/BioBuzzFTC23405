@@ -27,22 +27,22 @@ import java.util.Locale;
 // pedro isn't used for aiming or feedforward, it's only read for the AIM ERROR (pedro) line
 // sticks = field-centric drive   start = reset heading   dpad up = set pose to startX/Y/Heading
 // a = tracking on/off   b = center turret   x = reset stats
-// init: back = resync turret (point the shooter forward first)
+// init: back = set the turret estimate to 0 (point the shooter forward first)
 //
 // AIM ERROR (LL) = tx - cameraYawOffset, how far the shooter is off the goal according to the limelight
 // graph LL Goal Angle, Target Angle and Turret Angle in Panels/Dashboard
 //
-// HOW TO TEST (run TurretTester first so the encoder and limits are set up):
+// HOW TO TEST (run TurretSyncTuner, TurretZeroTuner and TurretTuner first):
 // 1. Set blue to your alliance BEFORE init. Point the robot roughly at the goal so the tags are in view.
 //    Sign check before tracking: turn the turret by hand so the goal is on the RIGHT of the camera's view.
 //    LL goal tx must go POSITIVE. If it goes negative, the turret will run away from the tag: flip
 //    Limelight.txReversed (or fix the orientation in the limelight UI)
 // 2. Press a. AIM ERROR (LL) should settle near 0 and stay there while sitting still.
-//    If it settles off by a constant, that's cameraYawOffset. If it oscillates, the PID is chasing
-//    the ~20Hz frame steps: lower kP or check LL frames Hz.
-// 3. Turn slowly. It should follow, but lag behind (no kV feedforward here) and catch up each frame.
+//    If it settles off by a constant, that's cameraYawOffset. If it oscillates, the turret is chasing
+//    the ~20Hz frame steps: check LL frames Hz.
+// 3. Turn slowly. It should follow, but lag behind (no leadTime here) and catch up each frame.
 //    This lag is what pedro fixes in the fused tracking tester.
-// 4. Turn faster. Once Turret speed passes the LL cutoff the frames are ignored and the turret freezes,
+// 4. Turn faster. Once Turret command speed passes the LL cutoff the frames are ignored and the turret freezes,
 //    so it can fall off the goal. That's expected, raise Turret.maxCorrectionSpeed only if the frames look clean.
 // 5. Cover the limelight. The turret should hold still at its last target (not drift or snap).
 // no spin test here: the goal goes behind the robot with no tag in view, so it can't wrap
@@ -74,13 +74,13 @@ public class TurretTrackingTesterLimelight extends OpMode {
 
     @Override
     public void init_loop() {
-        if (gamepad1.backWasPressed()) robot.turret.resync();
+        if (gamepad1.backWasPressed()) robot.turret.setEstimate(0);
 
         robot.periodic();
         joinedTelemetry.addData("Aim source", robot.turret.getAimSource());
         joinedTelemetry.addData("Alliance", robot.alliance);
         joinedTelemetry.addData("Turret Angle", robot.turret.getAngle());
-        joinedTelemetry.addLine("back to resync if the shooter faces forward and Turret Angle isn't ~0");
+        joinedTelemetry.addLine("back if the shooter faces forward and Turret Angle isn't ~0");
         joinedTelemetry.addLine("a after start to begin tracking");
         joinedTelemetry.update();
     }
@@ -122,7 +122,7 @@ public class TurretTrackingTesterLimelight extends OpMode {
         }
 
         Turret turret = robot.turret;
-        if (!turret.isTracking() || turret.isClamped() || Math.abs(turret.getError()) >= Turret.wrapError) return;
+        if (!turret.isTracking() || turret.isClamped() || Math.abs(turret.getError()) >= 30) return;
         double error = aimError();
         if (!Double.isNaN(error)) maxAimError = Math.max(maxAimError, Math.abs(error));
     }
@@ -149,8 +149,8 @@ public class TurretTrackingTesterLimelight extends OpMode {
         t.addData("LL Goal Angle", turret.getLimelightAngle());
         t.addData("Target Angle", turret.getTargetDegrees());
         t.addData("Turret Angle", turret.getAngle());
-        t.addData("Error (deg)", Turret.ticksToDegrees(turret.getError()));
-        t.addData("Power", turret.getPower());
+        t.addData("Error (deg)", (turret.getError()));
+        t.addData("Servo 1 pos", turret.getServo1Pos());
         t.addLine();
 
         t.addData("Mode", !turret.isEnabled() ? "OFF" : turret.isTracking() ? "TRACKING" : "HOLDING");
@@ -172,8 +172,8 @@ public class TurretTrackingTesterLimelight extends OpMode {
         t.addData("LL frames", String.format(Locale.US, "%d  (%.0f Hz, must be < 40 / not the loop rate)", robot.limelight.getTagFrames(), frameHz));
         t.addData("LL latency", String.format(Locale.US, "%.0f ms  (turret moved %.2f deg since, compensated)",
                 robot.limelight.getFrameLatencyMs(), turret.getLatencyCompensation()));
-        t.addData("Turret speed", String.format(Locale.US, "%.0f deg/s  (LL ignored above %.0f)",
-                Turret.ticksToDegrees(Math.abs(turret.getVelocity())), Turret.ticksToDegrees(Turret.maxCorrectionSpeed)));
+        t.addData("Turret command speed", String.format(Locale.US, "%.0f deg/s  (LL ignored above %.0f)",
+                Math.abs(turret.getCommandRate()), Turret.maxCorrectionSpeed));
         t.addLine();
 
         t.addData("Pose", String.format(Locale.US, "x %.1f  y %.1f  h %.1f deg",

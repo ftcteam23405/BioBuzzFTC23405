@@ -16,6 +16,8 @@ import com.qualcomm.robotcore.util.Range;
 
 import java.util.List;
 
+import org.firstinspires.ftc.teamcode.commandbase.util.GoalDistanceFilter;
+
 import smile.interpolation.Interpolation;
 import smile.interpolation.LinearInterpolation;
 
@@ -63,8 +65,13 @@ public class Shooter {
     private double openLoopPower = Double.NaN; // not NaN = fixed power, no PID (for tuning the feedforward)
     private double power = 0;
 
-    // pinpoint (pedro) distance to the closest goal from the last update
+    // pedro pose + limelight = filtered ground distance
+    private final GoalDistanceFilter distanceFilter = new GoalDistanceFilter();
     private double goalDistance = 0;
+
+    // raw readings from the last update, for telemetry
+    private double odometryDistance = 0;
+    private double limelightDistance = Double.NaN;
 
     public Shooter(HardwareMap hardwareMap) {
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter");
@@ -162,14 +169,36 @@ public class Shooter {
     }
 
 
-    // target vel from the pinpoint distance to the closest goal
+    // target vel from the pinpoint distance only (no limelight reading, the filter just follows pedro)
     public void setVelocityFromDistance(Pose robot) {
-        setVelocityFromDistance(robot, closestGoal(robot));
+        setVelocityFromDistance(robot, closestGoal(robot), Double.NaN);
     }
 
-    // target vel from the pinpoint distance to this goal
     public void setVelocityFromDistance(Pose robot, Pose goal) {
-        goalDistance = robot.distance(goal);
+        setVelocityFromDistance(robot, goal, Double.NaN);
+    }
+
+    // do not pass distanceToGoal() here, it has to be NaN except on a new frame
+    public void setVelocityFromDistance(Pose robot, double limelightDistance) {
+        setVelocityFromDistance(robot, closestGoal(robot), limelightDistance);
+    }
+
+    // limelightDistance must come from that goal's tags, see Limelight.freshDistanceToGoal(int[])
+    public void setVelocityFromDistance(Pose robot, Pose goal, double limelightDistance) {
+        odometryDistance = robot.distance(goal);
+        if (!Double.isNaN(limelightDistance)) this.limelightDistance = limelightDistance;
+
+        // pedro dx moves the estimate, the limelight pulls it back when a tag is visible
+        goalDistance = distanceFilter.update(robot, goal, limelightDistance);
+        targetVelocity = velocityFor(goalDistance);
+    }
+
+    // target vel from ll distance only (no pedro), still filtered
+    public void setVelocityFromDistance(double distance) {
+        if (Double.isNaN(distance)) return; // keep the last target instead of spinning at garbage
+
+        this.limelightDistance = distance;
+        goalDistance = distanceFilter.update(distance);
         targetVelocity = velocityFor(goalDistance);
     }
 
@@ -198,8 +227,41 @@ public class Shooter {
         return toAudience < toFar ? audienceGoal : farGoal;
     }
 
+    // call after follower.setPose() mid-match, or the filter reads the jump as motion
+    public void resetFilter() {
+        distanceFilter.reset();
+        goalDistance = 0;
+        odometryDistance = 0;
+        limelightDistance = Double.NaN;
+    }
+
+    // how much the distance (inches) changed from pedro on last update
+    public double getFilterDx() {
+        return distanceFilter.getDx();
+    }
+
+    // ll readings ignored in a row for being too far from the prediction
+    public int getFilterRejects() {
+        return distanceFilter.getRejects();
+    }
+
+    // ll frames the filter has actually blended in
+    public int getFilterCorrections() {
+        return distanceFilter.getCorrections();
+    }
+
+    // filtered distance, inches
     public double getGoalDistance() {
         return goalDistance;
+    }
+
+    public double getOdometryDistance() {
+        return odometryDistance;
+    }
+
+    // last limelight reading the filter was given, NaN if it hasn't had one yet
+    public double getLimelightDistance() {
+        return limelightDistance;
     }
 
     // spins up and keeps adjusting velocity to the distance from the goal
