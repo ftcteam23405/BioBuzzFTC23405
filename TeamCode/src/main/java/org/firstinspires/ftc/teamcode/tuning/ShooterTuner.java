@@ -125,6 +125,8 @@ public class ShooterTuner extends OpMode {
         telemetry.addData("Manual velocity", "%.0f ticks/s (%.0f rpm)", manualVelocity, toRpm(manualVelocity));
         telemetry.addData("Target velocity", "%.0f ticks/s (%.0f rpm)", shooter.getTargetVelocity(), toRpm(shooter.getTargetVelocity()));
         telemetry.addData("Actual velocity", "%.0f ticks/s (%.0f rpm)", shooter.getVelocity(), toRpm(shooter.getVelocity()));
+        telemetry.addData("shooter velocity", "%.0f ticks/s", shooter.getVelocity1());
+        telemetry.addData("shooter2 velocity", "%.0f ticks/s", shooter.getVelocity2());
         telemetry.addData("At target", shooter.atTarget());
         telemetry.addData("Current table says", "%.0f ticks/s", Shooter.velocityFor(distance));
         telemetry.addLine();

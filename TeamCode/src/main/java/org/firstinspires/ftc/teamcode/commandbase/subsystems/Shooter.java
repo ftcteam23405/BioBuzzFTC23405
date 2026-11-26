@@ -127,6 +127,15 @@ public class Shooter {
         return shooterMotor.getVelocity();
     }
 
+
+    public double getVelocity1() {
+        return shooterMotor.getVelocity();
+    }
+
+    public double getVelocity2() {
+        return shooterMotor2.getVelocity();
+    }
+
     public boolean atTarget() {
         return (targetVelocity > 0) && Math.abs(targetVelocity - getVelocity()) < tolerance;
     }
