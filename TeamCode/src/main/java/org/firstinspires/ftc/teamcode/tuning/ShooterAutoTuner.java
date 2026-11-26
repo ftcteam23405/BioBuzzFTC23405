@@ -295,8 +295,8 @@ public class ShooterAutoTuner extends OpMode {
 
         double settledVelocity = mean(t - STEADY_WINDOW, t);
         if (settledVelocity < -100) {
-            fail("velocity reads negative at positive power, the encoder in sTop's port is counting backwards "
-                    + "(is it plugged into the right motor?)");
+            fail("velocity reads negative at positive power, the encoder in the \"shooter\" port is counting backwards "
+                    + "(is it plugged into the right motor? are shooter and shooter2 directions set so they spin together?)");
             return;
         }
         endTestLog();

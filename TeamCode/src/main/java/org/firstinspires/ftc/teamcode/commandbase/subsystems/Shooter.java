@@ -48,6 +48,7 @@ public class Shooter {
     private static final Interpolation velocityTable = new LinearInterpolation(DISTANCES, VELOCITIES);
 
     private final DcMotorEx shooterMotor;
+    private final DcMotorEx shooterMotor2;
 
     private Servo hood;
 
@@ -75,13 +76,17 @@ public class Shooter {
 
     public Shooter(HardwareMap hardwareMap) {
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter");
+        shooterMotor2 = hardwareMap.get(DcMotorEx.class, "shooter2");
         voltageSensors = hardwareMap.getAll(VoltageSensor.class);
 
-        hood = hardwareMap.get(Servo.class, "llServo");
+        hood = hardwareMap.get(Servo.class, "hoodServo");
         shooterMotor.setDirection(DcMotorSimple.Direction.FORWARD);
+        shooterMotor2.setDirection(DcMotorSimple.Direction.REVERSE);
 
         shooterMotor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        shooterMotor2.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         shooterMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        shooterMotor2.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
 
         stop();
     }
@@ -162,6 +167,7 @@ public class Shooter {
     private void setPower(double power) {
         this.power = power;
         shooterMotor.setPower(power);
+        shooterMotor2.setPower(power);
     }
 
     public double getPower() {
