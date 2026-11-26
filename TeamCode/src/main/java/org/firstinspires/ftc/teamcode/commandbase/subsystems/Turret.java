@@ -42,7 +42,7 @@ public class Turret {
 
     // calibration
     public static double forwardPos = 0.5;        // servo 1 pos with the shooter facing forward (TurretZeroTuner)
-    public static boolean servo2Mirrored = true;  // servos face each other: servo 2 = 1 - servo 1 + offset
+    public static boolean servo2Mirrored = false;  // servos face each other: servo 2 = 1 - servo 1 + offset
     public static double servo2Offset = 0;        // servo 2 trim so it matches servo 1 (TurretSyncTuner)
 
     // limits and wrap, all servo 1 positions
