@@ -88,14 +88,20 @@ public class Teleop extends OpMode {
         }
         else if (gamepad1.left_trigger_pressed) {
             robot.intake.intakeReverse();
+            robot.transfer.transferReverse();
+        }
+        else if (gamepad1.left_bumper) {
+            robot.transfer.transferOn();
         }
         else {
             robot.intake.intakeOff();
+            robot.transfer.transferOff();
         }
 
         if (gamepad1.rightBumperWasReleased()) {
             robot.latch.close();
             robot.intake.intakeOff();
+            robot.transfer.transferOff();
         }
 
         if (gamepad1.right_bumper) {
@@ -175,7 +181,7 @@ public class Teleop extends OpMode {
         joinedTelemetry.addData("Follower Pose", robot.follower.pose().toString());
         joinedTelemetry.addLine();
 
-        joinedTelemetry.addData("Intake full", robot.intake.isFull());
+        joinedTelemetry.addData("Transfer full", robot.transfer.isFull());
         joinedTelemetry.addLine();
 
         joinedTelemetry.addData("Turret Position (deg)", robot.turret.getAngle());

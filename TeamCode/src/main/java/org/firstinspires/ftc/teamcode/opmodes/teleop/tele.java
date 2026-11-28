@@ -42,11 +42,11 @@ public class tele extends OpMode {
 
         if (gamepad1.left_trigger_pressed) {
             intakeMotor.setPower(1);
-            light.toIntakeFullColor();
+            light.toFull();
         }
         else if (gamepad1.right_trigger_pressed) {
             intakeMotor.setPower(-1);
-            light.intakeNotFull();
+            light.NotFull();
         }
         else {
             intakeMotor.setPower(0);

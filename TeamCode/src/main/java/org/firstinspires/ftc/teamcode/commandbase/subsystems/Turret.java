@@ -32,7 +32,7 @@ import java.util.function.LongSupplier;
 public class Turret {
 
     // hardware
-    public static String servo1Name = "turretServo1", servo2Name = "turretServo2";
+    public static String servo1Name = "turret1", servo2Name = "turret2";
     public static double pwmLow = 500, pwmHigh = 2500; // us. Axon and goBILDA servos use the full 500-2500
 
     // geometry

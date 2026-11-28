@@ -19,8 +19,8 @@ public class FlowerIntake {
     private boolean isDown = false;
 
     public FlowerIntake(HardwareMap hardwareMap) {
-        rightFlowerServo = hardwareMap.get(Servo.class, "rightFlowerServo");
-        leftFlowerServo = hardwareMap.get(Servo.class, "leftFlowerServo");
+        rightFlowerServo = hardwareMap.get(Servo.class, "rightFlower");
+        leftFlowerServo = hardwareMap.get(Servo.class, "leftFlower");
     }
 
     public void setPos(double pos) {

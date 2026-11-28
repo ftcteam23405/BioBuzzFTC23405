@@ -75,11 +75,11 @@ public class Shooter {
     private double limelightDistance = Double.NaN;
 
     public Shooter(HardwareMap hardwareMap) {
-        shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter");
+        shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter1");
         shooterMotor2 = hardwareMap.get(DcMotorEx.class, "shooter2");
         voltageSensors = hardwareMap.getAll(VoltageSensor.class);
 
-        hood = hardwareMap.get(Servo.class, "hoodServo");
+        hood = hardwareMap.get(Servo.class, "hood");
         shooterMotor.setDirection(DcMotorSimple.Direction.FORWARD);
         shooterMotor2.setDirection(DcMotorSimple.Direction.REVERSE);
 

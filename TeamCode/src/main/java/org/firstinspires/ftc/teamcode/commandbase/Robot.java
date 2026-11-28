@@ -1,9 +1,6 @@
 package org.firstinspires.ftc.teamcode.commandbase;
 
-import static com.pedropathing.ivy.groups.Groups.*;
-
 import com.pedropathing.follower.Follower;
-import com.pedropathing.ivy.CommandBuilder;
 import com.pedropathing.math.Pose;
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -14,6 +11,7 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Latch;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Light;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Limelight;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
@@ -33,6 +31,7 @@ public class Robot {
     public final Follower follower;
     public final Light light;
     public final FlowerIntake flowerMech;
+    public final Transfer transfer;
     public Alliance alliance;
 
     private final List<LynxModule> hubs;
@@ -56,6 +55,7 @@ public class Robot {
         follower = Constants.create(hardwareMap);
         light = new Light(hardwareMap);
         flowerMech = new FlowerIntake(hardwareMap);
+        transfer = new Transfer(hardwareMap);
 
         hubs = hardwareMap.getAll(LynxModule.class);
         for (LynxModule hub : hubs) {
@@ -87,10 +87,10 @@ public class Robot {
 //            light.toAtTargetColor();
 //        }
 
-        if (intake.isFull()) {
-            light.toIntakeFullColor();
+        if (transfer.isFull()) {
+            light.toFull();
         } else {
-            light.intakeNotFull();
+            light.NotFull();
         }
 
         //use tags pipeluine while the shooter or turret is tracking
@@ -235,6 +235,7 @@ public class Robot {
     public void intake() {
         latch.close();
         intake.intakeOn();
+        transfer.transferOn();
     }
 
 

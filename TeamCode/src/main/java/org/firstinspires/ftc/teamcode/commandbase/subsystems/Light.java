@@ -10,7 +10,7 @@ import com.qualcomm.robotcore.hardware.Servo;
 @Config
 public class Light {
 
-    private Servo rpmLight, intakeLight;
+    private Servo intakeLight;
 
     public static double atShooterTargetColor = 0.722;
     public static double intakeFullColor = 0.35;
@@ -18,10 +18,10 @@ public class Light {
 
     public Light(HardwareMap hardwareMap) {
 //        rpmLight = hardwareMap.get(Servo.class, "rpmLight");
-        intakeLight = hardwareMap.get(Servo.class, "intakeLight");
+        intakeLight = hardwareMap.get(Servo.class, "light");
     }
 
-    public void toIntakeFullColor() {
+    public void toFull() {
         intakeLight.setPosition(intakeFullColor);
     }
 
@@ -33,7 +33,7 @@ public class Light {
 //        rpmLight.setPosition(defaultColor);
 //    }
 
-    public void intakeNotFull() {
+    public void NotFull() {
         intakeLight.setPosition(defaultColor);
     }
 }
