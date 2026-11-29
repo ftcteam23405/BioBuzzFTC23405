@@ -114,7 +114,7 @@ public class CloseStart2Tip extends OpMode {
 
     public Command autoRoutine() {
         return sequential(
-                robot.flowerMech.goUp(),
+                //robot.flowerMech.goUp(),
                 launch(),
 
                 startIntake(),
