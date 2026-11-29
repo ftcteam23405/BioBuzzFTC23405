@@ -65,7 +65,7 @@ public class ShooterTester extends OpMode {
         joinedTelemetry.addData("Power", shooter.getPower());
         joinedTelemetry.addData("Battery", String.format("%.2f V", shooter.getBatteryVoltage()));
         joinedTelemetry.addLine();
-        joinedTelemetry.addData("Intake Full", intake.isFull());
+        //joinedTelemetry.addData("Intake Full", intake.isFull());
         joinedTelemetry.addLine(intake.getCurrent());
         joinedTelemetry.addLine();
         joinedTelemetry.addData("Gains", String.format("kS %.4f  kV %.7f  kP %.6f", Shooter.kS, Shooter.kV, Shooter.kP));

@@ -655,8 +655,8 @@ public class ShooterAutoTuner extends OpMode {
         // numbers first so they graph
         joinedTelemetry.addData("Target", shooter.getTargetVelocity());
         joinedTelemetry.addData("Velocity", velocity);
-        joinedTelemetry.addData("Velocity shooter", shooter.getVelocity1());
-        joinedTelemetry.addData("Velocity shooter2", shooter.getVelocity2());
+        //joinedTelemetry.addData("Velocity shooter", shooter.getVelocity1());
+        //joinedTelemetry.addData("Velocity shooter2", shooter.getVelocity2());
         joinedTelemetry.addData("Error", shooter.getTargetVelocity() - velocity);
         joinedTelemetry.addData("Power", shooter.getPower());
         joinedTelemetry.addData("Target RPM", Globals.calculateRPM(shooter.getTargetVelocity(), ticksPerRev));

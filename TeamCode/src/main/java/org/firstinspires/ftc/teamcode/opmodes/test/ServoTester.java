@@ -6,7 +6,6 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.Servo;
 
 @Configurable
-@TeleOp
 public class ServoTester extends LinearOpMode {
 
     public static double flowerPos = 0.5, latchPos = 0.5, llPos = 0.9;
