@@ -82,7 +82,7 @@ public class TurretTuner extends OpMode {
 
     @Override
     public void start() {
-        turret.setEstimate(0);
+        turret.setPrediction(0);
         enterMode(Mode.WRAP);
         loopTimer.reset();
     }
@@ -178,9 +178,9 @@ public class TurretTuner extends OpMode {
 
         t.addLine("--- ANGLE (back = next mode) ---");
         t.addData("Target", String.format(Locale.US, "%.1f deg", turret.getTarget()));
-        t.addData("Estimate (telemetry only)", String.format(Locale.US, "%.1f deg", turret.getAngle()));
+        t.addData("Predicted angle (telemetry only)", String.format(Locale.US, "%.1f deg", turret.getPredictedAngle()));
         t.addData("Stepping", stepping ? String.format(Locale.US, "%.0f <-> %.0f deg", stepA, stepB) : "off (y)");
-        t.addData("servoSpeed (estimate only)", String.format(Locale.US, "%.0f deg/s", Turret.servoSpeed));
+        t.addData("servoSpeed (prediction only)", String.format(Locale.US, "%.0f deg/s", Turret.servoSpeed));
     }
 
     private void goTo(double degrees) {
@@ -210,7 +210,7 @@ public class TurretTuner extends OpMode {
         t.addLine("--- WRAP TEST (back = next mode) ---");
         t.addData("Goal", String.format(Locale.US, "%.1f deg", heading));
         t.addData("Target", String.format(Locale.US, "%.1f deg", turret.getTarget()));
-        t.addData("Estimate (telemetry only)", String.format(Locale.US, "%.1f deg", turret.getAngle()));
+        t.addData("Predicted angle (telemetry only)", String.format(Locale.US, "%.1f deg", turret.getPredictedAngle()));
         t.addData("Wraps", wraps);
         t.addData("Clamped (goal in dead zone)", Math.abs(heading - wrap180(target)) > 0.5);
     }

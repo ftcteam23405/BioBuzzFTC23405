@@ -170,7 +170,7 @@ public class CloseStart2Tip extends OpMode {
         telemetry.addData("Shooter Target (ticks/s)", robot.shooter.getTargetVelocity());
         telemetry.addData("Shooter Velocity (ticks/s)", robot.shooter.getVelocity());
         telemetry.addData("Turret Target (deg)", robot.turret.getTargetDegrees());
-        telemetry.addData("Turret Angle (deg)", robot.turret.getAngle());
+        telemetry.addData("Turret Angle (predicted, deg)", robot.turret.getPredictedAngle());
         telemetry.update();
     }
 

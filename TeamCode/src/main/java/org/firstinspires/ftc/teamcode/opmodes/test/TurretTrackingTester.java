@@ -22,10 +22,10 @@ import java.util.Locale;
 
 // Runs the real tracking loop (Robot.periodic -> Turret.aim -> filter -> unwrap -> PID) while you drive, so you
 // can check the turret stays on the goal. Aims with Turret.AimSource.FUSED (pedro + limelight through the filter).
-// Graph Fused Angle, Odometry Angle, Target Angle and Turret Angle in Panels/Dashboard.
+// Graph Fused Angle, Odometry Angle, Target Angle and Turret Angle (predicted) in Panels/Dashboard.
 // sticks = field-centric drive   start = reset heading   dpad up = set pose to startX/Y/Heading
 // a = tracking on/off   b = center turret   y = spin in place at spinPower (watch it wrap)   x = reset stats
-// init: back = set the turret estimate to 0 (point the shooter forward first)
+// init: back = set the predicted turret angle to 0 (point the shooter forward first)
 //
 // HOW TO TEST (run TurretSyncTuner, TurretZeroTuner and TurretTuner first):
 // 1. Set blue to your alliance BEFORE init (it picks the limelight pipeline). Put the robot at startX/Y/Heading.
@@ -65,12 +65,12 @@ public class TurretTrackingTester extends OpMode {
 
     @Override
     public void init_loop() {
-        if (gamepad1.backWasPressed()) robot.turret.setEstimate(0);
+        if (gamepad1.backWasPressed()) robot.turret.setPrediction(0);
 
         robot.periodic();
         joinedTelemetry.addData("Alliance", robot.alliance);
-        joinedTelemetry.addData("Turret Angle", robot.turret.getAngle());
-        joinedTelemetry.addLine("back if the shooter faces forward and Turret Angle isn't ~0");
+        joinedTelemetry.addData("Turret Angle (predicted)", robot.turret.getPredictedAngle());
+        joinedTelemetry.addLine("back if the shooter faces forward and Turret Angle (predicted) isn't ~0");
         joinedTelemetry.addLine("a after start to begin tracking");
         joinedTelemetry.update();
     }
@@ -117,7 +117,7 @@ public class TurretTrackingTester extends OpMode {
         lastTarget = target;
 
         // only count it once the turret has had a chance to get there, not mid-wrap or pinned at a limit
-        if (!turret.isClamped() && Math.abs(turret.getError()) < 30)
+        if (!turret.isClamped() && Math.abs(turret.getPredictedError()) < 30)
             maxAimError = Math.max(maxAimError, Math.abs(aimError()));
     }
 
@@ -131,7 +131,7 @@ public class TurretTrackingTester extends OpMode {
     private double aimError() {
         double fused = robot.turret.getFusedAngle();
         if (Double.isNaN(fused)) return 0;
-        return GoalAngleFilter.wrap(robot.turret.getAngle() - fused);
+        return GoalAngleFilter.wrap(robot.turret.getPredictedAngle() - fused);
     }
 
     private void updateTelemetry() {
@@ -142,8 +142,8 @@ public class TurretTrackingTester extends OpMode {
         joinedTelemetry.addData("Fused Angle", turret.getFusedAngle());
         joinedTelemetry.addData("Odometry Angle", turret.getOdometryAngle());
         joinedTelemetry.addData("Target Angle", turret.getTargetDegrees());
-        joinedTelemetry.addData("Turret Angle", turret.getAngle());
-        joinedTelemetry.addData("Error (deg)", (turret.getError()));
+        joinedTelemetry.addData("Turret Angle (predicted)", turret.getPredictedAngle());
+        joinedTelemetry.addData("Error vs predicted (deg)", (turret.getPredictedError()));
         joinedTelemetry.addData("Servo 1 pos", turret.getServo1Pos());
         joinedTelemetry.addLine();
 

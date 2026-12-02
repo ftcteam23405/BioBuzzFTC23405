@@ -12,7 +12,7 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 // quick check of the double servo turret after TurretSyncTuner / TurretZeroTuner / TurretTuner.
 // dpad up/down = target +/- bigStep   dpad left/right = target +/- smallStep (left = turret left)
 // a = 0 (forward)   x = leftPreset   b = rightPreset   y = servos off (limp)
-// ANGLE is a telemetry-only estimate (no servo feedback), it follows the command at Turret.servoSpeed
+// ANGLE is a telemetry-only prediction (no servo feedback), it follows the command at Turret.servoSpeed
 @Configurable
 @Config
 @TeleOp
@@ -37,7 +37,7 @@ public class TurretTester extends OpMode {
 
     @Override
     public void start() {
-        turret.setEstimate(0);
+        turret.setPrediction(0);
         goTo(0);
     }
 
@@ -56,7 +56,7 @@ public class TurretTester extends OpMode {
         turret.periodic();
 
         telemetry.addData("Mode", turret.isEnabled() ? "HOLDING" : "OFF (turn by hand)");
-        telemetry.addData("ANGLE (estimate, telemetry only)", "%.2f deg", turret.getAngle());
+        telemetry.addData("ANGLE (predicted, telemetry only)", "%.2f deg", turret.getPredictedAngle());
         telemetry.addData("Target", "%.2f deg", turret.getTarget());
         telemetry.addData("At target", turret.atTarget());
         telemetry.addData("Servo pos", "1: %.4f   2: %.4f", turret.getServo1Pos(), turret.getServo2Pos());

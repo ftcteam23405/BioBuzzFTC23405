@@ -33,7 +33,7 @@ public class Light {
 //        rpmLight.setPosition(defaultColor);
 //    }
 
-    public void NotFull() {
+    public void notFull() {
         intakeLight.setPosition(defaultColor);
     }
 }

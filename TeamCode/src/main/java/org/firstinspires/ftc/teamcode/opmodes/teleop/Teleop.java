@@ -175,10 +175,10 @@ public class Teleop extends OpMode {
         joinedTelemetry.addData("Follower Pose", robot.follower.pose().toString());
         joinedTelemetry.addLine();
 
-        //joinedTelemetry.addData("Intake full", robot.intake.isFull());
+        joinedTelemetry.addData("Intake full", robot.transfer.isFull());
         joinedTelemetry.addLine();
 
-        joinedTelemetry.addData("Turret Position (deg)", robot.turret.getAngle());
+        joinedTelemetry.addData("Turret Angle (predicted, deg)", robot.turret.getPredictedAngle());
         joinedTelemetry.addData("Turret Target (deg)", robot.turret.getTargetDegrees());
         joinedTelemetry.addData("Turret On Goal", robot.turret.atTarget());
         joinedTelemetry.addData("Turret Kill Switch", robot.isTurretKilled());

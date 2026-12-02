@@ -73,7 +73,7 @@ public class TurretZeroTuner extends OpMode {
 
         if (gamepad1.aWasPressed()) {
             Turret.forwardPos = pos;
-            turret.setEstimate(0);
+            turret.setPrediction(0);
             status = "saved forwardPos = " + fmt(pos);
         }
         if (gamepad1.bWasPressed()) jogTo(Turret.forwardPos);

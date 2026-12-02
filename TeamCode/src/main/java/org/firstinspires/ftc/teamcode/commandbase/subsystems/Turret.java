@@ -23,21 +23,23 @@ import java.util.function.LongSupplier;
 // 2. TurretZeroTuner  -> forwardPos, reversed            (servo 1 pos where the shooter faces forward)
 // 3. TurretTuner      -> wrapPos, servoRange/gearRatio check, leadTime
 //
-// servo mode: the turret is just SET to the target, nothing waits on or corrects from where it really is.
+
+
 // atTarget() means the servos have been sent the target. the limelight aim uses the angle that was COMMANDED
 // when the frame was taken (from a short history), not a guess of where the turret was.
-// getAngle() is an estimate (moves toward the command at servoSpeed) for telemetry only, nothing uses it
+// getPredictedAngle() is a PREDICTION, not a measurement: the servos have no feedback, so it just moves toward
+// the command at servoSpeed. telemetry only, nothing in the aiming uses it
 @Configurable
 @Config
 public class Turret {
 
-    // hardware
-    public static String servo1Name = "turret1", servo2Name = "turret2";
-    public static double pwmLow = 500, pwmHigh = 2500; // us. Axon and goBILDA servos use the full 500-2500
+
+    public static double pwmLow = 500, pwmHigh = 2500; //axon and gobilda servos use full 500-2500
 
     // geometry
-    public static double servoRange = 355; // deg the servo horn turns going 0 -> 1 (Axon 355, goBILDA torque 300)
-    public static double gearRatio = 1;    // servo turns per turret turn
+    public static double servoRange = 355;
+
+    public static double gearRatio = 1 / 1.51;
     public static boolean reversed = false; // true if a higher servo 1 pos turns the turret RIGHT (clockwise)
 
     // calibration
@@ -51,7 +53,7 @@ public class Turret {
     public static double wrapBuffer = 5;         // deg the goal can go past the wrap before it actually wraps
 
     // motion
-    public static double servoSpeed = 400; // turret deg/s, only for the getAngle() telemetry estimate
+    public static double servoSpeed = 400; // turret deg/s, only for the getPredictedAngle() telemetry prediction
     public static double leadTime = 0;     // s, aims ahead by targetRate * leadTime while tracking (servo lag)
 
     // aiming
@@ -73,7 +75,7 @@ public class Turret {
     private double command = 0;     // deg actually sent (target + lead, clipped)
     private boolean clamped = false;
 
-    private double position = 0, velocity = 0; // deg, deg/s, ESTIMATED
+    private double predictedAngle = 0, predictedVelocity = 0; // deg, deg/s, PREDICTED from the commands (no servo feedback)
     private double pos1 = Double.NaN, pos2 = Double.NaN; // last pos written to each servo
     private long lastPeriodicNanos = 0;
 
@@ -94,8 +96,8 @@ public class Turret {
     private double latencyCompensation = 0;
 
     public Turret(HardwareMap hardwareMap) {
-        servo1 = hardwareMap.get(ServoImplEx.class, servo1Name);
-        servo2 = hardwareMap.get(ServoImplEx.class, servo2Name);
+        servo1 = hardwareMap.get(ServoImplEx.class, "turret1");
+        servo2 = hardwareMap.get(ServoImplEx.class, "turret2");
         applyPwmRange();
         // nothing is written until the first command, so init doesn't move the turret
     }
@@ -106,7 +108,7 @@ public class Turret {
         servo2.setPwmRange(range);
     }
 
-    // ---------------- servo pos <-> turret angle ----------------
+
 
     // turret deg per 1.0 of servo pos
     public static double degreesPerPos() {
@@ -174,7 +176,7 @@ public class Turret {
         return Math.min(maxAngle(), windowHigh() + wrapBuffer);
     }
 
-    // ---------------- commands ----------------
+
 
     // hold an angle in deg, stops tracking. clipped to the servo range
     public void setTarget(double degrees) {
@@ -190,7 +192,7 @@ public class Turret {
     }
 
     public void startTracking() {
-        if (!tracking && !enabled) target = position; // unwrap() starts from where the turret is
+        if (!tracking && !enabled) target = predictedAngle; // unwrap() starts from where the turret is
         tracking = true;
         rawPos = Double.NaN;
         enable();
@@ -226,7 +228,7 @@ public class Turret {
         updateTarget(command, minAngle(), maxAngle());
     }
 
-    // servos off, the turret turns freely by hand. the angle estimate stays where it was
+    // servos off, the turret turns freely by hand. the predicted angle stays where it was
     public void relax() {
         tracking = false;
         enabled = false;
@@ -357,7 +359,7 @@ public class Turret {
         lastPeriodicNanos = now;
 
         if (!enabled) {
-            velocity = 0;
+            predictedVelocity = 0;
             commandRate = 0;
             return;
         }
@@ -376,11 +378,11 @@ public class Turret {
         commandRate = dt > 0 ? (command - lastCommand) / dt : 0;
         record(now, command);
 
-        // telemetry estimate only: the servos move toward the command at servoSpeed
+        // prediction only (telemetry): assume the servos move toward the command at servoSpeed
         double step = servoSpeed * dt;
-        double move = Range.clip(command - position, -step, step);
-        position += move;
-        velocity = dt > 0 ? move / dt : 0;
+        double move = Range.clip(command - predictedAngle, -step, step);
+        predictedAngle += move;
+        predictedVelocity = dt > 0 ? move / dt : 0;
 
         write(p);
     }
@@ -424,22 +426,22 @@ public class Turret {
         target = clipped;
     }
 
-    // tells the telemetry estimate where the turret really is (e.g. 0 after pointing it forward by hand)
-    public void setEstimate(double degrees) {
-        position = degrees;
-        velocity = 0;
+    // tells the prediction where the turret really is (e.g. 0 after pointing it forward by hand)
+    public void setPrediction(double degrees) {
+        predictedAngle = degrees;
+        predictedVelocity = 0;
     }
 
     // ---------------- getters ----------------
 
-    // deg from forward, ESTIMATED from the commands and servoSpeed. telemetry only, nothing relies on it
-    public double getAngle() {
-        return position;
+    // deg from forward, PREDICTED from the commands and servoSpeed (not measured). telemetry only
+    public double getPredictedAngle() {
+        return predictedAngle;
     }
 
-    // deg/s, estimated (telemetry only)
-    public double getVelocity() {
-        return velocity;
+    // deg/s, predicted (telemetry only)
+    public double getPredictedVelocity() {
+        return predictedVelocity;
     }
 
     // deg/s the command is moving at
@@ -461,9 +463,9 @@ public class Turret {
         return command;
     }
 
-    // deg, target - estimate (telemetry only)
-    public double getError() {
-        return target - position;
+    // deg, target - predicted angle (telemetry only)
+    public double getPredictedError() {
+        return target - predictedAngle;
     }
 
     // last pos written to each servo, NaN if it's unpowered / nothing written yet

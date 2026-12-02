@@ -25,9 +25,9 @@ import java.util.Locale;
 // only for the AIM ERROR (LL) line, which shows how far off pedro's pose really is
 // sticks = field-centric drive   start = reset heading   dpad up = set pose to startX/Y/Heading
 // a = tracking on/off   b = center turret   y = spin in place at spinPower (watch it wrap)   x = reset stats
-// init: back = set the turret estimate to 0 (point the shooter forward first)
+// init: back = set the predicted turret angle to 0 (point the shooter forward first)
 //
-// graph Odometry Angle, Target Angle and Turret Angle in Panels/Dashboard
+// graph Odometry Angle, Target Angle and Turret Angle (predicted) in Panels/Dashboard
 //
 // HOW TO TEST (run TurretSyncTuner, TurretZeroTuner and TurretTuner first):
 // 1. Set blue to your alliance BEFORE init. Put the robot EXACTLY at startX/Y/Heading, any pose error
@@ -71,13 +71,13 @@ public class TurretTrackingTesterPinpoint extends OpMode {
 
     @Override
     public void init_loop() {
-        if (gamepad1.backWasPressed()) robot.turret.setEstimate(0);
+        if (gamepad1.backWasPressed()) robot.turret.setPrediction(0);
 
         robot.periodic();
         joinedTelemetry.addData("Aim source", robot.turret.getAimSource());
         joinedTelemetry.addData("Alliance", robot.alliance);
-        joinedTelemetry.addData("Turret Angle", robot.turret.getAngle());
-        joinedTelemetry.addLine("back if the shooter faces forward and Turret Angle isn't ~0");
+        joinedTelemetry.addData("Turret Angle (predicted)", robot.turret.getPredictedAngle());
+        joinedTelemetry.addLine("back if the shooter faces forward and Turret Angle (predicted) isn't ~0");
         joinedTelemetry.addLine("a after start to begin tracking");
         joinedTelemetry.update();
     }
@@ -124,7 +124,7 @@ public class TurretTrackingTesterPinpoint extends OpMode {
         lastTarget = target;
 
         // only count it once the turret has had a chance to get there, not mid-wrap or pinned at a limit
-        if (!turret.isClamped() && Math.abs(turret.getError()) < 30) {
+        if (!turret.isClamped() && Math.abs(turret.getPredictedError()) < 30) {
             maxAimError = Math.max(maxAimError, Math.abs(aimError()));
             double ll = limelightAimError();
             if (!Double.isNaN(ll)) maxLimelightError = Math.max(maxLimelightError, Math.abs(ll));
@@ -140,7 +140,7 @@ public class TurretTrackingTesterPinpoint extends OpMode {
 
     // deg the turret is off from where pedro says the goal is
     private double aimError() {
-        return GoalAngleFilter.wrap(robot.turret.getAngle() - robot.turret.getOdometryAngle());
+        return GoalAngleFilter.wrap(robot.turret.getPredictedAngle() - robot.turret.getOdometryAngle());
     }
 
     // deg the turret is off from where the limelight says the goal is, NaN with no tag on our cell in view.
@@ -159,8 +159,8 @@ public class TurretTrackingTesterPinpoint extends OpMode {
         t.addData("Aim source", turret.getAimSource());
         t.addData("Odometry Angle", turret.getOdometryAngle());
         t.addData("Target Angle", turret.getTargetDegrees());
-        t.addData("Turret Angle", turret.getAngle());
-        t.addData("Error (deg)", (turret.getError()));
+        t.addData("Turret Angle (predicted)", turret.getPredictedAngle());
+        t.addData("Error vs predicted (deg)", (turret.getPredictedError()));
         t.addData("Servo 1 pos", turret.getServo1Pos());
         t.addLine();
 
