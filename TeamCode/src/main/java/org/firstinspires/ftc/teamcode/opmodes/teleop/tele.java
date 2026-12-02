@@ -52,7 +52,7 @@ public class tele extends OpMode {
         }
         else if (gamepad1.right_trigger_pressed) {
             intakeMotor.setPower(-1);
-            light.NotFull();
+            light.notFull();
         }
         else {
             intakeMotor.setPower(0);
