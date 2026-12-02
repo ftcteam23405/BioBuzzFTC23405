@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.hardware.Servo;
 
 public class FlowerIntake {
 
-    public final Servo rightFlowerServo, leftFlowerServo;
+    public final Servo rightFlowerServo; // leftFlowerServo;
 
     public static double upPos = 0.67;
 
@@ -17,12 +17,12 @@ public class FlowerIntake {
 
     public FlowerIntake(HardwareMap hardwareMap) {
         rightFlowerServo = hardwareMap.get(Servo.class, "rightFlower");
-        leftFlowerServo = hardwareMap.get(Servo.class, "leftFlower");
+       // leftFlowerServo = hardwareMap.get(Servo.class, "leftFlower");
     }
 
     public void setPos(double pos) {
-        rightFlowerServo.setPosition(1 - pos);
-        leftFlowerServo.setPosition(pos);
+        rightFlowerServo.setPosition(pos);
+        // leftFlowerServo.setPosition(pos);
     }
 
     public CommandBuilder up() {
@@ -34,6 +34,6 @@ public class FlowerIntake {
     }
 
     public boolean isDown() {
-        return ((leftFlowerServo.getPosition() - downPos) == 0);
+        return ((rightFlowerServo.getPosition() - downPos) == 0);
     }
 }

@@ -47,7 +47,8 @@ public class Shooter {
     private static final double[] VELOCITIES = {1440, 1450, 1450, 1560};
     private static final Interpolation velocityTable = new LinearInterpolation(DISTANCES, VELOCITIES);
 
-    private final DcMotorEx shooterMotor;
+    private final DcMotorEx shooterMotor;  // shooter1, the only one with an encoder
+    private final DcMotorEx shooterMotor2; // shooter2, no encoder, just follows the power
 
     private Servo hood;
 
@@ -74,14 +75,18 @@ public class Shooter {
     private double limelightDistance = Double.NaN;
 
     public Shooter(HardwareMap hardwareMap) {
-        shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter");
+        shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter1");
+        shooterMotor2 = hardwareMap.get(DcMotorEx.class, "shooter2");
         voltageSensors = hardwareMap.getAll(VoltageSensor.class);
 
-        hood = hardwareMap.get(Servo.class, "llServo");
+        hood = hardwareMap.get(Servo.class, "hood");
         shooterMotor.setDirection(DcMotorSimple.Direction.FORWARD);
+        shooterMotor2.setDirection(DcMotorSimple.Direction.REVERSE);
 
         shooterMotor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        shooterMotor2.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         shooterMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        shooterMotor2.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
 
         stop();
     }
@@ -118,6 +123,7 @@ public class Shooter {
         return targetVelocity;
     }
 
+    // only shooter1 has an encoder, so the PID and atTarget() use its velocity alone
     public double getVelocity() {
         return shooterMotor.getVelocity();
     }
@@ -162,6 +168,7 @@ public class Shooter {
     private void setPower(double power) {
         this.power = power;
         shooterMotor.setPower(power);
+        shooterMotor2.setPower(power);
     }
 
     public double getPower() {
