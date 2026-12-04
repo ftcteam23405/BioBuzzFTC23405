@@ -10,6 +10,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
 
 
 // hold right bumper = spin the shooter at velocity, let go = stop
@@ -27,6 +28,8 @@ public class ShooterTester extends OpMode {
     private Shooter shooter;
     private Intake intake;
 
+    private Transfer transfer;
+
     @Override
     public void init() {
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
@@ -34,6 +37,7 @@ public class ShooterTester extends OpMode {
         }
         shooter = new Shooter(hardwareMap);
         intake = new Intake(hardwareMap);
+        transfer = new Transfer(hardwareMap);
         joinedTelemetry = new JoinedTelemetry(PanelsTelemetry.INSTANCE.getFtcTelemetry(), telemetry);
     }
 
@@ -48,9 +52,18 @@ public class ShooterTester extends OpMode {
         else
             shooter.stop();
 
-        if (gamepad1.yWasPressed()) intake.intakeOn();
-        if (gamepad1.bWasPressed()) intake.intakeReverse();
-        if (gamepad1.aWasPressed()) intake.intakeOff();
+        if (gamepad1.yWasPressed()) {
+            intake.intakeOn();
+            transfer.transferOn();
+        }
+        if (gamepad1.bWasPressed())  {
+            intake.intakeReverse();
+            transfer.transferReverse();
+        }
+        if (gamepad1.aWasPressed()) {
+            intake.intakeOff();
+            transfer.transferOff();
+        }
 
         shooter.periodic();
         addTelemetry();

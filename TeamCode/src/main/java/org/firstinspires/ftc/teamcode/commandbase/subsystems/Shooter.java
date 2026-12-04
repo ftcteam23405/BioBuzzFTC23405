@@ -27,9 +27,9 @@ public class Shooter {
 
 
     // tune with ShooterAutoTuner
-    public static double kS = 0.0957;      // power to overcome friction
-    public static double kV = 0.0004183;   // linear term for ff
-    public static double kP = 0.0023;
+    public static double kS = 0.1355;      // power to overcome friction
+    public static double kV = 0.0003964;   // linear term for ff
+    public static double kP = 0.00023;
     public static double tolerance = 20; // ticks/s
     public static double nominalVoltage = 12;
 
