@@ -87,28 +87,25 @@ public class CloseStart2Tip extends OpMode {
                         Commands.waitUntil(() -> robot.shooter.atTarget() && robot.turret.atTarget()),
                         Commands.waitMs(aimTimeoutMs)
                 ),
-                Commands.instant(() -> {
-                    robot.latch.open();
-                    robot.intake.intakeOn();
-                }),
+                Commands.instant(robot::feed),
                 Commands.waitMs(launchMs),
-                Commands.instant(() -> {
-                    robot.intake.intakeOff();
-                    robot.latch.close();
-                })
+                Commands.instant(robot::stopFeed)
         );
     }
 
 
     private Command finishIntake() {
         return sequential(
-                        Commands.waitMs(intakeMs),
-                Commands.instant(robot.intake::intakeOff)
+                Commands.waitMs(intakeMs),
+                Commands.instant(robot::intakeOff)
         );
     }
 
     private Command startIntake() {
-        return Commands.instant(robot::intake); //closes the latch + intake on
+        return Commands.instant(() -> {
+            robot.intake();
+            robot.transfer.transferOn();
+        });
     }
 
 

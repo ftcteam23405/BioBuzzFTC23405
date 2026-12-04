@@ -1,11 +1,15 @@
 package org.firstinspires.ftc.teamcode.commandbase.subsystems;
 
+import com.acmerobotics.dashboard.config.Config;
+import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.CommandBuilder;
 import com.pedropathing.ivy.commands.Commands;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
 
+@Config
+@Configurable
 public class FlowerIntake {
 
     public final Servo rightFlowerServo; // leftFlowerServo;

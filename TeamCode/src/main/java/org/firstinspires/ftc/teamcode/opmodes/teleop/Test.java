@@ -24,7 +24,7 @@ public class Test extends OpMode {
         leftTurret = hardwareMap.get(Servo.class, "turret1");
         rightTurret = hardwareMap.get(Servo.class, "turret2");
         latchServo = hardwareMap.get(Servo.class, "latch");
-        flowerServo = hardwareMap.get(Servo.class, "flowerRight");
+        flowerServo = hardwareMap.get(Servo.class, "rightFlower");
         shooter1 = hardwareMap.get(DcMotorEx.class, "shooter1");
         shooter1.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         shooter2 = hardwareMap.get(DcMotorEx.class, "shooter2");

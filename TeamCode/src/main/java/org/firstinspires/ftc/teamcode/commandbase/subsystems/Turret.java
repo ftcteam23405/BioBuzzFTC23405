@@ -55,6 +55,7 @@ public class Turret {
     // motion
     public static double servoSpeed = 400; // turret deg/s, only for the getPredictedAngle() telemetry prediction
     public static double leadTime = 0;     // s, aims ahead by targetRate * leadTime while tracking (servo lag)
+    public static double settleTolerance = 2; // deg, atTarget() once the predicted angle is this close to the command
 
     // aiming
     public static double pivotForward = -1.5, pivotLeft = 0;
@@ -94,6 +95,9 @@ public class Turret {
     private int historyCount = 0, historyHead = 0;
     private double commandRate = 0; // deg/s
     private double latencyCompensation = 0;
+
+    // deg added to the goal angle after the filter (shoot on the move, see SOTMTest). 0 = aim straight at the goal
+    private double aimOffset = 0;
 
     public Turret(HardwareMap hardwareMap) {
         servo1 = hardwareMap.get(ServoImplEx.class, "turret1");
@@ -297,17 +301,27 @@ public class Turret {
         switch (aimSource) {
             case ODOMETRY:
                 targetRate = lastLoop ? motion / dt : 0;
-                updateTarget(unwrap(odometryAngle), low, high);
+                updateTarget(unwrap(odometryAngle + aimOffset), low, high);
                 break;
             case LIMELIGHT:
                 targetRate = 0;
-                if (!Double.isNaN(measurement)) updateTarget(unwrap(measurement), low, high);
+                if (!Double.isNaN(measurement)) updateTarget(unwrap(measurement + aimOffset), low, high);
                 break;
             default:
                 targetRate = lastLoop ? motion / dt : 0;
                 fusedAngle = angleFilter.update(odometryAngle, measurement);
-                updateTarget(unwrap(fusedAngle), low, high);
+                updateTarget(unwrap(fusedAngle + aimOffset), low, high);
         }
+    }
+
+    // deg, added to the filtered goal angle before it's sent. the filters still see the real goal, so limelight
+    // corrections keep working. set it every loop before aim(), or 0 to turn it off
+    public void setAimOffset(double degrees) {
+        aimOffset = degrees;
+    }
+
+    public double getAimOffset() {
+        return aimOffset;
     }
 
     public enum AimSource { FUSED, LIMELIGHT, ODOMETRY }
@@ -486,9 +500,11 @@ public class Turret {
         return clamped;
     }
 
+    // on target once the target isn't cut off by a limit AND the predicted angle has caught up to the command.
+    // the servos have no feedback, so "caught up" comes from servoSpeed: tune it in TurretTuner ANGLE mode
+    // (if this goes true before the turret really stops, lower servoSpeed)
     public boolean atTarget() {
-        // servo mode: on target as soon as the target is sent and isn't cut off by a limit
-        return enabled && !isRawPos() && !clamped;
+        return enabled && !isRawPos() && !clamped && Math.abs(command - predictedAngle) < settleTolerance;
     }
 
     // call after follower.setPose() or a heading reset

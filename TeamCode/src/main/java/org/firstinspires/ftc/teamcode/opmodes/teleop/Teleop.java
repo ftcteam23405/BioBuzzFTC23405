@@ -32,6 +32,8 @@ public class Teleop extends OpMode {
     public static double turretRepeatSeconds = 0.15;
     private final ElapsedTime turretStepTimer = new ElapsedTime();
 
+    private boolean lastRightTrigger = false; // gamepad2 right trigger last loop, for the tracking toggle
+
     public boolean hold = false;
     public double speed = 1;
 
@@ -71,7 +73,7 @@ public class Teleop extends OpMode {
 
     @Override
     public void loop() {
-        robot.periodic();
+
         Scheduler.execute();
 
         DrivePowers powers = ManualDrive.fieldCentric(
@@ -100,20 +102,25 @@ public class Teleop extends OpMode {
 
         if (gamepad1.right_bumper) {
             robot.latch.open();
+            robot.transfer.transferOn();
         }
 
         if (gamepad1.yWasPressed()) {
-            robot.flowerMech.up();
+            Scheduler.schedule(robot.flowerMech.up());
         }
 
         if (gamepad1.aWasPressed()) {
-            robot.flowerMech.down();
+            Scheduler.schedule(robot.flowerMech.down());
         }
 
 
-        if (gamepad2.right_trigger_pressed) {
-            robot.shooter.setVelocityFromDistance(robot.follower.pose());
+
+        boolean rightTrigger = gamepad2.right_trigger_pressed;
+        if (rightTrigger && !lastRightTrigger) {
+            if (robot.shooter.isTracking()) robot.shooter.stop();
+            else robot.shooter.startTracking();
         }
+        lastRightTrigger = rightTrigger;
 
         if (gamepad2.left_trigger_pressed) {
             robot.shooter.setTargetVelocity(shooterVelocity);
@@ -137,6 +144,7 @@ public class Teleop extends OpMode {
 
         manualTurret();
 
+        robot.periodic();
 
         updateTelemetry();
 
@@ -184,6 +192,8 @@ public class Teleop extends OpMode {
         joinedTelemetry.addData("Turret Kill Switch", robot.isTurretKilled());
         joinedTelemetry.addLine();
 
+        joinedTelemetry.addData("Shooter Tracking", robot.shooter.isTracking());
+        joinedTelemetry.addData("Goal Distance (filtered, in)", robot.shooter.getGoalDistance());
         joinedTelemetry.addData("Shooter Target (ticks/s)", robot.shooter.getTargetVelocity());
         joinedTelemetry.addData("Shooter Velocity (ticks/s)", robot.shooter.getVelocity());
         joinedTelemetry.addData("Shooter At Target", robot.shooter.atTarget());

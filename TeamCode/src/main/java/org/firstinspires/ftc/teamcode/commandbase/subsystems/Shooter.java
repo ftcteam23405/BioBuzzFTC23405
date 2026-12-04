@@ -69,6 +69,7 @@ public class Shooter {
     // pedro pose + limelight = filtered ground distance
     private final GoalDistanceFilter distanceFilter = new GoalDistanceFilter();
     private double goalDistance = 0;
+    private double distanceOffset = 0; // in, added to the filtered distance before the table (shoot on the move)
 
     // raw readings from the last update, for telemetry
     private double odometryDistance = 0;
@@ -197,7 +198,7 @@ public class Shooter {
 
         // pedro dx moves the estimate, the limelight pulls it back when a tag is visible
         goalDistance = distanceFilter.update(robot, goal, limelightDistance);
-        targetVelocity = velocityFor(goalDistance);
+        targetVelocity = velocityFor(goalDistance + distanceOffset);
     }
 
     // target vel from ll distance only (no pedro), still filtered
@@ -206,7 +207,7 @@ public class Shooter {
 
         this.limelightDistance = distance;
         goalDistance = distanceFilter.update(distance);
-        targetVelocity = velocityFor(goalDistance);
+        targetVelocity = velocityFor(goalDistance + distanceOffset);
     }
 
     //helper for vel lookup, clamped to the ends of the table
@@ -255,6 +256,16 @@ public class Shooter {
     // ll frames the filter has actually blended in
     public int getFilterCorrections() {
         return distanceFilter.getCorrections();
+    }
+
+    // in, added to the filtered distance before the velocity lookup. the filter still sees the real goal.
+    // set it every loop before setVelocityFromDistance(), or 0 to turn it off (see SOTMTest)
+    public void setDistanceOffset(double inches) {
+        distanceOffset = inches;
+    }
+
+    public double getDistanceOffset() {
+        return distanceOffset;
     }
 
     // filtered distance, inches

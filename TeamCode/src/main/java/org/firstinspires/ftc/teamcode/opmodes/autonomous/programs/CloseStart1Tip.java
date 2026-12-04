@@ -61,12 +61,10 @@ public class CloseStart1Tip extends OpMode {
                 Commands.instant(() -> {
                     robot.latch.open();
                     robot.intake.setPower(transferSpeed);
+                    robot.transfer.transferOn();
                 }),
                 Commands.waitMs(launchMs),
-                Commands.instant(() -> {
-                    robot.intake.intakeOff();
-                    robot.latch.close();
-                })
+                Commands.instant(robot::stopFeed) // intake + transfer off, latch closed
         );
     }
 

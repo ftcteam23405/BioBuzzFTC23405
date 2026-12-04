@@ -241,6 +241,30 @@ public class Robot {
     }
 
 
+    public void feed() {
+        latch.open();
+        intake.intakeOn();
+        transfer.transferOn();
+    }
+
+    public void reverseIntake() {
+        intake.intakeReverse();
+        transfer.transferReverse();
+    }
+
+
+    public void intakeOff() {
+        intake.intakeOff();
+        transfer.transferOff();
+    }
+
+
+    public void stopFeed() {
+        intakeOff();
+        latch.close();
+    }
+
+
     public double getLoopTimeMs() {
         return loopTime;
     }
