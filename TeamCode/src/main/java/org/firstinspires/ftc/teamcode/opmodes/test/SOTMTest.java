@@ -213,6 +213,8 @@ public class SOTMTest extends OpMode {
 
         joinedTelemetry.addData("Turret Target (deg)", robot.turret.getTargetDegrees());
         joinedTelemetry.addData("Turret Angle (predicted, deg)", robot.turret.getPredictedAngle());
+        joinedTelemetry.addData("Turret Servo Pos", robot.turret.getServoPos());
+        joinedTelemetry.addData("Turret Wraps", robot.turret.getWraps());
         joinedTelemetry.addData("Turret On Goal", robot.turret.atTarget());
         joinedTelemetry.addData("Turret Clamped", robot.turret.isClamped());
         joinedTelemetry.addLine();

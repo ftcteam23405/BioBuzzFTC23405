@@ -150,7 +150,7 @@ public class TurretTrackingTesterLimelight extends OpMode {
         t.addData("Target Angle", turret.getTargetDegrees());
         t.addData("Turret Angle (predicted)", turret.getPredictedAngle());
         t.addData("Error vs predicted (deg)", (turret.getPredictedError()));
-        t.addData("Servo 1 pos", turret.getServo1Pos());
+        t.addData("Servo 1 pos", turret.getServoPos());
         t.addLine();
 
         t.addData("Mode", !turret.isEnabled() ? "OFF" : turret.isTracking() ? "TRACKING" : "HOLDING");

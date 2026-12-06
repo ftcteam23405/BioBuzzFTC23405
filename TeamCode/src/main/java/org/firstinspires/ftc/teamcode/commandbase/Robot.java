@@ -80,7 +80,9 @@ public class Robot {
             loops = 0;
         }
 
-        shooter.closeHood();
+        // while tracking, setVelocityFromDistance() below drives the hood from the table instead
+        if (!shooter.isTracking())
+            shooter.closeHood();
 
         follower.update();
 
@@ -216,6 +218,11 @@ public class Robot {
     // blue runs red's coordinates with the field turned 180 deg, so for blue the ends swap: the goal at
     // audienceGoalY is physically blue's far cell, and the one at farGoalY is blue's audience cell
     private int[] cellTags(Pose goal) {
+        return cellTags(goal, alliance);
+    }
+
+    // same thing without a Robot, for tuners that build their own subsystems
+    public static int[] cellTags(Pose goal, Alliance alliance) {
         boolean atAudienceY = goal.y() == Shooter.audienceGoalY;
 
         if (alliance == Alliance.RED)

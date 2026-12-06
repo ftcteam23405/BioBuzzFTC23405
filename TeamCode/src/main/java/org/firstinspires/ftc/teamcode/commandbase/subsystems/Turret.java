@@ -21,8 +21,10 @@ import java.util.function.LongSupplier;
 // set up in this order (each tuner explains itself at the top of its file):
 // 1. TurretSyncTuner  -> servo2Mirrored, servo2Offset   (both servos agree, no fighting / buzzing)
 // 2. TurretZeroTuner  -> forwardPos, reversed            (servo 1 pos where the shooter faces forward)
-// 3. TurretTuner      -> wrapPos, servoRange/gearRatio check, leadTime
+// 3. TurretTuner      -> servoRange/gearRatio check, leadTime, watch it wrap
 //
+// WRAP: tracking uses the whole servo travel (servo 1 pos 0..1, or minPos..maxPos). the turret stays on the side
+// it's on until it hits pos 0 or 1, then swings a full turn to the same heading from the other side.
 
 
 // atTarget() means the servos have been sent the target. the limelight aim uses the angle that was COMMANDED
@@ -43,14 +45,13 @@ public class Turret {
     public static boolean reversed = false; // true if a higher servo 1 pos turns the turret RIGHT (clockwise)
 
     // calibration
-    public static double forwardPos = 0.36;        // servo 1 pos with the shooter facing forward (TurretZeroTuner)
+    public static double forwardPos = 0.5;        // servo 1 pos with the shooter facing forward (TurretZeroTuner)
     public static boolean servo2Mirrored = false;  // servos face each other: servo 2 = 1 - servo 1 + offset
     public static double servo2Offset = 0;        // servo 2 trim so it matches servo 1 (TurretSyncTuner)
 
     // limits and wrap, all servo 1 positions
-    public static double minPos = 0, maxPos = 1; // soft limits, keep inside anything that hits a hard stop
-    public static double wrapPos = 0;            // where the turret wraps around (TurretTuner)
-    public static double wrapBuffer = 5;         // deg the goal can go past the wrap before it actually wraps
+    public static double minPos = 0, maxPos = 1; // soft limits AND the wrap points. keep inside any hard stop
+    public static double wrapBuffer = 0;         // deg the goal can go past pos 0 / 1 (turret holds there) before it wraps
 
     // motion
     public static double servoSpeed = 400; // turret deg/s, only for the getPredictedAngle() telemetry prediction
@@ -78,6 +79,8 @@ public class Turret {
 
     private double predictedAngle = 0, predictedVelocity = 0; // deg, deg/s, PREDICTED from the commands (no servo feedback)
     private double pos1 = Double.NaN, pos2 = Double.NaN; // last pos written to each servo
+    private double servoPos = Double.NaN; // servo 1 pos for the current command, updated every periodic()
+    private int wraps = 0;                // times tracking has wrapped at pos 0 / 1
     private long lastPeriodicNanos = 0;
 
     private final GoalAngleFilter angleFilter = new GoalAngleFilter();
@@ -154,30 +157,10 @@ public class Turret {
         return Math.max(posToAngle(lowPos()), posToAngle(highPos()));
     }
 
-    // deg, turret angle at wrapPos. the heading the turret never crosses while tracking
-    public static double wrapAngle() {
-        return posToAngle(wrapPos);
-    }
-
-    // deg, the one turn of turret angles tracking picks from: [windowLow, windowLow + 360), with the wrap at both
-    // ends and forward inside. clipped to minAngle..maxAngle (if the servos can't do a full turn, the part
-    // they can't reach is a dead zone: the turret waits at the limit it's at until the goal comes back)
-    public static double windowLow() {
-        double w = wrapAngle();
-        return w - 360 * Math.ceil(w / 360);
-    }
-
-    public static double windowHigh() {
-        return windowLow() + 360;
-    }
-
-    // deg, lowest / highest angle tracking can send the turret to (window +/- wrapBuffer, inside the servo range)
-    public static double trackLow() {
-        return Math.max(minAngle(), windowLow() - wrapBuffer);
-    }
-
-    public static double trackHigh() {
-        return Math.min(maxAngle(), windowHigh() + wrapBuffer);
+    // deg of heading both wrap sides can reach (servo range - 360). this is the hysteresis that stops it flipping
+    // back and forth. negative = the servos can't do a full turn, that many deg is a dead zone it waits at a limit for
+    public static double wrapOverlap() {
+        return maxAngle() - minAngle() - 360;
     }
 
 
@@ -203,7 +186,7 @@ public class Turret {
     }
 
     // TUNERS: drive servo 1 straight to a pos (servo 2 follows through servo2Pos), no angle mapping or limits
-    // other than 0..1, so forwardPos / wrapPos can be changed live without the turret jumping
+    // other than 0..1, so forwardPos can be changed live without the turret jumping
     public void setServoPos(double pos) {
         tracking = false;
         targetRate = 0;
@@ -297,7 +280,8 @@ public class Turret {
             this.limelightAngle = measurement;
         }
 
-        double low = trackLow(), high = trackHigh();
+        double low = minAngle(), high = maxAngle();
+        double before = target;
         switch (aimSource) {
             case ODOMETRY:
                 targetRate = lastLoop ? motion / dt : 0;
@@ -312,6 +296,8 @@ public class Turret {
                 fusedAngle = angleFilter.update(odometryAngle, measurement);
                 updateTarget(unwrap(fusedAngle + aimOffset), low, high);
         }
+        // a jump of more than half a turn in one loop is unwrap() switching sides at pos 0 / 1
+        if (Math.abs(target - before) > 180) wraps++;
     }
 
     // deg, added to the filtered goal angle before it's sent. the filters still see the real goal, so limelight
@@ -338,15 +324,15 @@ public class Turret {
         return aimSource;
     }
 
-    // copy of a goal angle (+/- full turns) that tracking should go to: inside trackLow..trackHigh, and the one
-    // closest to the current target. so near the wrap it stays on the side it's on until the goal is wrapBuffer
-    // past the wrap, then swings a full turn once. the buffer stops it flipping back and forth on the wrap
+    // copy of a goal angle (+/- full turns) that tracking should go to: the one inside the servo range (pos 0..1)
+    // closest to the current target. so it stays on the side it's on until the goal goes past pos 0 or 1
+    // (+ wrapBuffer), then swings a full turn once. the caller clips it back to minAngle..maxAngle
     public double unwrap(double degrees) {
         return unwrap(degrees, target);
     }
 
     public static double unwrap(double degrees, double from) {
-        double min = trackLow(), max = trackHigh();
+        double min = minAngle() - wrapBuffer, max = maxAngle() + wrapBuffer;
         double best = Double.NaN;
         for (double c = degrees + 360 * Math.ceil((min - degrees) / 360); c <= max; c += 360) {
             if (Double.isNaN(best) || Math.abs(c - from) < Math.abs(best - from)) best = c;
@@ -398,6 +384,7 @@ public class Turret {
         predictedAngle += move;
         predictedVelocity = dt > 0 ? move / dt : 0;
 
+        servoPos = Range.clip(p, 0, 1);
         write(p);
     }
 
@@ -489,6 +476,21 @@ public class Turret {
 
     public double getServo2Pos() {
         return pos2;
+    }
+
+    // servo 1 pos the turret is commanded to right now (0..1). updates every loop, including right after a wrap.
+    // NaN until the first command
+    public double getServoPos() {
+        return servoPos;
+    }
+
+    // times tracking has wrapped (swung a full turn at pos 0 / 1)
+    public int getWraps() {
+        return wraps;
+    }
+
+    public void resetWraps() {
+        wraps = 0;
     }
 
     // deg/s

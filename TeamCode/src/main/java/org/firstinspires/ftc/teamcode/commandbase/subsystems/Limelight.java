@@ -272,6 +272,11 @@ public class Limelight {
         return newTagFrame ? average(tagDistances, cellTags) : Double.NaN;
     }
 
+    // distanceToGoal() from one cell's tags, held between frames. NaN if none of them are in view
+    public double distanceToGoal(int[] cellTags) {
+        return average(tagDistances, cellTags);
+    }
+
     public double freshAngle(int[] cellTags) {
         return newTagFrame ? average(tagAngles, cellTags) : Double.NaN;
     }

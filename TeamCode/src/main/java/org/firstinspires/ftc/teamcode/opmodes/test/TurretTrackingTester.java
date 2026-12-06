@@ -32,9 +32,9 @@ import java.util.Locale;
 // 2. Press a. The turret should swing to the goal, AIM ERROR (fused) should settle near 0.
 // 3. Drive and turn slowly. AIM ERROR should stay within a few deg. If it lags while turning, raise Turret.leadTime.
 // 4. Cover the limelight. LL Corrections should stop climbing, but it should keep tracking on pedro alone.
-// 5. Press y. Each time the goal goes behind the robot the turret should stop at the wrap (Clamped), wait
-//    until the goal is wrapBuffer past it, then swing a full turn ONCE. Wraps should go up by 1 per turn.
-//    If Wraps climbs fast while the goal sits behind the robot, raise Turret.wrapBuffer.
+// 5. Press y. Each time the turret reaches servo pos 0 or 1 it should swing a full turn ONCE and Servo pos
+//    should jump to the other side. Wraps should go up by 1 per turn.
+//    If Wraps climbs fast while the goal sits near a wrap, raise Turret.wrapBuffer.
 // 6. LL tx should read about Turret.cameraYawOffset when the shooter is centered on the goal.
 @Configurable
 @Config
@@ -144,7 +144,7 @@ public class TurretTrackingTester extends OpMode {
         joinedTelemetry.addData("Target Angle", turret.getTargetDegrees());
         joinedTelemetry.addData("Turret Angle (predicted)", turret.getPredictedAngle());
         joinedTelemetry.addData("Error vs predicted (deg)", (turret.getPredictedError()));
-        joinedTelemetry.addData("Servo 1 pos", turret.getServo1Pos());
+        joinedTelemetry.addData("Servo 1 pos", turret.getServoPos());
         joinedTelemetry.addLine();
 
         joinedTelemetry.addData("Mode", !turret.isEnabled() ? "OFF" : turret.isTracking() ? "TRACKING" : "HOLDING");
@@ -173,8 +173,8 @@ public class TurretTrackingTester extends OpMode {
         joinedTelemetry.addData("Filter dx", String.format(Locale.US, "%.2f deg", turret.getFilterDx()));
         joinedTelemetry.addLine();
 
-        joinedTelemetry.addData("Tracking", String.format(Locale.US, "%.0f to %.0f deg  wrap buffer %.1f deg",
-                Turret.trackLow(), Turret.trackHigh(),
+        joinedTelemetry.addData("Tracking", String.format(Locale.US, "%.0f to %.0f deg (pos %.3f to %.3f)  wrap buffer %.1f deg",
+                Turret.minAngle(), Turret.maxAngle(), Turret.lowPos(), Turret.highPos(),
                 Turret.wrapBuffer));
         joinedTelemetry.addData("Loop", String.format(Locale.US, "%.0f Hz", robot.getLoopTimeHz()));
         joinedTelemetry.update();

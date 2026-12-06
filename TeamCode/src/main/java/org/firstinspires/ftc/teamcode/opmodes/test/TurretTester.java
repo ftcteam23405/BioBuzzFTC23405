@@ -59,10 +59,11 @@ public class TurretTester extends OpMode {
         telemetry.addData("ANGLE (predicted, telemetry only)", "%.2f deg", turret.getPredictedAngle());
         telemetry.addData("Target", "%.2f deg", turret.getTarget());
         telemetry.addData("At target", turret.atTarget());
-        telemetry.addData("Servo pos", "1: %.4f   2: %.4f", turret.getServo1Pos(), turret.getServo2Pos());
+        telemetry.addData("Servo pos", "commanded %.4f   written 1: %.4f   2: %.4f",
+                turret.getServoPos(), turret.getServo1Pos(), turret.getServo2Pos());
         telemetry.addLine();
-        telemetry.addData("Range", "%.1f to %.1f deg", Turret.minAngle(), Turret.maxAngle());
-        telemetry.addData("Wrap", "pos %.4f = %.1f deg", Turret.wrapPos, Turret.wrapAngle());
+        telemetry.addData("Range / wraps at", "pos %.4f to %.4f = %.1f to %.1f deg",
+                Turret.lowPos(), Turret.highPos(), Turret.minAngle(), Turret.maxAngle());
         telemetry.addData("Forward", "pos %.4f  reversed %b", Turret.forwardPos, Turret.reversed);
         telemetry.addData("Servo 2", "mirrored %b  offset %.4f", Turret.servo2Mirrored, Turret.servo2Offset);
         telemetry.update();

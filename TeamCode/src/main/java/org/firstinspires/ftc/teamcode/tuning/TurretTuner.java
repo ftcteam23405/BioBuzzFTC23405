@@ -18,12 +18,11 @@ import java.util.Locale;
 // main turret tuner for the double servo turret. run TurretSyncTuner and TurretZeroTuner FIRST.
 // three modes, back = next mode. in every mode: left bumper = servos off (limp)   right bumper = servos on
 //
-// WRAP mode (pick where the turret wraps):
+// POS mode (look at the servo travel / wrap points):
 //   dpad up/down = servo 1 pos +/- bigPosStep   dpad left/right = +/- smallPosStep
-//   a = SET wrapPos HERE   x = go to the current wrapPos   b = go to forwardPos
-//   move the turret to the servo pos where you want it to wrap (usually where the wires run out, or right
-//   behind the robot) and press a. telemetry shows the turn of angles tracking will use. paste wrapPos into
-//   Turret.java, dashboard / panels changes are gone after a restart
+//   x = go to pos 0 (low wrap)   y = go to pos 1 (high wrap)   b = go to forwardPos
+//   the turret wraps at pos 0 and 1 (minPos / maxPos). if either end hits a hard stop or pulls the wires,
+//   pull minPos / maxPos in, dashboard / panels changes are gone after a restart
 //
 // ANGLE mode (check the angle math):
 //   dpad up/down = target +/- bigStep deg   dpad left/right = +/- smallStep deg (left = turret left)
@@ -34,8 +33,8 @@ import java.util.Locale;
 //
 // WRAP TEST mode (watch it wrap):
 //   right stick x = spin a fake goal angle at up to sweepSpeed deg/s   a = goal back to 0   x = reset wraps
-//   the turret follows the goal like tracking does. as the goal passes the wrap the turret should wait until
-//   it's wrapBuffer past, then swing a full turn ONCE (Wraps +1). if it flips back and forth raise wrapBuffer
+//   the turret follows the goal like tracking does. when it reaches servo pos 0 or 1 it should swing a full
+//   turn ONCE (Wraps +1) and Servo pos should jump to the other side. if it flips back and forth raise wrapBuffer
 @Configurable
 @Config
 @TeleOp
@@ -46,13 +45,13 @@ public class TurretTuner extends OpMode {
     public static double holdTime = 1.5;              // s
     public static double sweepSpeed = 120;            // deg/s at full stick
 
-    private enum Mode { WRAP, ANGLE, WRAP_TEST }
+    private enum Mode { POS, ANGLE, WRAP_TEST }
 
     private Turret turret;
     private JoinedTelemetry t;
-    private Mode mode = Mode.WRAP;
+    private Mode mode = Mode.POS;
 
-    private double pos;          // WRAP mode servo 1 pos
+    private double pos;          // POS mode servo 1 pos
     private double angleTarget;  // ANGLE mode deg
     private boolean stepping = false, atA = true;
     private final ElapsedTime stepTimer = new ElapsedTime();
@@ -76,14 +75,13 @@ public class TurretTuner extends OpMode {
     public void init_loop() {
         t.addLine("point the shooter forward, then press start. the turret goes to forwardPos on start");
         t.addData("forwardPos", Turret.forwardPos);
-        t.addData("wrapPos", Turret.wrapPos);
         t.update();
     }
 
     @Override
     public void start() {
         turret.setPrediction(0);
-        enterMode(Mode.WRAP);
+        enterMode(Mode.POS);
         loopTimer.reset();
     }
 
@@ -100,8 +98,8 @@ public class TurretTuner extends OpMode {
         if (gamepad1.rightBumperWasPressed()) enterMode(mode);
 
         switch (mode) {
-            case WRAP:
-                wrapMode();
+            case POS:
+                posMode();
                 break;
             case ANGLE:
                 angleMode();
@@ -119,7 +117,7 @@ public class TurretTuner extends OpMode {
         mode = m;
         stepping = false;
         switch (m) {
-            case WRAP:
+            case POS:
                 pos = turret.isEnabled() ? Turret.angleToPos(turret.getCommand()) : Turret.forwardPos;
                 turret.setServoPos(pos);
                 break;
@@ -135,21 +133,18 @@ public class TurretTuner extends OpMode {
         }
     }
 
-    private void wrapMode() {
+    private void posMode() {
         if (gamepad1.dpadUpWasPressed()) jog(bigPosStep);
         if (gamepad1.dpadDownWasPressed()) jog(-bigPosStep);
         if (gamepad1.dpadRightWasPressed()) jog(smallPosStep);
         if (gamepad1.dpadLeftWasPressed()) jog(-smallPosStep);
-        if (gamepad1.aWasPressed()) Turret.wrapPos = pos;
-        if (gamepad1.xWasPressed()) jogTo(Turret.wrapPos);
+        if (gamepad1.xWasPressed()) jogTo(Turret.lowPos());
+        if (gamepad1.yWasPressed()) jogTo(Turret.highPos());
         if (gamepad1.bWasPressed()) jogTo(Turret.forwardPos);
 
-        t.addLine("--- WRAP (back = next mode) ---");
+        t.addLine("--- POS (back = next mode) ---");
         t.addData("Servo 1 pos", String.format(Locale.US, "%.4f  (%.1f deg)", pos, Turret.posToAngle(pos)));
-        t.addLine("a = set wrapPos here   x = go to wrapPos   b = go to forward");
-        t.addLine();
-        t.addLine("paste into Turret.java:");
-        t.addLine(String.format(Locale.US, "public static double wrapPos = %.4f;", Turret.wrapPos));
+        t.addLine("x = go to pos 0 (wrap)   y = go to pos 1 (wrap)   b = go to forward");
     }
 
     private void jog(double step) {
@@ -211,8 +206,9 @@ public class TurretTuner extends OpMode {
         t.addData("Goal", String.format(Locale.US, "%.1f deg", heading));
         t.addData("Target", String.format(Locale.US, "%.1f deg", turret.getTarget()));
         t.addData("Predicted angle (telemetry only)", String.format(Locale.US, "%.1f deg", turret.getPredictedAngle()));
+        t.addData("Servo 1 pos (commanded)", String.format(Locale.US, "%.4f", turret.getServoPos()));
         t.addData("Wraps", wraps);
-        t.addData("Clamped (goal in dead zone)", Math.abs(heading - wrap180(target)) > 0.5);
+        t.addData("Clamped (at pos 0/1 or dead zone)", Math.abs(heading - wrap180(turret.getTarget())) > 0.5);
     }
 
     private static double wrap180(double deg) {
@@ -222,14 +218,13 @@ public class TurretTuner extends OpMode {
     private void telemetryCommon() {
         t.addLine();
         t.addData("Servos", turret.isEnabled() ? "ON" : "OFF (lb = off, rb = on)");
-        t.addData("Servo pos", String.format(Locale.US, "1: %.4f   2: %.4f", turret.getServo1Pos(), turret.getServo2Pos()));
-        t.addData("Servo range", String.format(Locale.US, "%.4f to %.4f  =  %.1f to %.1f deg",
-                Turret.lowPos(), Turret.highPos(), Turret.minAngle(), Turret.maxAngle()));
-        t.addData("Wrap", String.format(Locale.US, "pos %.4f  =  %.1f deg", Turret.wrapPos, Turret.wrapAngle()));
-        t.addData("Tracking range", String.format(Locale.US, "%.1f to %.1f deg  (+/- %.1f buffer)",
-                Math.max(Turret.minAngle(), Turret.windowLow()), Math.min(Turret.maxAngle(), Turret.windowHigh()), Turret.wrapBuffer));
-        double dead = 360 - (Math.min(Turret.maxAngle(), Turret.windowHigh()) - Math.max(Turret.minAngle(), Turret.windowLow()));
-        t.addData("Dead zone", dead > 0.5 ? String.format(Locale.US, "%.1f deg it can't reach", dead) : "none, full turn");
+        t.addData("Servo pos", String.format(Locale.US, "commanded %.4f   written 1: %.4f   2: %.4f",
+                turret.getServoPos(), turret.getServo1Pos(), turret.getServo2Pos()));
+        t.addData("Wraps at", String.format(Locale.US, "pos %.4f and %.4f  =  %.1f and %.1f deg  (+%.1f buffer)",
+                Turret.lowPos(), Turret.highPos(), Turret.minAngle(), Turret.maxAngle(), Turret.wrapBuffer));
+        double overlap = Turret.wrapOverlap();
+        t.addData("Dead zone", overlap < -0.5 ? String.format(Locale.US, "%.1f deg it can't reach", -overlap)
+                : String.format(Locale.US, "none, %.1f deg of overlap between the wraps", overlap));
         t.addData("Scale", String.format(Locale.US, "%.1f deg per 1.0 pos (servoRange %.0f / gearRatio %.2f)",
                 Turret.degreesPerPos(), Turret.servoRange, Turret.gearRatio));
     }

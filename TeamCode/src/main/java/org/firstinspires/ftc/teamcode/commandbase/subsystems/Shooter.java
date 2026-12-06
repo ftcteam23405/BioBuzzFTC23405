@@ -42,15 +42,23 @@ public class Shooter {
     public static double goalSwitchMargin = 6; // in. the other goal has to be this much closer before we switch to it,
 
 
-    // placeholder values, distances must be increasing
+    // distance -> target velocity and distance -> hood servo position, two separate linear interpolations
+    // on the same distances. distances must be increasing. build them with ShooterTuner, it prints these
+    // lines ready to paste. placeholder hoods are all closePos, so the hood doesn't move until this is tuned
     private static final double[] DISTANCES = {57.7, 60.5, 67.0, 78.1};
     private static final double[] VELOCITIES = {1440, 1450, 1450, 1560};
+    private static final double[] HOODS = {0.9, 0.9, 0.9, 0.9};
     private static final Interpolation velocityTable = new LinearInterpolation(DISTANCES, VELOCITIES);
+    private static final Interpolation hoodTable = new LinearInterpolation(DISTANCES, HOODS);
+
+    // true = the hood follows the table whenever the velocity follows the distance (setVelocityFromDistance/applyTable)
+    public static boolean autoHood = true;
 
     private final DcMotorEx shooterMotor;  // shooter1, the only one with an encoder
     private final DcMotorEx shooterMotor2; // shooter2, no encoder, just follows the power
 
     private Servo hood;
+    private double hoodPos = Double.NaN; // last position sent to the hood, NaN so the first one always goes through
 
     public static double closePos = 0.9;
 
@@ -193,12 +201,8 @@ public class Shooter {
 
     // limelightDistance must come from that goal's tags, see Limelight.freshDistanceToGoal(int[])
     public void setVelocityFromDistance(Pose robot, Pose goal, double limelightDistance) {
-        odometryDistance = robot.distance(goal);
-        if (!Double.isNaN(limelightDistance)) this.limelightDistance = limelightDistance;
-
-        // pedro dx moves the estimate, the limelight pulls it back when a tag is visible
-        goalDistance = distanceFilter.update(robot, goal, limelightDistance);
-        targetVelocity = velocityFor(goalDistance + distanceOffset);
+        updateDistance(robot, goal, limelightDistance);
+        applyTable(goalDistance + distanceOffset);
     }
 
     // target vel from ll distance only (no pedro), still filtered
@@ -207,13 +211,36 @@ public class Shooter {
 
         this.limelightDistance = distance;
         goalDistance = distanceFilter.update(distance);
-        targetVelocity = velocityFor(goalDistance + distanceOffset);
+        applyTable(goalDistance + distanceOffset);
+    }
+
+    // runs the distance filter without touching the velocity or hood, returns the fused distance
+    // (ShooterTuner calls this every loop so the fused distance is warm even while it sets the velocity by hand)
+    public double updateDistance(Pose robot, Pose goal, double limelightDistance) {
+        odometryDistance = robot.distance(goal);
+        if (!Double.isNaN(limelightDistance)) this.limelightDistance = limelightDistance;
+
+        // pedro dx moves the estimate, the limelight pulls it back when a tag is visible
+        goalDistance = distanceFilter.update(robot, goal, limelightDistance);
+        return goalDistance;
+    }
+
+    // target velocity and hood from the tables at this distance
+    public void applyTable(double distance) {
+        targetVelocity = velocityFor(distance);
+        if (autoHood) setHoodPos(hoodFor(distance));
     }
 
     //helper for vel lookup, clamped to the ends of the table
     public static double velocityFor(double distance) {
         double d = Range.clip(distance, DISTANCES[0], DISTANCES[DISTANCES.length - 1]);
         return velocityTable.interpolate(d);
+    }
+
+    // helper for hood lookup, clamped to the ends of the table
+    public static double hoodFor(double distance) {
+        double d = Range.clip(distance, DISTANCES[0], DISTANCES[DISTANCES.length - 1]);
+        return Range.clip(hoodTable.interpolate(d), 0, 1);
     }
 
     // the one of our 2 cells that's closer to the robot
@@ -300,8 +327,16 @@ public class Shooter {
         return Commands.waitUntil(this::atTarget);
     }
 
+    // only writes when the position changes, it gets called every loop
     public void setHoodPos(double pos) {
+        if (pos == hoodPos) return;
+        hoodPos = pos;
         hood.setPosition(pos);
+    }
+
+    // last position sent to the hood, NaN if it hasn't been set yet
+    public double getHoodPos() {
+        return hoodPos;
     }
 
     public void closeHood() {

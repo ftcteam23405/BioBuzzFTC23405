@@ -15,6 +15,7 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
 
 // hold right bumper = spin the shooter at velocity, let go = stop
 // dpad up/down = velocity +/- step
+// dpad right/left = hood position +/- hoodStep (servo position 0-1, also editable in panels)
 // y = intake on   b = intake reverse   a = intake off (speeds are in Intake in panels)
 // change velocity in panels while holding and it updates live. graph Target and Velocity in panels to watch it
 @Configurable
@@ -23,6 +24,8 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
 public class ShooterTester extends OpMode {
     public static double velocity = 1500; // ticks/s
     public static double step = 50;       // ticks/s per dpad press
+    public static double hoodPos = Shooter.closePos; // servo position, 0-1
+    public static double hoodStep = 0.01;            // per dpad press
 
     private JoinedTelemetry joinedTelemetry;
     private Shooter shooter;
@@ -45,6 +48,12 @@ public class ShooterTester extends OpMode {
     public void loop() {
         if (gamepad1.dpadUpWasPressed()) velocity += step;
         if (gamepad1.dpadDownWasPressed()) velocity = Math.max(0, velocity - step);
+
+        if (gamepad1.dpadRightWasPressed()) hoodPos += hoodStep;
+        if (gamepad1.dpadLeftWasPressed()) hoodPos -= hoodStep;
+        hoodPos = Math.max(0, Math.min(1, hoodPos));
+        // set every loop so changing hoodPos in panels takes effect live
+        shooter.setHoodPos(hoodPos);
 
         // set every loop so changing velocity in panels takes effect while holding
         if (gamepad1.right_bumper)
@@ -77,6 +86,7 @@ public class ShooterTester extends OpMode {
         joinedTelemetry.addData("At Target", shooter.atTarget());
         joinedTelemetry.addData("Power", shooter.getPower());
         joinedTelemetry.addData("Battery", String.format("%.2f V", shooter.getBatteryVoltage()));
+        joinedTelemetry.addData("Hood Pos", String.format("%.3f", hoodPos));
         joinedTelemetry.addLine();
         //joinedTelemetry.addData("Intake Full", intake.isFull());
         joinedTelemetry.addLine(intake.getCurrent());
