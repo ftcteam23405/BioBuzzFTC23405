@@ -36,9 +36,9 @@ public class Shooter {
 
 
     //nothing should ever be mirrored
-    public static double goalX = 58;
-    public static double audienceGoalY = 58;
-    public static double farGoalY = 83;
+    public static double goalX = 57.5;
+    public static double audienceGoalY = 50;
+    public static double farGoalY = 91;
     public static double goalSwitchMargin = 6; // in. the other goal has to be this much closer before we switch to it,
 
 
