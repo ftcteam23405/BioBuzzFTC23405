@@ -22,19 +22,19 @@ import java.util.Locale;
 
 // Runs the real tracking loop (Robot.periodic -> Turret.aim -> filter -> unwrap -> PID) while you drive, so you
 // can check the turret stays on the goal. Aims with Turret.AimSource.FUSED (pedro + limelight through the filter).
-// Graph Fused Angle, Odometry Angle, Target Angle and Turret Angle (predicted) in Panels/Dashboard.
+// Graph Fused Angle, Odometry Angle, Target Angle and Turret Angle in Panels/Dashboard.
 // sticks = field-centric drive   start = reset heading   dpad up = set pose to startX/Y/Heading
 // a = tracking on/off   b = center turret   y = spin in place at spinPower (watch it wrap)   x = reset stats
-// init: back = set the predicted turret angle to 0 (point the shooter forward first)
+// init: back = resync turret (point the shooter forward first)
 //
-// HOW TO TEST (run TurretSyncTuner, TurretZeroTuner and TurretTuner first):
+// HOW TO TEST (run TurretTester first so the encoder and limits are set up):
 // 1. Set blue to your alliance BEFORE init (it picks the limelight pipeline). Put the robot at startX/Y/Heading.
 // 2. Press a. The turret should swing to the goal, AIM ERROR (fused) should settle near 0.
-// 3. Drive and turn slowly. AIM ERROR should stay within a few deg. If it lags while turning, raise Turret.leadTime.
+// 3. Drive and turn slowly. AIM ERROR should stay within a few deg. If it lags while turning, raise Turret.kV.
 // 4. Cover the limelight. LL Corrections should stop climbing, but it should keep tracking on pedro alone.
-// 5. Press y. Each time the turret reaches servo pos 0 or 1 it should swing a full turn ONCE and Servo pos
-//    should jump to the other side. Wraps should go up by 1 per turn.
-//    If Wraps climbs fast while the goal sits near a wrap, raise Turret.wrapBuffer.
+// 5. Press y. Each time the goal goes behind the robot the turret should stop at the limit (Clamped), wait
+//    until the goal is wrapBuffer past it, then swing a full turn ONCE. Wraps should go up by 1 per turn.
+//    If Wraps climbs fast while the goal sits behind the robot, raise Turret.wrapBuffer.
 // 6. LL tx should read about Turret.cameraYawOffset when the shooter is centered on the goal.
 @Configurable
 @Config
@@ -65,12 +65,12 @@ public class TurretTrackingTester extends OpMode {
 
     @Override
     public void init_loop() {
-        if (gamepad1.backWasPressed()) robot.turret.setPrediction(0);
+        if (gamepad1.backWasPressed()) robot.turret.resync();
 
         robot.periodic();
         joinedTelemetry.addData("Alliance", robot.alliance);
-        joinedTelemetry.addData("Turret Angle (predicted)", robot.turret.getPredictedAngle());
-        joinedTelemetry.addLine("back if the shooter faces forward and Turret Angle (predicted) isn't ~0");
+        joinedTelemetry.addData("Turret Angle", robot.turret.getAngle());
+        joinedTelemetry.addLine("back to resync if the shooter faces forward and Turret Angle isn't ~0");
         joinedTelemetry.addLine("a after start to begin tracking");
         joinedTelemetry.update();
     }
@@ -113,11 +113,11 @@ public class TurretTrackingTester extends OpMode {
         }
 
         double target = turret.getTarget();
-        if (!Double.isNaN(lastTarget) && Math.abs(target - lastTarget) > 180) wraps++;
+        if (!Double.isNaN(lastTarget) && Math.abs(target - lastTarget) > Turret.ticksPerTurretRev() / 2) wraps++;
         lastTarget = target;
 
         // only count it once the turret has had a chance to get there, not mid-wrap or pinned at a limit
-        if (!turret.isClamped() && Math.abs(turret.getPredictedError()) < 30)
+        if (!turret.isClamped() && Math.abs(turret.getError()) < Turret.wrapError)
             maxAimError = Math.max(maxAimError, Math.abs(aimError()));
     }
 
@@ -131,7 +131,7 @@ public class TurretTrackingTester extends OpMode {
     private double aimError() {
         double fused = robot.turret.getFusedAngle();
         if (Double.isNaN(fused)) return 0;
-        return GoalAngleFilter.wrap(robot.turret.getPredictedAngle() - fused);
+        return GoalAngleFilter.wrap(robot.turret.getAngle() - fused);
     }
 
     private void updateTelemetry() {
@@ -142,9 +142,9 @@ public class TurretTrackingTester extends OpMode {
         joinedTelemetry.addData("Fused Angle", turret.getFusedAngle());
         joinedTelemetry.addData("Odometry Angle", turret.getOdometryAngle());
         joinedTelemetry.addData("Target Angle", turret.getTargetDegrees());
-        joinedTelemetry.addData("Turret Angle (predicted)", turret.getPredictedAngle());
-        joinedTelemetry.addData("Error vs predicted (deg)", (turret.getPredictedError()));
-        joinedTelemetry.addData("Servo 1 pos", turret.getServoPos());
+        joinedTelemetry.addData("Turret Angle", turret.getAngle());
+        joinedTelemetry.addData("Error (deg)", Turret.ticksToDegrees(turret.getError()));
+        joinedTelemetry.addData("Power", turret.getPower());
         joinedTelemetry.addLine();
 
         joinedTelemetry.addData("Mode", !turret.isEnabled() ? "OFF" : turret.isTracking() ? "TRACKING" : "HOLDING");
@@ -160,7 +160,7 @@ public class TurretTrackingTester extends OpMode {
         joinedTelemetry.addData("At target", turret.atTarget());
         joinedTelemetry.addData("Clamped", turret.isClamped());
         joinedTelemetry.addData("Wraps", wraps);
-        joinedTelemetry.addData("Target rate", String.format(Locale.US, "%.1f deg/s", (turret.getTargetRate())));
+        joinedTelemetry.addData("Target rate", String.format(Locale.US, "%.1f deg/s", Turret.ticksToDegrees(turret.getTargetRate())));
         joinedTelemetry.addLine();
 
         joinedTelemetry.addData("LL goal angle", String.format(Locale.US, "%.2f deg", turret.getLimelightAngle()));
@@ -173,9 +173,9 @@ public class TurretTrackingTester extends OpMode {
         joinedTelemetry.addData("Filter dx", String.format(Locale.US, "%.2f deg", turret.getFilterDx()));
         joinedTelemetry.addLine();
 
-        joinedTelemetry.addData("Tracking", String.format(Locale.US, "%.0f to %.0f deg (pos %.3f to %.3f)  wrap buffer %.1f deg",
-                Turret.minAngle(), Turret.maxAngle(), Turret.lowPos(), Turret.highPos(),
-                Turret.wrapBuffer));
+        joinedTelemetry.addData("Limits", String.format(Locale.US, "%.0f to %.0f deg  wrap buffer %.1f deg",
+                Turret.ticksToDegrees(Turret.minTicks), Turret.ticksToDegrees(Turret.maxTicks),
+                Turret.ticksToDegrees(Turret.wrapBuffer)));
         joinedTelemetry.addData("Loop", String.format(Locale.US, "%.0f Hz", robot.getLoopTimeHz()));
         joinedTelemetry.update();
     }

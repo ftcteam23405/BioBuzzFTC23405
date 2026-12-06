@@ -11,23 +11,18 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 
 @TeleOp
 public class Test extends OpMode {
-    Servo leftTurret, rightTurret;
     Servo latchServo;
     Servo flowerServo;
-    DcMotorEx shooter1, shooter2;
+    DcMotorEx shooter1;
     DcMotorEx intake, transfer;
-    double pos = 0;
     double speed;
 
     @Override
     public void init() {
-        leftTurret = hardwareMap.get(Servo.class, "turret1");
-        rightTurret = hardwareMap.get(Servo.class, "turret2");
         latchServo = hardwareMap.get(Servo.class, "latch");
         flowerServo = hardwareMap.get(Servo.class, "rightFlower");
         shooter1 = hardwareMap.get(DcMotorEx.class, "shooter1");
         shooter1.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        shooter2 = hardwareMap.get(DcMotorEx.class, "shooter2");
         intake = hardwareMap.get(DcMotorEx.class, "intake");
         intake.setDirection(DcMotorSimple.Direction.REVERSE);
         transfer = hardwareMap.get(DcMotorEx.class, "transfer");
@@ -62,20 +57,9 @@ public class Test extends OpMode {
             }
         }
 
-        if (gamepad1.left_bumper) {
-            pos -= 0.01;
-        } else if (gamepad1.right_bumper) {
-            pos += 0.01;
-        }
-
-        rightTurret.setPosition(pos);
-        leftTurret.setPosition(pos);
-
         shooter1.setPower(-gamepad1.left_stick_y);
-        shooter2.setPower(gamepad1.left_stick_y);
 
         telemetry.addData("speed", shooter1.getVelocity() / 7.0);
-        telemetry.addData("pos", pos);
         telemetry.update();
     }
 }

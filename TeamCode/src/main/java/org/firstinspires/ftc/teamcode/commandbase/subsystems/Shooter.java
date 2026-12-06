@@ -54,8 +54,7 @@ public class Shooter {
     // true = the hood follows the table whenever the velocity follows the distance (setVelocityFromDistance/applyTable)
     public static boolean autoHood = true;
 
-    private final DcMotorEx shooterMotor;  // shooter1, the only one with an encoder
-    private final DcMotorEx shooterMotor2; // shooter2, no encoder, just follows the power
+    private final DcMotorEx shooterMotor;  // shooter1, the only shooter motor
 
     private Servo hood;
     private double hoodPos = Double.NaN; // last position sent to the hood, NaN so the first one always goes through
@@ -85,17 +84,13 @@ public class Shooter {
 
     public Shooter(HardwareMap hardwareMap) {
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter1");
-        shooterMotor2 = hardwareMap.get(DcMotorEx.class, "shooter2");
         voltageSensors = hardwareMap.getAll(VoltageSensor.class);
 
         hood = hardwareMap.get(Servo.class, "hood");
         shooterMotor.setDirection(DcMotorSimple.Direction.FORWARD);
-        shooterMotor2.setDirection(DcMotorSimple.Direction.REVERSE);
 
         shooterMotor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        shooterMotor2.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         shooterMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        shooterMotor2.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
 
         stop();
     }
@@ -132,7 +127,7 @@ public class Shooter {
         return targetVelocity;
     }
 
-    // only shooter1 has an encoder, so the PID and atTarget() use its velocity alone
+    // shooter1 is the only shooter motor, the PID and atTarget() use its velocity
     public double getVelocity() {
         return shooterMotor.getVelocity();
     }
@@ -177,7 +172,6 @@ public class Shooter {
     private void setPower(double power) {
         this.power = power;
         shooterMotor.setPower(power);
-        shooterMotor2.setPower(power);
     }
 
     public double getPower() {
