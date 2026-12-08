@@ -173,7 +173,7 @@ public class Teleop extends OpMode {
         }
 
         if (gamepad2.xWasPressed()) {
-            robot.turret.startTracking();
+            robot.setTurretKilled(false); // starts tracking and keeps the kill switch flag in sync
         }
     }
 
@@ -201,7 +201,7 @@ public class Teleop extends OpMode {
         joinedTelemetry.addData("Shooter At Target", robot.shooter.atTarget());
         joinedTelemetry.addLine();
 
-        joinedTelemetry.addData("Latch Closed", robot.latch.isOpen());
+        joinedTelemetry.addData("Latch Open", robot.latch.isOpen());
         joinedTelemetry.addData("Hold Position", hold);
         joinedTelemetry.update();
     }

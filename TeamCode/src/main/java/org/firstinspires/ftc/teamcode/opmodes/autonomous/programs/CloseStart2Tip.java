@@ -63,7 +63,7 @@ public class CloseStart2Tip extends OpMode {
     }
 
     public Path intake() {
-        return curve(startPose, intakeCtrl1, intakeEnd).linear(startPose, intakeEnd).with(Constants.foresightConfig.maxPathSpeed.at(0.8));
+        return curve(startPose, intakeCtrl1, intakeEnd).linear(startPose, intakeEnd).with(Constants.foresightConfig.maxPathSpeed.at(0.6));
     }
 
     public Path goAcross1() { return line(intakeEnd, goAcross1End).linear(intakeEnd, goAcross1End); }
