@@ -52,7 +52,7 @@ import java.util.Map;
 @Config
 @TeleOp
 public class GoalDistanceFilterTuner extends OpMode {
-    public static double startX = 8, startY = 134, startHeadingDeg = 90; //start in top left corner pedro
+    public static double startX = 70.5, startY = 70.5, startHeadingDeg = 0; //start in top left corner pedro
     public static double trueDistance = 0;   // tape measured distance to the goal center, 0 = don't score errors
     public static double weightStep = 0.05;
     public static double offsetStep = 0.5;
