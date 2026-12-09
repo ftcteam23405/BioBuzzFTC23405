@@ -33,8 +33,8 @@ public class Constants {
             c -> {
                 c.name.set("pinpoint");
                 c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
-                c.xPodOffset.set(2.0754199891578495);
-                c.yPodOffset.set(0.8691194489246279);
+                c.xPodOffset.set(1.9);
+                c.yPodOffset.set(-3.5);
                 c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD);
                 c.yPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED);
                 c.globalDistanceUnit.set(DistanceUnit.INCH);
@@ -45,7 +45,7 @@ public class Constants {
             c -> {
                 Controller primaryTranslationalForward = Controller.proportional(0.5061104391471792);
                 Controller secondaryTranslationalForward = Controller.proportional(0.18699428374488253);
-                Controller primaryTranslationalLateral = Controller.proportional(0.9146251236965958);
+                Controller primaryTranslationalLateral = Controller.proportional(0.7146251236965958);
                 Controller secondaryTranslationalLateral = Controller.proportional(0.33792954397248315);
 
                 c.forwardTranslational.set(Controller.piecewise(secondaryTranslationalForward).put(2.5, primaryTranslationalForward));
