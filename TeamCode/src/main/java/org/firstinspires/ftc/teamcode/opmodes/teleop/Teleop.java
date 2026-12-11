@@ -34,6 +34,13 @@ public class Teleop extends OpMode {
 
     private boolean lastRightTrigger = false; // gamepad2 right trigger last loop, for the tracking toggle
 
+    public static double shootLatchDelaySeconds = 0.5; // latch opens, then the transfer starts after this
+    private boolean intaking = false;
+    private boolean shooting = false;
+    private final ElapsedTime shootTimer = new ElapsedTime();
+    private boolean lastIntakeTrigger = false;
+    private boolean lastShootTrigger = false;
+
     public boolean hold = false;
     public double speed = 1;
 
@@ -52,14 +59,14 @@ public class Teleop extends OpMode {
     }
 
     @Override
-    public void init_loop() { //what happens when looping on init
+    public void init_loop() {
 
         if (gamepad1.backWasPressed()) //skip the saved auto pose and start from the field center
             robot.setPose(new Pose(70.5, 70.5, 0));
 
         joinedTelemetry.addData("Robot Saved Pose", robot.getEnd()); //way to check saved pose after auto
         joinedTelemetry.addData("Follower Pose", robot.follower.pose().toString());
-        joinedTelemetry.addLine("Gamepad 1 back: reset pose to (70.5, 72, 0)");
+        joinedTelemetry.addLine("Gamepad 1 back: reset pose to (70.5, 70.5, 0)");
         joinedTelemetry.update();
         robot.turret.setAimSource(Turret.AimSource.FUSED); // pedro + limelight through GoalAngleFilter
     }
@@ -85,25 +92,7 @@ public class Teleop extends OpMode {
         if (gamepad1.startWasPressed())
             robot.resetHeading();
 
-        if (gamepad1.right_trigger_pressed) {
-            robot.intake();
-        }
-        else if (gamepad1.left_trigger_pressed) {
-            robot.intake.intakeReverse();
-        }
-        else {
-            robot.intake.intakeOff();
-        }
-
-        if (gamepad1.rightBumperWasReleased()) {
-            robot.latch.close();
-            robot.intake.intakeOff();
-        }
-
-        if (gamepad1.right_bumper) {
-            robot.latch.open();
-            robot.transfer.transferOn();
-        }
+        intakeAndShootControls();
 
         if (gamepad1.yWasPressed()) {
             Scheduler.schedule(robot.flowerMech.up());
@@ -154,6 +143,42 @@ public class Teleop extends OpMode {
     public void stop() { //what happens when stop button is clicked
         robot.setEnd();
         Scheduler.reset();
+    }
+
+
+
+    private void intakeAndShootControls() {
+        boolean intakeTrigger = gamepad1.right_trigger_pressed;
+        if (intakeTrigger && !lastIntakeTrigger) {
+            intaking = !intaking;
+            shooting = false;
+            robot.latch.close();
+        }
+        lastIntakeTrigger = intakeTrigger;
+
+        boolean shootTrigger = gamepad1.left_trigger_pressed;
+        if (shootTrigger && !lastShootTrigger) {
+            shooting = !shooting;
+            intaking = false;
+            if (shooting) {
+                robot.latch.open();
+                shootTimer.reset();
+            } else {
+                robot.latch.close();
+            }
+        }
+        lastShootTrigger = shootTrigger;
+
+        // ball at the sensor: stop intaking
+        if (intaking && robot.transfer.isFull())
+            intaking = false;
+
+        if (gamepad1.left_bumper)
+            robot.reverseIntake();
+        else if (intaking || (shooting && shootTimer.seconds() >= shootLatchDelaySeconds))
+            robot.feed();
+        else
+            robot.intakeOff();
     }
 
     // dpad up = +5 deg (left / ccw), dpad down = -5 deg (right / cw). steps from the current target so held
