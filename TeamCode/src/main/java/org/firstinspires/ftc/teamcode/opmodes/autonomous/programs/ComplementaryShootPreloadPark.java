@@ -26,6 +26,7 @@ public class ComplementaryShootPreloadPark extends OpMode {
     public static boolean trackTurret = false;
     public static double launchDeg = 30;
 
+    public static double latchDelayMs = 500; // latch opens, then the intake + transfer start after this (same as teleop)
     public static double launchMs = 4000;
     public static double aimTimeoutMs = 1500;
 
@@ -39,6 +40,8 @@ public class ComplementaryShootPreloadPark extends OpMode {
                         Commands.waitUntil(() -> robot.shooter.atTarget() && robot.turret.atTarget()),
                         Commands.waitMs(aimTimeoutMs)
                 ),
+                Commands.instant(robot.latch::open),
+                Commands.waitMs(latchDelayMs),
                 Commands.instant(robot::feed),
                 Commands.waitMs(launchMs),
                 Commands.instant(robot::stopFeed) // intake + transfer off, latch closed
@@ -60,6 +63,7 @@ public class ComplementaryShootPreloadPark extends OpMode {
         Scheduler.reset();
         robot = new Robot(hardwareMap, alliance);
         robot.setPose(paths.startPose);
+        robot.latch.close();
     }
 
     @Override

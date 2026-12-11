@@ -64,13 +64,10 @@ public class Complementary1Tip extends OpMode {
         });
     }
 
-    // keep intaking until the transfer sensor sees a ball or we time out
+    // keep intaking for intakeMs after the path ends
     private Command finishIntake() {
         return sequential(
-                race(
-                        Commands.waitUntil(robot.transfer::isFull),
-                        Commands.waitMs(intakeMs)
-                ),
+                Commands.waitMs(intakeMs),
                 Commands.instant(robot::intakeOff)
         );
     }

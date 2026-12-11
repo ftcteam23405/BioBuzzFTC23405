@@ -29,7 +29,7 @@ public class CloseStart2Tip extends OpMode {
     private final CloseStart2TipPath paths = new CloseStart2TipPath();
 
     public static double launch1Deg = -90;
-    public static double launch2Deg = -185;
+    public static double launch2Deg = 167; // turret limit is +/-180, goal is ~+167 from goAcross2End
     public static double launch3Deg = -165;
 
     public static double intakePathSpeed = 0.6;
@@ -71,10 +71,7 @@ public class CloseStart2Tip extends OpMode {
 
     private Command finishIntake() {
         return sequential(
-                race(
-                        Commands.waitUntil(robot.transfer::isFull),
-                        Commands.waitMs(intakeMs)
-                ),
+                Commands.waitMs(intakeMs),
                 Commands.instant(robot::intakeOff)
         );
     }
@@ -155,7 +152,6 @@ public class CloseStart2Tip extends OpMode {
         telemetry.addData("Shooter Velocity (ticks/s)", robot.shooter.getVelocity());
         telemetry.addData("Turret Target (deg)", robot.turret.getTargetDegrees());
         telemetry.addData("Turret Angle (deg)", robot.turret.getAngle());
-        telemetry.addData("Transfer Full", robot.transfer.isFull());
         telemetry.update();
     }
 
