@@ -1,139 +1,123 @@
 package org.firstinspires.ftc.teamcode.opmodes.autonomous.programs;
 
-import static com.pedropathing.api.Paths.curve;
-import static com.pedropathing.api.Paths.line;
-
-import com.bylazar.configurables.annotations.Configurable;
-import com.pedropathing.api.Paths;
-import com.pedropathing.api.PoseFactory;
-import com.pedropathing.ivy.Command;
-import com.pedropathing.ivy.Scheduler;
-import com.pedropathing.ivy.commands.Commands;
-import com.pedropathing.math.Pose;
-import com.pedropathing.paths.Path;
-
-import static com.pedropathing.ivy.Scheduler.schedule;
 import static com.pedropathing.ivy.groups.Groups.parallel;
 import static com.pedropathing.ivy.groups.Groups.race;
 import static com.pedropathing.ivy.groups.Groups.sequential;
 import static com.pedropathing.ivy.pedro.PedroCommands.follow;
 
+import com.bylazar.configurables.annotations.Configurable;
+import com.pedropathing.ivy.Command;
+import com.pedropathing.ivy.Scheduler;
+import com.pedropathing.ivy.commands.Commands;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 
 import org.firstinspires.ftc.teamcode.commandbase.Robot;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.FlowerIntake;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
+import org.firstinspires.ftc.teamcode.opmodes.autonomous.pathing.CloseStart2TipPath;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
+// close start, 2 tip: shoot the preloads, intake along the wall, cross the field and shoot, drop the flower
+// mech and hit the flower twice to intake, shoot again, then park
+// blue runs red's coordinates with the field turned 180, so both alliances use the same path
 @Configurable
 public class CloseStart2Tip extends OpMode {
 
     Robot robot;
     final Alliance alliance;
 
-    private final Pose startPose;
-    private final Pose intakeEnd;
-    private final Pose intakeCtrl1;
-    private final Pose goAcross1End;
-    private final Pose goAcross2End;
-    private final Pose goToFlowerEnd;
-    private final Pose parkEnd;
-
+    private final CloseStart2TipPath paths = new CloseStart2TipPath();
 
     public static double launch1Deg = -90;
     public static double launch2Deg = -185;
     public static double launch3Deg = -165;
 
-    public static double launchMs = 4000;
-    public static double intakeMs = 1200;
-    public static double aimTimeoutMs = 1500;
+    public static double intakePathSpeed = 0.6;
 
+    public static double latchDelayMs = 500;
+    public static double launchMs = 4000;
+    public static double aimTimeoutMs = 1500;
+    public static double intakeMs = 1200;
+    public static double flowerDownMs = 500;
+    public static double flowerUpDelayMs = 300;
 
     public CloseStart2Tip(Alliance alliance) {
         this.alliance = alliance;
-
-        PoseFactory poseFactory = PoseFactory.degrees();
-
-        startPose = poseFactory.of(56.5, 7.5, 180);
-        intakeEnd = poseFactory.of(12, 7.5, 180);
-        intakeCtrl1 = poseFactory.of(35.96, 14.5, 0);
-        goAcross1End = poseFactory.of(65, 25.59, 90);
-        goAcross2End = poseFactory.of(65, 116, 90);
-        goToFlowerEnd = poseFactory.of(47, 123, 90);
-        parkEnd = poseFactory.of(9.77, 116.36, 0);
     }
 
-    public Path intake() {
-        return curve(startPose, intakeCtrl1, intakeEnd).linear(startPose, intakeEnd).with(Constants.foresightConfig.maxPathSpeed.at(0.6));
-    }
-
-    public Path goAcross1() { return line(intakeEnd, goAcross1End).linear(intakeEnd, goAcross1End); }
-    public Path goAcross2() { return line(goAcross1End, goAcross2End).constant(goAcross1End); }
-    public Path goAcross() { //concatenation of goAcross paths
-        return Paths.path(goAcross1(), goAcross2());
-    }
-
-    public Path goToFlower() {
-        return line(goAcross2End, goToFlowerEnd).linear(goAcross2End, goToFlowerEnd);
-    }
-
-    public Path park() {
-        return line(goToFlowerEnd, parkEnd).linear(goToFlowerEnd, parkEnd);
-    }
-
-
+    // wait for the shooter + turret (or time out), open the latch, give it time to clear, then feed
     private Command launch() {
         return sequential(
                 race(
                         Commands.waitUntil(() -> robot.shooter.atTarget() && robot.turret.atTarget()),
                         Commands.waitMs(aimTimeoutMs)
                 ),
+                Commands.instant(robot.latch::open),
+                Commands.waitMs(latchDelayMs),
                 Commands.instant(robot::feed),
                 Commands.waitMs(launchMs),
-                Commands.instant(robot::stopFeed)
+                Commands.instant(robot::stopFeed) // intake + transfer off, latch closed
         );
+    }
+
+
+    private Command startIntake() {
+        return Commands.instant(() -> {
+            robot.latch.close();
+            robot.feed();
+        });
     }
 
 
     private Command finishIntake() {
         return sequential(
-                Commands.waitMs(intakeMs),
+                race(
+                        Commands.waitUntil(robot.transfer::isFull),
+                        Commands.waitMs(intakeMs)
+                ),
                 Commands.instant(robot::intakeOff)
         );
     }
 
-    private Command startIntake() {
-        return Commands.instant(() -> {
-            robot.intake();
-            robot.transfer.transferOn();
-        });
-    }
-
-
+    // PATH TEST: mechanism routines are commented out so only the drive runs. uncomment to bring them back
     public Command autoRoutine() {
         return sequential(
-                //robot.flowerMech.goUp(),
-                launch(),
-
-                startIntake(),
-
-                parallel(follow(robot.follower, intake()), robot.turret.toTargetDegrees(launch2Deg)),
-                finishIntake()
-
-//                follow(robot.follower, goAcross()),
+                // preloads
 //                launch(),
-//
-//                robot.turret.toTargetDegrees(launch3Deg),
-//                robot.flowerMech.goDown(),
-//                Commands.waitMs(1000),
+
+                // intake along the wall, swing the turret for the next shot on the way
 //                startIntake(),
-//                follow(robot.follower, goToFlower()),
+                parallel(
+                        follow(robot.follower, paths.intake().with(Constants.foresightConfig.maxPathSpeed.at(intakePathSpeed)))
+//                        , robot.turret.toTargetDegrees(launch2Deg)
+                ),
+//                finishIntake(),
+
+                // cross the field and shoot
+                follow(robot.follower, paths.goAcross1()),
+                follow(robot.follower, paths.goAcross2()),
+//                robot.flowerMech.down(),
+//                launch(),
+
+                // flower: drop the mech, hit it, back up, hit it again
+//                robot.turret.toTargetDegrees(launch3Deg),
+//                startIntake(),
+                follow(robot.follower, paths.goToFlower()),
+                follow(robot.follower, paths.backUpFlower()),
+                follow(robot.follower, paths.goToFlower2()),
 //                finishIntake(),
 //                launch(),
-//
+
+                // park
 //                robot.turret.toTargetDegrees(0),
 //                Commands.instant(robot.shooter::stop),
-//                parallel(follow(robot.follower, park()), sequential(Commands.waitMs(300), robot.flowerMech.goUp()))
-
+                parallel(
+                        sequential(
+                                follow(robot.follower, paths.park1()),
+                                follow(robot.follower, paths.newMove())
+                        )
+//                        , sequential(Commands.waitMs(flowerUpDelayMs), robot.flowerMech.up())
+                )
         );
     }
 
@@ -141,13 +125,17 @@ public class CloseStart2Tip extends OpMode {
     public void init() {
         Scheduler.reset();
         robot = new Robot(hardwareMap, alliance);
-        robot.setPose(startPose);
+        robot.setPose(paths.startPose);
+        robot.latch.close();
     }
 
     @Override
     public void start() {
-        robot.shooter.startTracking();
-        robot.turret.setTargetDegrees(launch1Deg);
+        robot.flowerMech.toUp();
+        // PATH TEST: shooter off, turret held forward
+//        robot.shooter.startTracking();
+//        robot.turret.setTargetDegrees(launch1Deg);
+        robot.turret.setTargetDegrees(0);
         Scheduler.schedule(autoRoutine());
     }
 
@@ -155,8 +143,7 @@ public class CloseStart2Tip extends OpMode {
     public void loop() {
         Scheduler.execute();
         robot.periodic();
-        String drivetrainString = robot.follower.debug().drivetrain().toString();
-        telemetry.addLine(drivetrainString);
+        telemetry.addLine(robot.follower.debug().drivetrain().toString());
         telemetry.addData("X", robot.follower.pose().x());
         telemetry.addData("Y", robot.follower.pose().y());
         telemetry.addData("Heading", Math.toDegrees(robot.follower.pose().heading()));
@@ -168,6 +155,7 @@ public class CloseStart2Tip extends OpMode {
         telemetry.addData("Shooter Velocity (ticks/s)", robot.shooter.getVelocity());
         telemetry.addData("Turret Target (deg)", robot.turret.getTargetDegrees());
         telemetry.addData("Turret Angle (deg)", robot.turret.getAngle());
+        telemetry.addData("Transfer Full", robot.transfer.isFull());
         telemetry.update();
     }
 
@@ -176,5 +164,4 @@ public class CloseStart2Tip extends OpMode {
         robot.setEnd();
         Scheduler.reset();
     }
-
 }

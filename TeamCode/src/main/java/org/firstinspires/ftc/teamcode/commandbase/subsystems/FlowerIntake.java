@@ -14,10 +14,10 @@ public class FlowerIntake {
 
     public final Servo rightFlowerServo; // leftFlowerServo;
 
-    public static double upPos = 0.25;
+    public static double upPos = 0.6;
 
     public static double middlePos = 0.5;
-    public static double downPos = 0.6;
+    public static double downPos = 0.25;
 
     public FlowerIntake(HardwareMap hardwareMap) {
         rightFlowerServo = hardwareMap.get(Servo.class, "rightFlower");
@@ -27,6 +27,14 @@ public class FlowerIntake {
     public void setPos(double pos) {
         rightFlowerServo.setPosition(pos);
         // leftFlowerServo.setPosition(pos);
+    }
+
+    public void toUp() {
+        setPos(upPos);
+    }
+
+    public void toDown() {
+        setPos(downPos);
     }
 
     public CommandBuilder up() {

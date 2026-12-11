@@ -64,6 +64,7 @@ public class ComplementaryShootPreloadPark extends OpMode {
 
     @Override
     public void start() {
+        robot.flowerMech.toUp();
         robot.shooter.startTracking();
         if (trackTurret) robot.turret.startTracking();
         else robot.turret.setTargetDegrees(launchDeg);

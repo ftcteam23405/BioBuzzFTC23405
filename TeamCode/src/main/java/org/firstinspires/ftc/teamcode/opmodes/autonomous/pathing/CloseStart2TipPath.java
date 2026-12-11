@@ -10,20 +10,21 @@ public class CloseStart2TipPath {
 
     private final PoseFactory poseFactory = PoseFactory.degrees();
 
-    private final Pose startPose = poseFactory.of(56.5, 7.5, 180);
-    private final Pose intakeEnd = poseFactory.of(12, 9, 190);
-    private final Pose intakeCtrl1 = poseFactory.of(35.96, 14.5, 0);
+    public final Pose startPose = poseFactory.of(56.5, 7.5, 180);
+    private final Pose intakeEnd = poseFactory.of(11, 7.5, 180);
     private final Pose goAcross1End = poseFactory.of(63.4, 25.59, 90);
     private final Pose goAcross2End = poseFactory.of(63, 116, 90);
-    private final Pose goToFlowerEnd = poseFactory.of(47, 123, 90);
-    private final Pose parkEnd = poseFactory.of(9.77, 116.36, 0);
+    private final Pose goToFlowerEnd = poseFactory.of(47, 121.91, 90);
+    private final Pose backUpFlowerEnd = poseFactory.of(47.05, 112.9, 90);
+    private final Pose park1End = poseFactory.of(10, 63, 0);
+    private final Pose newMoveEnd = poseFactory.of(10, 95, 0);
 
-    /** intake — 45.115 in */
+    /** intake — 45.5 in */
     public Path intake() {
-        return curve(startPose, intakeCtrl1, intakeEnd).linear(startPose, intakeEnd);
+        return line(startPose, intakeEnd).linear(startPose, intakeEnd);
     }
 
-    /** goAcross1 — 54.011 in */
+    /** goAcross1 — 55.435 in */
     public Path goAcross1() {
         return line(intakeEnd, goAcross1End).linear(intakeEnd, goAcross1End);
     }
@@ -33,13 +34,28 @@ public class CloseStart2TipPath {
         return line(goAcross1End, goAcross2End).constant(90);
     }
 
-    /** goToFlower — 17.464 in */
+    /** goToFlower — 17.057 in */
     public Path goToFlower() {
         return line(goAcross2End, goToFlowerEnd).linear(goAcross2End, goToFlowerEnd);
     }
 
-    /** park — 37.817 in */
-    public Path park() {
-        return line(goToFlowerEnd, parkEnd).linear(goToFlowerEnd, parkEnd);
+    /** backUpFlower — 9.01 in */
+    public Path backUpFlower() {
+        return line(goToFlowerEnd, backUpFlowerEnd).constant(90);
+    }
+
+    /** goToFlower2 — 9.01 in */
+    public Path goToFlower2() {
+        return line(backUpFlowerEnd, goToFlowerEnd).constant(90);
+    }
+
+    /** park1 — 69.566 in */
+    public Path park1() {
+        return line(goToFlowerEnd, park1End).linear(goToFlowerEnd, park1End);
+    }
+
+    /** New move — 32 in */
+    public Path newMove() {
+        return line(park1End, newMoveEnd).linear(park1End, newMoveEnd);
     }
 }

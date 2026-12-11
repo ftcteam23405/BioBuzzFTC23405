@@ -30,6 +30,7 @@ public class Complementary1Tip extends OpMode {
     public static boolean trackTurret = false; // false: hold the turret at launchDeg instead of aiming from pose
     public static double launchDeg = 0;
 
+    public static double latchDelayMs = 500; // latch opens, then the intake + transfer start after this (same as teleop)
     public static double launchMs = 4000;
     public static double aimTimeoutMs = 1500;
     public static double flowerDownMs = 500;
@@ -40,28 +41,36 @@ public class Complementary1Tip extends OpMode {
         this.alliance = alliance;
     }
 
+    // wait for the shooter + turret (or time out), open the latch, give it time to clear, then feed
     private Command launch() {
         return sequential(
                 race(
                         Commands.waitUntil(() -> robot.shooter.atTarget() && robot.turret.atTarget()),
                         Commands.waitMs(aimTimeoutMs)
                 ),
+                Commands.instant(robot.latch::open),
+                Commands.waitMs(latchDelayMs),
                 Commands.instant(robot::feed),
                 Commands.waitMs(launchMs),
-                Commands.instant(robot::stopFeed)
+                Commands.instant(robot::stopFeed) // intake + transfer off, latch closed
         );
     }
 
+    // latch closed so balls stop at the transfer instead of going into the shooter
     private Command startIntake() {
         return Commands.instant(() -> {
-            robot.intake();
-            robot.transfer.transferOn();
+            robot.latch.close();
+            robot.feed();
         });
     }
 
+    // keep intaking until the transfer sensor sees a ball or we time out
     private Command finishIntake() {
         return sequential(
-                Commands.waitMs(intakeMs),
+                race(
+                        Commands.waitUntil(robot.transfer::isFull),
+                        Commands.waitMs(intakeMs)
+                ),
                 Commands.instant(robot::intakeOff)
         );
     }
@@ -95,11 +104,12 @@ public class Complementary1Tip extends OpMode {
         Scheduler.reset();
         robot = new Robot(hardwareMap, alliance);
         robot.setPose(paths.startPose);
-        robot.flowerMech.setPos(FlowerIntake.upPos); // start with the flower mech stowed
+        robot.latch.close();
     }
 
     @Override
     public void start() {
+        robot.flowerMech.toUp();
         robot.shooter.startTracking();
         if (trackTurret) robot.turret.startTracking();
         else robot.turret.setTargetDegrees(launchDeg);
