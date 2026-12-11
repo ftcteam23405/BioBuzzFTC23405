@@ -47,7 +47,7 @@ public class Shooter {
     // lines ready to paste. placeholder hoods are all closePos, so the hood doesn't move until this is tuned
     private static final double[] DISTANCES = {57.7, 60.5, 67.0, 78.1};
     private static final double[] VELOCITIES = {1440, 1450, 1450, 1560};
-    private static final double[] HOODS = {0.9, 0.9, 0.9, 0.9};
+    private static final double[] HOODS = {0.94, 0.94, 0.94, 0.94};
     private static final Interpolation velocityTable = new LinearInterpolation(DISTANCES, VELOCITIES);
     private static final Interpolation hoodTable = new LinearInterpolation(DISTANCES, HOODS);
 
@@ -59,7 +59,7 @@ public class Shooter {
     private Servo hood;
     private double hoodPos = Double.NaN; // last position sent to the hood, NaN so the first one always goes through
 
-    public static double closePos = 0.9;
+    public static double closePos = 0.94;
 
     private final List<VoltageSensor> voltageSensors;
 

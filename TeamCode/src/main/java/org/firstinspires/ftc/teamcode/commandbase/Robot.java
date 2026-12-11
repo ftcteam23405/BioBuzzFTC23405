@@ -44,7 +44,7 @@ public class Robot {
     public double loops = 0, lastLoop = 0, loopTime = 0;
 
 
-    public static double cornerX = 9, cornerY = 133, cornerHeadingDeg = 0;
+    public static double cornerX = 9.6, cornerY = 137, cornerHeadingDeg = 0;
 
     private boolean turretKilled = false; // kill switch: turret holds at 0 and stops tracking the goal
 

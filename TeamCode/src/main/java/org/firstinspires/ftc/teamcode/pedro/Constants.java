@@ -16,6 +16,9 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
 public class Constants {
+    // global cap on path following speed (fraction of max), applies to every auto path
+    public static double autoPathSpeed = 0.6;
+
     public static MecanumConfig drivetrainConfig = new MecanumConfig(
             c -> {
                 c.frontLeftName.set("fl");
@@ -54,7 +57,7 @@ public class Constants {
                 c.coast.set(Controller.proportionalFeedforward(0.012181531155916414));
                 c.brake.set(Controller.proportionalFeedforward(0.010354301482528952));
 
-                c.headingFeedback.set(Controller.proportional(12.81751809950211));
+                c.headingFeedback.set(Controller.proportional(3.81751809950211));
                 c.headingBrakeCoefficients.set(Vector2D.cartesian(0.07561034173005027, 0.005720554331448939));
 
                 c.linearBrakeCoefficients.set(Matrix.diag(0.15371502560519593, 0.06578015978649797));
@@ -64,6 +67,8 @@ public class Constants {
                 c.maxAchievableStrafeVelocity.set(60.26560382481206);
                 c.naturalForwardDeceleration.set(20.327275674149064);
                 c.naturalStrafeDeceleration.set(57.704887469585536);
+
+                c.maxPathSpeed.set(autoPathSpeed);
             }
     );
     public static Follower create(HardwareMap h) {

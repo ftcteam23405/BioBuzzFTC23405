@@ -55,7 +55,7 @@ public class ShooterTuner extends OpMode {
     private Shooter shooter;
     private Intake intake;
     private Limelight limelight;
-    private Alliance alliance = Alliance.BLUE;
+    private Alliance alliance = Alliance.RED;
 
     private Pose goal = null; // current goal, kept so it doesn't flicker between the two cells
     private double manualVelocity = startVelocity;
