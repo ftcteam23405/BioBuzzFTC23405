@@ -34,17 +34,17 @@ public class Complementary2TipPath {
 
     /** leave — 24.963 in */
     public Path leave() {
-        return line(startPose, leaveEnd).constant(90);
+        return line(startPose, leaveEnd).constant(Math.toRadians(90));
     }
 
     /** goToFlower1 — 20.75 in */
     public Path goToFlower1() {
-        return curve(leaveEnd, goToFlower1Ctrl1, goToFlower1End).constant(90);
+        return curve(leaveEnd, goToFlower1Ctrl1, goToFlower1End).constant(Math.toRadians(90));
     }
 
     /** goAcross1 — 92.003 in */
     public Path goAcross1() {
-        return curve(goToFlower1End, goAcross1Ctrl1, goAcross1End).constant(90);
+        return curve(goToFlower1End, goAcross1Ctrl1, goAcross1End).constant(Math.toRadians(90));
     }
 
     /** goAcross2 — 38.977 in */

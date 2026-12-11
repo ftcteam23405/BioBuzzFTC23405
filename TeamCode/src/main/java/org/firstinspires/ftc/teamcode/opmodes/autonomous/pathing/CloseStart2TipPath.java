@@ -31,7 +31,7 @@ public class CloseStart2TipPath {
 
     /** goAcross2 — 90.411 in */
     public Path goAcross2() {
-        return line(goAcross1End, goAcross2End).constant(90);
+        return line(goAcross1End, goAcross2End).constant(Math.toRadians(90));
     }
 
     /** goToFlower — 17.057 in */
@@ -41,12 +41,12 @@ public class CloseStart2TipPath {
 
     /** backUpFlower — 9.01 in */
     public Path backUpFlower() {
-        return line(goToFlowerEnd, backUpFlowerEnd).constant(90);
+        return line(goToFlowerEnd, backUpFlowerEnd).constant(Math.toRadians(90));
     }
 
     /** goToFlower2 — 9.01 in */
     public Path goToFlower2() {
-        return line(backUpFlowerEnd, goToFlowerEnd).constant(90);
+        return line(backUpFlowerEnd, goToFlowerEnd).constant(Math.toRadians(90));
     }
 
     /** park1 — 69.566 in */

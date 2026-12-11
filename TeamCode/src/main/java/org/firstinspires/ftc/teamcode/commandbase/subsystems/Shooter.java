@@ -40,6 +40,11 @@ public class Shooter {
     public static double audienceGoalY = 50;
     public static double farGoalY = 91;
     public static double goalSwitchMargin = 6; // in. the other goal has to be this much closer before we switch to it,
+    // flips which tag ids belong to the audience vs far cell (Robot.cellTags), per alliance. turn on if seeing the
+    // near cell's tags makes the goal jump to the far one (ShooterTuner: limelight distance stays put but the
+    // pinpoint distance jumps to the OTHER goal's number). red confirmed swapped on the field, blue swapped to match
+    public static boolean swapRedCellTags = true;
+    public static boolean swapBlueCellTags = true;
 
 
     // distance -> target velocity and distance -> hood servo position, two separate linear interpolations

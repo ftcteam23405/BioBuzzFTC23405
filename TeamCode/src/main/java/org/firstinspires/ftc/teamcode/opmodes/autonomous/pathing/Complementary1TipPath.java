@@ -19,7 +19,7 @@ public class Complementary1TipPath {
 
     /** leave — 29.411 in */
     public Path leave() {
-        return line(startPose, leaveEnd).constant(90);
+        return line(startPose, leaveEnd).constant(Math.toRadians(90));
     }
 
     /** intakeFromFlower — 10 in */
@@ -29,12 +29,12 @@ public class Complementary1TipPath {
 
     /** backUpFlower — 9 in, back off the flower to shake the pollen loose */
     public Path backUpFlower() {
-        return line(intakeFromFlowerEnd, backUpFlowerEnd).constant(90);
+        return line(intakeFromFlowerEnd, backUpFlowerEnd).constant(Math.toRadians(90));
     }
 
     /** intakeFromFlower2 — 9 in, hit the flower again */
     public Path intakeFromFlower2() {
-        return line(backUpFlowerEnd, intakeFromFlowerEnd).constant(90);
+        return line(backUpFlowerEnd, intakeFromFlowerEnd).constant(Math.toRadians(90));
     }
 
     /** park — 43.395 in */

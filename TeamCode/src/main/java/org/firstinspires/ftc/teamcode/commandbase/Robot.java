@@ -223,7 +223,8 @@ public class Robot {
 
     // same thing without a Robot, for tuners that build their own subsystems
     public static int[] cellTags(Pose goal, Alliance alliance) {
-        boolean atAudienceY = goal.y() == Shooter.audienceGoalY;
+        boolean swap = alliance == Alliance.RED ? Shooter.swapRedCellTags : Shooter.swapBlueCellTags;
+        boolean atAudienceY = (goal.y() == Shooter.audienceGoalY) != swap;
 
         if (alliance == Alliance.RED)
             return atAudienceY ? RED_AUDIENCE_TAGS : RED_FAR_TAGS;

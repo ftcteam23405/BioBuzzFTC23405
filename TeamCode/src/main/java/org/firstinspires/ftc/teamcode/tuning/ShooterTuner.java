@@ -164,6 +164,16 @@ public class ShooterTuner extends OpMode {
         telemetry.addData("Pose", "(%.1f, %.1f) %.1f deg", pose.x(), pose.y(), Math.toDegrees(pose.heading()));
         telemetry.addData("Goal", "(%.0f, %.0f) %s", goal.x(), goal.y(),
                 limelight.visibleTagIds().isEmpty() ? "from pinpoint" : "tags " + limelight.visibleTagIds());
+        // if tags are in view and the limelight distance matches the OTHER goal's pinpoint number, the tag ids are
+        // mapped to the wrong cell: flip Shooter.swapRedCellTags / swapBlueCellTags. if it matches the tag-picked goal, the camera is
+        // really looking at that cell (point the robot at the cell you're tuning)
+        Pose audienceGoal = new Pose(Shooter.goalX, Shooter.audienceGoalY);
+        Pose farGoal = new Pose(Shooter.goalX, Shooter.farGoalY);
+        telemetry.addData("Pinpoint to audience / far", "%.1f / %.1f in (closest: %s)",
+                pose.distance(audienceGoal), pose.distance(farGoal),
+                Shooter.closestGoal(pose).y() == Shooter.audienceGoalY ? "audience" : "far");
+        telemetry.addData("Goal picked", "%s%s", goal.y() == Shooter.audienceGoalY ? "audience" : "far",
+                (alliance == Alliance.RED ? Shooter.swapRedCellTags : Shooter.swapBlueCellTags) ? " (tags swapped)" : "");
         telemetry.addData("Pinpoint distance", "%.1f in", pinpointDistance);
         telemetry.addData("Limelight distance", Double.isNaN(limelightDistance) ? "no tag" : String.format(Locale.US, "%.1f in", limelightDistance));
         telemetry.addData("Fused distance", "%.1f in", fusedDistance);
