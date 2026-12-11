@@ -52,7 +52,7 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 @TeleOp
 public class TurretAutoTuner extends OpMode {
     // where it steps, ticks
-    public static double center = -362;     // middle of the swing
+    public static double center = 0;        // middle of the swing (limits are -180 to +180 deg)
     public static double stepSize = 91;     // ~45 deg, keep under Turret.wrapError so steps use maxPower
     public static double bigStep = 242;     // ~120 deg, validation only, checks wrapPower doesn't slam
     public static double smallStep = 8;     // ~4 deg, for the kS check

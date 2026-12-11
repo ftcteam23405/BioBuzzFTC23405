@@ -48,6 +48,8 @@ public class TurretTrackingTester extends OpMode {
     private JoinedTelemetry joinedTelemetry;
 
     private boolean spinning = false;
+
+    public static int vel = 1400;
     private int wraps = 0;
     private double lastTarget = Double.NaN;
     private double maxAimError = 0;
@@ -77,6 +79,16 @@ public class TurretTrackingTester extends OpMode {
 
     @Override
     public void loop() {
+        if (gamepad1.right_trigger_pressed) {
+            robot.shooter.setTargetVelocity(vel);
+        }
+        if(gamepad1.left_trigger_pressed) {
+            robot.feed();
+        }
+        else {
+            robot.transfer.transferOff();
+            robot.intake.off();
+        }
         if (gamepad1.aWasPressed()) {
             if (robot.turret.isTracking()) robot.turret.stop();
             else robot.turret.startTracking();
@@ -164,7 +176,11 @@ public class TurretTrackingTester extends OpMode {
         joinedTelemetry.addLine();
 
         joinedTelemetry.addData("LL goal angle", String.format(Locale.US, "%.2f deg", turret.getLimelightAngle()));
-        joinedTelemetry.addData("LL tx", String.format(Locale.US, "%.2f deg  (camera yaw %.2f)", robot.limelight.angle(), Turret.cameraYawOffset));
+        int[] cell = robot.closestCellTags();
+        joinedTelemetry.addData("LL tx", String.format(Locale.US, "goal %.2f deg  raw %.2f deg  (camera yaw %.2f)",
+                robot.limelight.angle(cell), robot.limelight.rawTx(cell), Turret.cameraYawOffset));
+        joinedTelemetry.addData("LL latency", String.format(Locale.US, "%.0f ms  (turret moved %.2f deg)",
+                robot.limelight.getFrameLatencyMs(), turret.getLatencyCompensation()));
         joinedTelemetry.addData("LL tags (all)", robot.limelight.visibleTagIds().toString());
         joinedTelemetry.addData("Cell tags", Arrays.toString(robot.closestCellTags()));
         joinedTelemetry.addData("Accepted tags", robot.acceptedTagIds().toString());

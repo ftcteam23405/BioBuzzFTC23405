@@ -55,6 +55,7 @@ public class Limelight {
     public static double distanceOffset = 4.5; // inches added to the camera-to-goal distance (camera to shooter)
     // tag center height - limelight lens height (inches, hive at its tallest point), ground = sqrt(r^2 - h^2)
     public static double tagHeightAboveCamera = 36.2;
+    public static double minGroundDepth = 6; // inches. tags that solve closer than this along the floor are ignored
     public static long maxStalenessMs = 150; // ignore results older than this
     public static long tagTimeoutMs = 250;   // forget the last tag reading after this long with no new frame
     // everything downstream (turret aim, testers) assumes positive tx = goal is RIGHT of the crosshair, which is
@@ -362,7 +363,13 @@ public class Limelight {
         Position p = tag.getCameraPoseTargetSpace().getPosition().toUnit(DistanceUnit.INCH);
         if (p.x == 0 && p.z == 0) return Double.NaN; // no pose solution for this tag, all zeros
 
-        double[] toGoal = cameraToGoal(p.x, groundDepth(p), goalOffset(tag.getFiducialId()));
+        // with ~0 ground depth the camera->tag and camera->goal rays come out sideways (or opposite), so the
+        // goal-center angle correction swings by up to 180 deg. that's a bad pose solve or tagHeightAboveCamera
+        // being off, never a real shot, so drop the tag instead of feeding the turret garbage
+        double depth = groundDepth(p);
+        if (depth < minGroundDepth) return Double.NaN;
+
+        double[] toGoal = cameraToGoal(p.x, depth, goalOffset(tag.getFiducialId()));
 
         return Math.hypot(toGoal[0], toGoal[1]) + distanceOffset;
     }

@@ -249,7 +249,7 @@ public class Robot {
 
 
     public void feed() {
-        latch.open();
+        //latch.open();
         intake.intakeOn();
         transfer.transferOn();
     }

@@ -38,9 +38,14 @@ public class Turret {
     public static double encoderGearRatio = 5; // abs encoder turns per turret turn (5 on the 5:1 input, 1 on the turret)
     public static double encoderOffset = 2.0;    // abs encoder reading (0-360 deg) when the shooter faces forward
 
-    public static double minTicks = -725.5, maxTicks = 0;
+    // -180 to +180 deg (half a turret turn each way). when the goal goes behind the robot the turret holds at
+    // +/-180 until the goal is wrapBuffer past it, then swings a full turn to the other side
+    public static double minTicks = -362.75, maxTicks = 362.75;
     public static double wrapBuffer = 10; // ticks (~5 deg) the goal can go past a limit before the turret wraps
-    public static double resyncMargin = 5; // deg past maxTicks a startup abs reading still counts as inside the limits
+    // deg, top of the window the abs encoder is trusted in at startup (see getAbsoluteAngle()). the window is
+    // 360 / encoderGearRatio wide (72 deg at 5:1), so by default -67 to +5 deg: start with the shooter forward
+    // or turned up to 67 deg right
+    public static double resyncWindowTop = 5;
 
 
     public static double kP = 0.005;
@@ -147,8 +152,8 @@ public class Turret {
     }
 
     // turret deg from forward according to the abs encoder alone. it repeats every 360 / encoderGearRatio deg
-    // (72 at 5:1), so it's put in the one repeat that ends resyncMargin past maxTicks: -67 to +5 deg at 5:1.
-    // the turret can't be left of forward, so a reading of +20 is really -52. only right inside that window
+    // (72 at 5:1), so it's put in the one repeat that ends at resyncWindowTop: -67 to +5 deg by default.
+    // a reading of +20 is taken as -52. only right inside that window
     public double getAbsoluteAngle() {
         double angle = GoalAngleFilter.wrap(encoderDegrees - encoderOffset) / encoderGearRatio;
         double period = 360 / encoderGearRatio, top = absoluteWindowTop();
@@ -157,7 +162,7 @@ public class Turret {
 
     // deg, top of the range getAbsoluteAngle() is right in. the bottom is this - 360 / encoderGearRatio
     public static double absoluteWindowTop() {
-        return ticksToDegrees(maxTicks) + resyncMargin;
+        return resyncWindowTop;
     }
 
     // turret deg the motor encoder and the abs encoder disagree by (mod one abs encoder turn). should stay ~0
@@ -169,7 +174,7 @@ public class Turret {
     }
 
     // sets the motor encoder zero from the abs encoder, assuming the turret is in getAbsoluteAngle()'s window
-    // (forward to 67 deg clockwise at 5:1). 0 and -360 read the same, so start at the forward end, never the other
+    // (forward to 67 deg clockwise at 5:1 by default). anywhere outside it reads 72 deg off
     public void resync() {
         readAbsolute();
         zeroTicks = rawMotorTicks() - direction() * degreesToTicks(getAbsoluteAngle());
@@ -263,7 +268,9 @@ public class Turret {
         // the robot's motion has moved the goal since then. limelight-only doesn't trust pedro for the shift
         double measurement = Double.NaN;
         if (!Double.isNaN(limelightAngle)) {
-            double turretAge = Math.max(0, (positionNanos - captureNanos) / 1e9);
+            // not clamped at 0: position is from LAST loop's periodic(), so a frame taken after that read has a
+            // negative age and the turret is extrapolated forward to it instead of using the stale position
+            double turretAge = (positionNanos - captureNanos) / 1e9;
             double turretThen = position - velocity * turretAge;
             latencyCompensation = ticksToDegrees(position - turretThen);
 
