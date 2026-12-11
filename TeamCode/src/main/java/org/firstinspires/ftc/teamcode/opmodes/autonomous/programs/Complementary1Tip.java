@@ -17,7 +17,7 @@ import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
 import org.firstinspires.ftc.teamcode.opmodes.autonomous.pathing.Complementary1TipPath;
 
 // complementary start, 1 tip: leave and shoot the preloads, drop the flower mech and drive into the
-// flower to intake, shoot again, then park
+// flower twice (back up and hit it again) to intake, shoot again, then park
 // blue runs red's coordinates with the field turned 180, so both alliances use the same path
 @Configurable
 public class Complementary1Tip extends OpMode {
@@ -83,6 +83,9 @@ public class Complementary1Tip extends OpMode {
                 Commands.waitMs(flowerDownMs),
                 startIntake(),
                 follow(robot.follower, paths.intakeFromFlower()),
+                // back up and hit the flower again to knock more pollen loose
+                follow(robot.follower, paths.backUpFlower()),
+                follow(robot.follower, paths.intakeFromFlower2()),
                 finishIntake(),
                 launch(),
 

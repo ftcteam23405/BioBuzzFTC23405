@@ -13,6 +13,7 @@ public class Complementary1TipPath {
     public final Pose startPose = poseFactory.of(31, 132, 90);
     private final Pose leaveEnd = poseFactory.of(48, 108, 90);
     private final Pose intakeFromFlowerEnd = poseFactory.of(48, 118, 90);
+    private final Pose backUpFlowerEnd = poseFactory.of(48, 109, 90);
     private final Pose parkEnd = poseFactory.of(11, 118, 0);
     private final Pose parkCtrl1 = poseFactory.of(34, 98, 0);
 
@@ -24,6 +25,16 @@ public class Complementary1TipPath {
     /** intakeFromFlower — 10 in */
     public Path intakeFromFlower() {
         return line(leaveEnd, intakeFromFlowerEnd).tangent();
+    }
+
+    /** backUpFlower — 9 in, back off the flower to shake the pollen loose */
+    public Path backUpFlower() {
+        return line(intakeFromFlowerEnd, backUpFlowerEnd).constant(90);
+    }
+
+    /** intakeFromFlower2 — 9 in, hit the flower again */
+    public Path intakeFromFlower2() {
+        return line(backUpFlowerEnd, intakeFromFlowerEnd).constant(90);
     }
 
     /** park — 43.395 in */
