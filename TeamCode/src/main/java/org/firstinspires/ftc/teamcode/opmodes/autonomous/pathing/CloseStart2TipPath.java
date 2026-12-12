@@ -12,8 +12,8 @@ public class CloseStart2TipPath {
 
     public final Pose startPose = poseFactory.of(56.5, 7.5, 180);
     private final Pose intakeEnd = poseFactory.of(11, 7.5, 180);
-    private final Pose goAcross1End = poseFactory.of(63.4, 25.59, 90);
-    private final Pose goAcross2End = poseFactory.of(63, 116, 90);
+    private final Pose goAcross1End = poseFactory.of(58, 25.59, 90);
+    private final Pose goAcross2End = poseFactory.of(58, 116, 90);
     private final Pose goToFlowerEnd = poseFactory.of(47, 121.91, 90);
     private final Pose backUpFlowerEnd = poseFactory.of(47.05, 112.9, 90);
     private final Pose park1End = poseFactory.of(10, 63, 0);

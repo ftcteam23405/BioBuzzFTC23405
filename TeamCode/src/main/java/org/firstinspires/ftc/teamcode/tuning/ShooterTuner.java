@@ -14,6 +14,7 @@ import org.firstinspires.ftc.teamcode.commandbase.Robot;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Limelight;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
@@ -24,16 +25,16 @@ import java.util.Locale;
 
 // builds Shooter's tables: distance -> target velocity and distance -> hood (DISTANCES / VELOCITIES / HOODS)
 //
-// init: dpad left = blue, dpad right = red (sets the limelight tag pipeline), right bumper = distance source
+// init: dpad left = blue, dpad right = red (sets the limelight tag pipeline, used to pick which goal)
 // the robot has to start on the start pose below (field center by default) or the pinpoint distance is off
+// the distance is pinpoint only, same as Shooter uses when tracking
 //
 // driving: left stick translate, right stick turn (field centric)
 // dpad up/down = velocity +/- step, a = spin up to that velocity, b = spin down
 // dpad right/left = hood +/- hoodStep (hoodPos is also editable in panels)
-// right bumper = cycle distance source: PINPOINT (odometry), LIMELIGHT (tags only), FUSED (Shooter's filter)
 // x = record (distance, velocity, hood), back = clear recorded points, left bumper = put the follower back on the start pose
-// y = toggle table mode: velocity AND hood follow the chosen distance through Shooter's tables, to check them
-// right trigger = intake
+// y = toggle table mode: velocity AND hood follow the pinpoint distance through Shooter's tables, to check them
+// right trigger = intake + transfer (feeds the shooter)
 //
 // how to use: drive to a distance, adjust velocity and hood until shots go in, press x, repeat at a few
 // distances, then copy the DISTANCES / VELOCITIES / HOODS lines from telemetry into Shooter
@@ -41,9 +42,6 @@ import java.util.Locale;
 @Config
 @TeleOp
 public class ShooterTuner extends OpMode {
-    public enum DistanceSource { PINPOINT, LIMELIGHT, FUSED }
-
-    public static DistanceSource distanceSource = DistanceSource.FUSED;
     public static double step = 25;          // ticks/s per dpad press
     public static double startVelocity = 1300;
     public static double hoodPos = Shooter.closePos; // servo position 0-1, manual mode
@@ -54,6 +52,7 @@ public class ShooterTuner extends OpMode {
     private Follower follower;
     private Shooter shooter;
     private Intake intake;
+    private Transfer transfer;
     private Limelight limelight;
     private Alliance alliance = Alliance.RED;
 
@@ -76,10 +75,8 @@ public class ShooterTuner extends OpMode {
     public void init_loop() {
         if (gamepad1.dpadLeftWasPressed()) alliance = Alliance.BLUE;
         if (gamepad1.dpadRightWasPressed()) alliance = Alliance.RED;
-        if (gamepad1.rightBumperWasPressed()) cycleDistanceSource();
 
         telemetry.addData("Alliance", alliance + " (dpad left/right to change)");
-        telemetry.addData("Distance source", distanceSource + " (right bumper to change)");
         telemetry.addData("Start pose", "(%.1f, %.1f) %.0f deg", startX, startY, startHeadingDeg);
         telemetry.addLine("put the robot on the start pose, the pinpoint distance comes from odometry");
         telemetry.update();
@@ -91,6 +88,7 @@ public class ShooterTuner extends OpMode {
         follower = Constants.create(hardwareMap);
         shooter = new Shooter(hardwareMap);
         intake = new Intake(hardwareMap);
+        transfer = new Transfer(hardwareMap);
         limelight = new Limelight(hardwareMap, alliance);
         limelight.switchToShootPipeline();
         resetPose();
@@ -110,13 +108,8 @@ public class ShooterTuner extends OpMode {
         limelight.periodic();
 
         goal = pickGoal(pose);
-        int[] goalTags = Robot.cellTags(goal, alliance);
 
-        double pinpointDistance = pose.distance(goal);
-        double limelightDistance = limelight.distanceToGoal(goalTags); // held between frames, NaN with no tag
-        // the filter runs every loop whatever the source, so FUSED is already settled when you switch to it
-        double fusedDistance = shooter.updateDistance(pose, goal, limelight.freshDistanceToGoal(goalTags));
-        double distance = chosenDistance(pinpointDistance, limelightDistance, fusedDistance);
+        double distance = shooter.updateDistance(pose, goal); // pinpoint only
 
         if (gamepad1.dpadUpWasPressed()) setManualVelocity(manualVelocity + step);
         if (gamepad1.dpadDownWasPressed()) setManualVelocity(manualVelocity - step);
@@ -134,7 +127,6 @@ public class ShooterTuner extends OpMode {
             if (tableMode) shooter.startTracking();
             else setManualVelocity(manualVelocity);
         }
-        if (gamepad1.rightBumperWasPressed()) cycleDistanceSource();
         if (gamepad1.xWasPressed()) record(distance);
         if (gamepad1.backWasPressed()) {
             points.clear();
@@ -142,12 +134,17 @@ public class ShooterTuner extends OpMode {
         }
         if (gamepad1.leftBumperWasPressed()) resetPose();
 
-        if (gamepad1.rightTriggerWasPressed()) intake.intakeOn();
-        if (gamepad1.rightTriggerWasReleased()) intake.intakeOff();
+        if (gamepad1.rightTriggerWasPressed()) {
+            intake.intakeOn();
+            transfer.transferOn();
+        }
+        if (gamepad1.rightTriggerWasReleased()) {
+            intake.intakeOff();
+            transfer.transferOff();
+        }
 
         if (tableMode) {
-            // no distance (limelight with no tag in view): keep the last target instead of jumping
-            if (!Double.isNaN(distance)) shooter.applyTable(distance);
+            shooter.applyTable(distance);
         } else {
             // set every loop so changing hoodPos in panels takes effect live
             shooter.setHoodPos(hoodPos);
@@ -156,17 +153,15 @@ public class ShooterTuner extends OpMode {
         shooter.periodic();
 
         telemetry.addData("Mode", tableMode ? "TABLE (y to go back to manual)" : "MANUAL (y for table mode)");
-        telemetry.addData("Distance source", distanceSource + " (right bumper to change)");
         if (!status.isEmpty()) telemetry.addData("Last action", status);
         telemetry.addLine();
 
-        // distance telemetry, all three every loop so you can compare them
+        // distance telemetry
         telemetry.addData("Pose", "(%.1f, %.1f) %.1f deg", pose.x(), pose.y(), Math.toDegrees(pose.heading()));
         telemetry.addData("Goal", "(%.0f, %.0f) %s", goal.x(), goal.y(),
                 limelight.visibleTagIds().isEmpty() ? "from pinpoint" : "tags " + limelight.visibleTagIds());
-        // if tags are in view and the limelight distance matches the OTHER goal's pinpoint number, the tag ids are
-        // mapped to the wrong cell: flip Shooter.swapRedCellTags / swapBlueCellTags. if it matches the tag-picked goal, the camera is
-        // really looking at that cell (point the robot at the cell you're tuning)
+        // if tags are in view and "Goal picked" isn't the cell the camera is pointed at, the tag ids are
+        // mapped to the wrong cell: flip Shooter.swapRedCellTags / swapBlueCellTags
         Pose audienceGoal = new Pose(Shooter.goalX, Shooter.audienceGoalY);
         Pose farGoal = new Pose(Shooter.goalX, Shooter.farGoalY);
         telemetry.addData("Pinpoint to audience / far", "%.1f / %.1f in (closest: %s)",
@@ -174,10 +169,7 @@ public class ShooterTuner extends OpMode {
                 Shooter.closestGoal(pose).y() == Shooter.audienceGoalY ? "audience" : "far");
         telemetry.addData("Goal picked", "%s%s", goal.y() == Shooter.audienceGoalY ? "audience" : "far",
                 (alliance == Alliance.RED ? Shooter.swapRedCellTags : Shooter.swapBlueCellTags) ? " (tags swapped)" : "");
-        telemetry.addData("Pinpoint distance", "%.1f in", pinpointDistance);
-        telemetry.addData("Limelight distance", Double.isNaN(limelightDistance) ? "no tag" : String.format(Locale.US, "%.1f in", limelightDistance));
-        telemetry.addData("Fused distance", "%.1f in", fusedDistance);
-        telemetry.addData("Using", Double.isNaN(distance) ? "NO DISTANCE" : String.format(Locale.US, "%.1f in", distance));
+        telemetry.addData("Pinpoint distance", "%.1f in", distance);
         telemetry.addLine();
 
         // shooter telemetry
@@ -187,10 +179,8 @@ public class ShooterTuner extends OpMode {
         telemetry.addData("At target", shooter.atTarget());
         telemetry.addData("Manual hood", "%.3f", hoodPos);
         telemetry.addData("Hood", "%.3f", shooter.getHoodPos());
-        if (!Double.isNaN(distance)) {
-            telemetry.addData("Current table says", "%.0f ticks/s, hood %.3f",
-                    Shooter.velocityFor(distance), Shooter.hoodFor(distance));
-        }
+        telemetry.addData("Current table says", "%.0f ticks/s, hood %.3f",
+                Shooter.velocityFor(distance), Shooter.hoodFor(distance));
         telemetry.addLine();
 
         addRecordedTelemetry();
@@ -198,7 +188,7 @@ public class ShooterTuner extends OpMode {
     }
 
     // the cell the limelight sees if there is one (it can't see both), otherwise the closest by pinpoint
-    // same as Robot, so the pinpoint and fused distances are to the goal the limelight is measuring
+    // same as Robot, so the table is built against the same goal the robot will aim at
     private Pose pickGoal(Pose pose) {
         Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY);
         if (anyVisible(Robot.cellTags(audience, alliance))) return audience;
@@ -215,23 +205,9 @@ public class ShooterTuner extends OpMode {
         return false;
     }
 
-    private double chosenDistance(double pinpoint, double limelight, double fused) {
-        switch (distanceSource) {
-            case PINPOINT: return pinpoint;
-            case LIMELIGHT: return limelight;
-            default: return fused;
-        }
-    }
-
-    private void cycleDistanceSource() {
-        DistanceSource[] sources = DistanceSource.values();
-        distanceSource = sources[(distanceSource.ordinal() + 1) % sources.length];
-    }
-
     private void resetPose() {
         follower.setPose(new Pose(startX, startY, Math.toRadians(startHeadingDeg)));
         goal = null;
-        shooter.resetFilter(); // the pose jump would read as motion otherwise
     }
 
     private void setManualVelocity(double velocity) {
@@ -241,10 +217,6 @@ public class ShooterTuner extends OpMode {
     }
 
     private void record(double distance) {
-        if (Double.isNaN(distance)) {
-            status = "not recorded: no " + distanceSource + " distance (no tag in view?)";
-            return;
-        }
         if (shooter.getTargetVelocity() <= 0 || Double.isNaN(shooter.getHoodPos())) {
             status = "not recorded: spin up first";
             return;
@@ -287,5 +259,7 @@ public class ShooterTuner extends OpMode {
     public void stop() {
         // null if stopped during init
         if (shooter != null) shooter.stop();
+        if (intake != null) intake.intakeOff();
+        if (transfer != null) transfer.transferOff();
     }
 }

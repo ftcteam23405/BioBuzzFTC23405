@@ -4,7 +4,6 @@ import com.acmerobotics.dashboard.config.Config;
 import com.bylazar.configurables.annotations.Configurable;
 
 // complementary filter for the turret angle that points the shooter at the goal center
-// same idea as GoalDistanceFilter, but for an angle instead of a distance
 //
 // every loop:
 //   1. predict: dθ = (turret angle pedro says points at the goal NOW) - (what it said LAST loop)
@@ -20,8 +19,9 @@ import com.bylazar.configurables.annotations.Configurable;
 // doesn't drift, so every new frame pulls x̂ back onto the real goal and the drift correction is kept in x̂
 // while the tag is out of view
 //
-// the correction must only run on a NEW limelight frame, for the same reason as GoalDistanceFilter:
-// Limelight.freshAngle() returns NaN when the frame isn't new, which skips it
+// the correction must only run on a NEW limelight frame. the limelight sends frames slower than the loop
+// runs, so blending the same frame every loop would drive x̂ onto that one reading and throw out pedro's
+// motion between frames. Limelight.freshAngle() returns NaN when the frame isn't new, which skips it
 //
 // if you follower.setPose() or reset the heading in the middle of a match, call reset() or dθ sees the jump
 // as the robot turning

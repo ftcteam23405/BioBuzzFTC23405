@@ -16,8 +16,6 @@ import com.qualcomm.robotcore.util.Range;
 
 import java.util.List;
 
-import org.firstinspires.ftc.teamcode.commandbase.util.GoalDistanceFilter;
-
 import smile.interpolation.Interpolation;
 import smile.interpolation.LinearInterpolation;
 
@@ -28,8 +26,8 @@ public class Shooter {
 
     // tune with ShooterAutoTuner
     public static double kS = 0.1355;      // power to overcome friction
-    public static double kV = 0.0003964;   // linear term for ff
-    public static double kP = 0.00023;
+    public static double kV = 0.0003764;   // linear term for ff
+    public static double kP = 0.00015;
     public static double tolerance = 20; // ticks/s
     public static double nominalVoltage = 12;
 
@@ -41,8 +39,8 @@ public class Shooter {
     public static double farGoalY = 91;
     public static double goalSwitchMargin = 6; // in. the other goal has to be this much closer before we switch to it,
     // flips which tag ids belong to the audience vs far cell (Robot.cellTags), per alliance. turn on if seeing the
-    // near cell's tags makes the goal jump to the far one (ShooterTuner: limelight distance stays put but the
-    // pinpoint distance jumps to the OTHER goal's number). red confirmed swapped on the field, blue swapped to match
+    // near cell's tags makes the goal jump to the far one (ShooterTuner: "Goal picked" doesn't match the cell
+    // the camera is pointed at). red confirmed swapped on the field, blue swapped to match
     public static boolean swapRedCellTags = true;
     public static boolean swapBlueCellTags = true;
 
@@ -78,14 +76,9 @@ public class Shooter {
     private double openLoopPower = Double.NaN; // not NaN = fixed power, no PID (for tuning the feedforward)
     private double power = 0;
 
-    // pedro pose + limelight = filtered ground distance
-    private final GoalDistanceFilter distanceFilter = new GoalDistanceFilter();
+    // pinpoint (pedro pose) ground distance to the goal center, no limelight
     private double goalDistance = 0;
-    private double distanceOffset = 0; // in, added to the filtered distance before the table (shoot on the move)
-
-    // raw readings from the last update, for telemetry
-    private double odometryDistance = 0;
-    private double limelightDistance = Double.NaN;
+    private double distanceOffset = 0; // in, added to the distance before the table (shoot on the move)
 
     public Shooter(HardwareMap hardwareMap) {
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter1");
@@ -184,43 +177,28 @@ public class Shooter {
     }
 
 
-    // target vel from the pinpoint distance only (no limelight reading, the filter just follows pedro)
+    // target vel from the pinpoint distance to the closest goal
     public void setVelocityFromDistance(Pose robot) {
-        setVelocityFromDistance(robot, closestGoal(robot), Double.NaN);
+        setVelocityFromDistance(robot, closestGoal(robot));
     }
 
+    // target vel from the pinpoint distance to this goal
     public void setVelocityFromDistance(Pose robot, Pose goal) {
-        setVelocityFromDistance(robot, goal, Double.NaN);
-    }
-
-    // do not pass distanceToGoal() here, it has to be NaN except on a new frame
-    public void setVelocityFromDistance(Pose robot, double limelightDistance) {
-        setVelocityFromDistance(robot, closestGoal(robot), limelightDistance);
-    }
-
-    // limelightDistance must come from that goal's tags, see Limelight.freshDistanceToGoal(int[])
-    public void setVelocityFromDistance(Pose robot, Pose goal, double limelightDistance) {
-        updateDistance(robot, goal, limelightDistance);
+        updateDistance(robot, goal);
         applyTable(goalDistance + distanceOffset);
     }
 
-    // target vel from ll distance only (no pedro), still filtered
+    // target vel from a distance you already have
     public void setVelocityFromDistance(double distance) {
         if (Double.isNaN(distance)) return; // keep the last target instead of spinning at garbage
 
-        this.limelightDistance = distance;
-        goalDistance = distanceFilter.update(distance);
+        goalDistance = distance;
         applyTable(goalDistance + distanceOffset);
     }
 
-    // runs the distance filter without touching the velocity or hood, returns the fused distance
-    // (ShooterTuner calls this every loop so the fused distance is warm even while it sets the velocity by hand)
-    public double updateDistance(Pose robot, Pose goal, double limelightDistance) {
-        odometryDistance = robot.distance(goal);
-        if (!Double.isNaN(limelightDistance)) this.limelightDistance = limelightDistance;
-
-        // pedro dx moves the estimate, the limelight pulls it back when a tag is visible
-        goalDistance = distanceFilter.update(robot, goal, limelightDistance);
+    // updates the pinpoint distance without touching the velocity or hood, returns it
+    public double updateDistance(Pose robot, Pose goal) {
+        goalDistance = robot.distance(goal);
         return goalDistance;
     }
 
@@ -261,30 +239,7 @@ public class Shooter {
         return toAudience < toFar ? audienceGoal : farGoal;
     }
 
-    // call after follower.setPose() mid-match, or the filter reads the jump as motion
-    public void resetFilter() {
-        distanceFilter.reset();
-        goalDistance = 0;
-        odometryDistance = 0;
-        limelightDistance = Double.NaN;
-    }
-
-    // how much the distance (inches) changed from pedro on last update
-    public double getFilterDx() {
-        return distanceFilter.getDx();
-    }
-
-    // ll readings ignored in a row for being too far from the prediction
-    public int getFilterRejects() {
-        return distanceFilter.getRejects();
-    }
-
-    // ll frames the filter has actually blended in
-    public int getFilterCorrections() {
-        return distanceFilter.getCorrections();
-    }
-
-    // in, added to the filtered distance before the velocity lookup. the filter still sees the real goal.
+    // in, added to the distance before the velocity lookup.
     // set it every loop before setVelocityFromDistance(), or 0 to turn it off (see SOTMTest)
     public void setDistanceOffset(double inches) {
         distanceOffset = inches;
@@ -294,18 +249,9 @@ public class Shooter {
         return distanceOffset;
     }
 
-    // filtered distance, inches
+    // pinpoint distance to the goal from the last update, inches
     public double getGoalDistance() {
         return goalDistance;
-    }
-
-    public double getOdometryDistance() {
-        return odometryDistance;
-    }
-
-    // last limelight reading the filter was given, NaN if it hasn't had one yet
-    public double getLimelightDistance() {
-        return limelightDistance;
     }
 
     // spins up and keeps adjusting velocity to the distance from the goal

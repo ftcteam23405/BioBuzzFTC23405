@@ -33,6 +33,7 @@ public class CloseStart2Tip extends OpMode {
     public static double launch3Deg = -165;
 
     public static double intakePathSpeed = 0.6;
+    public static double shooterVelocity = 1400; // ticks/s, fixed for now instead of distance tracking
 
     public static double latchDelayMs = 500;
     public static double launchMs = 4000;
@@ -76,44 +77,43 @@ public class CloseStart2Tip extends OpMode {
         );
     }
 
-    // PATH TEST: mechanism routines are commented out so only the drive runs. uncomment to bring them back
     public Command autoRoutine() {
         return sequential(
                 // preloads
-//                launch(),
+                launch(),
 
                 // intake along the wall, swing the turret for the next shot on the way
-//                startIntake(),
+                startIntake(),
                 parallel(
-                        follow(robot.follower, paths.intake().with(Constants.foresightConfig.maxPathSpeed.at(intakePathSpeed)))
-//                        , robot.turret.toTargetDegrees(launch2Deg)
+                        follow(robot.follower, paths.intake().with(Constants.foresightConfig.maxPathSpeed.at(intakePathSpeed))),
+                        robot.turret.toTargetDegrees(launch2Deg)
                 ),
-//                finishIntake(),
+                finishIntake(),
 
                 // cross the field and shoot
                 follow(robot.follower, paths.goAcross1()),
                 follow(robot.follower, paths.goAcross2()),
-//                robot.flowerMech.down(),
-//                launch(),
+                robot.flowerMech.down(),
+                launch(),
 
                 // flower: drop the mech, hit it, back up, hit it again
-//                robot.turret.toTargetDegrees(launch3Deg),
-//                startIntake(),
+                robot.turret.toTargetDegrees(launch3Deg),
+                startIntake(),
                 follow(robot.follower, paths.goToFlower()),
                 follow(robot.follower, paths.backUpFlower()),
                 follow(robot.follower, paths.goToFlower2()),
-//                finishIntake(),
-//                launch(),
+                finishIntake(),
+                launch(),
 
                 // park
-//                robot.turret.toTargetDegrees(0),
-//                Commands.instant(robot.shooter::stop),
+                robot.turret.toTargetDegrees(0),
+                Commands.instant(robot.shooter::stop),
                 parallel(
                         sequential(
                                 follow(robot.follower, paths.park1()),
                                 follow(robot.follower, paths.newMove())
-                        )
-//                        , sequential(Commands.waitMs(flowerUpDelayMs), robot.flowerMech.up())
+                        ),
+                        sequential(Commands.waitMs(flowerUpDelayMs), robot.flowerMech.up())
                 )
         );
     }
@@ -129,10 +129,9 @@ public class CloseStart2Tip extends OpMode {
     @Override
     public void start() {
         robot.flowerMech.toUp();
-        // PATH TEST: shooter off, turret held forward
-//        robot.shooter.startTracking();
-//        robot.turret.setTargetDegrees(launch1Deg);
-        robot.turret.setTargetDegrees(0);
+        // fixed shooter velocity for now instead of distance tracking
+        robot.shooter.setTargetVelocity(shooterVelocity);
+        robot.turret.setTargetDegrees(launch1Deg);
         Scheduler.schedule(autoRoutine());
     }
 

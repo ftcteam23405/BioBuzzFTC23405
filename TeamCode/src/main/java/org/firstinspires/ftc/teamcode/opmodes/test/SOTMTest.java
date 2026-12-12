@@ -23,8 +23,8 @@ import org.firstinspires.ftc.teamcode.commandbase.util.GoalAngleFilter;
 // moved back along the robot's motion: virtualGoal = goal - v_robot * flightTime. flightTime depends on the
 // distance, which depends on the virtual goal, so it's iterated a few times (settles fast).
 //
-// the filters (GoalAngleFilter / GoalDistanceFilter) keep seeing the REAL goal so limelight corrections still
-// work. the difference real -> virtual (from odometry) is added on top with turret.setAimOffset() and
+// the turret filter (GoalAngleFilter) and the shooter's pinpoint distance keep seeing the REAL goal so limelight
+// corrections still work. the difference real -> virtual (from odometry) is added on top with turret.setAimOffset() and
 // shooter.setDistanceOffset(). with SOTM off both offsets are 0 and this drives exactly like Teleop.
 //
 // gamepad1: drive, RT intake, LT reverse, RB feed, start reset heading, back reset pose (init),

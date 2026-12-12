@@ -52,9 +52,9 @@ public class Limelight {
     private long frameCaptureNanos = 0;                // System.nanoTime() when the cached frame's image was taken
     private double frameLatencyMs = Double.NaN;        // ms from image taken to us reading it, for telemetry
 
-    public static double distanceOffset = 4.5; // inches added to the camera-to-goal distance (camera to shooter)
+    public static double distanceOffset = 0; // inches added to the camera-to-goal distance (camera to shooter)
     // tag center height - limelight lens height (inches, hive at its tallest point), ground = sqrt(r^2 - h^2)
-    public static double tagHeightAboveCamera = 36.2;
+    public static double tagHeightAboveCamera = 35;
     public static double minGroundDepth = 6; // inches. tags that solve closer than this along the floor are ignored
     public static long maxStalenessMs = 150; // ignore results older than this
     public static long tagTimeoutMs = 250;   // forget the last tag reading after this long with no new frame

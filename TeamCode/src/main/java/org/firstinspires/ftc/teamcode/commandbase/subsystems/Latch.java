@@ -12,24 +12,29 @@ import com.qualcomm.robotcore.hardware.Servo;
 @Config
 public class Latch {
     private Servo latchServo;
-    public static double closePos = 0.37;
-    public static double intakePos = 0.3;
-    public static double openPos = 0.64;
+    public static double closePos = 0.43;
+    public static double intakePos = 0.3; //do not use
+    public static double openPos = 0.6;
 
     public Latch(HardwareMap hardwareMap){
         latchServo = hardwareMap.get(Servo.class, "latch");
     }
 
+    private boolean open = false;
+
     public void close() {
         latchServo.setPosition(closePos);
+        open = false;
     }
 
     public void open() {
         latchServo.setPosition(openPos);
+        open = true;
     }
 
     public void intake() {
         latchServo.setPosition(intakePos);
+        open = false;
     }
 
     public CommandBuilder toIntakePos() {
@@ -38,7 +43,8 @@ public class Latch {
     public CommandBuilder toOpenPos() { return Commands.instant(this::open); }
     public CommandBuilder toClosePos() { return Commands.instant(this::close); }
 
+    // last commanded state. comparing getPosition() to openPos with == breaks when openPos is tuned live
     public boolean isOpen() {
-        return latchServo.getPosition() == openPos;
+        return open;
     }
 }

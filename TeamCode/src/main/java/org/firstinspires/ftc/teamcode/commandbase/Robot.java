@@ -115,9 +115,9 @@ public class Robot {
         int[] goalTags = cellTags(goal);
 
 
-        // filters want: pedro moves the estimate every loop, the limelight corrects it once per frame
+        // shooter distance is pinpoint only (pedro pose -> goal). the limelight only corrects the turret angle
         if (shooter.isTracking())
-            shooter.setVelocityFromDistance(pose, goal, limelight.freshDistanceToGoal(goalTags));
+            shooter.setVelocityFromDistance(pose, goal);
         shooter.periodic();
 
 
@@ -147,7 +147,6 @@ public class Robot {
     public void setPose(Pose pose) {
         follower.setPose(pose);
         goal = null; // pick the closest goal fresh from the new pose
-        shooter.resetFilter();
         turret.resetFilter();
     }
 
