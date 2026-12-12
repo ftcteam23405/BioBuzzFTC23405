@@ -33,6 +33,11 @@ public class Teleop extends OpMode {
     public static double turretRepeatSeconds = 0.15;
     private final ElapsedTime turretStepTimer = new ElapsedTime();
 
+    // gamepad2 dpad left/right: trim where tracking aims, for drift. each press shifts the aim turretTrimStep deg
+    // (left = ccw, right = cw). added after the goal filter, so limelight corrections keep working underneath it
+    public static double turretTrimStep = 1;
+    private double turretTrim = 0;
+
     // shoot (gamepad1 left trigger, hold): latch opens, wait shootLatchDelaySeconds, then intake + transfer feed.
     // releasing the trigger ends the command: intake + transfer off, latch closed
     public static double shootLatchDelaySeconds = 0.2;
@@ -116,7 +121,7 @@ public class Teleop extends OpMode {
         }
 
         if (gamepad2.yWasPressed()) {
-            //robot.flowerMech.toggle();
+            turretTrim = 0; // reset the dpad left/right aim trim
         }
 
         if (gamepad2.startWasPressed()) {
@@ -204,6 +209,13 @@ public class Teleop extends OpMode {
         if (gamepad2.xWasPressed()) {
             robot.setTurretKilled(false); // starts tracking and keeps the kill switch flag in sync
         }
+
+        // trim: read both every loop so neither press flag stays latched
+        boolean trimLeft = gamepad2.dpadLeftWasPressed();
+        boolean trimRight = gamepad2.dpadRightWasPressed();
+        if (trimLeft) turretTrim += turretTrimStep;
+        if (trimRight) turretTrim -= turretTrimStep;
+        robot.turret.setAimOffset(turretTrim);
     }
 
     public void updateTelemetry() {
@@ -218,6 +230,7 @@ public class Teleop extends OpMode {
         joinedTelemetry.addData("Turret Angle (deg)", robot.turret.getAngle());
         joinedTelemetry.addData("Turret Target (deg)", robot.turret.getTargetDegrees());
         joinedTelemetry.addData("Turret Position (ticks)", robot.turret.getPosition());
+        joinedTelemetry.addData("Turret Trim (deg)", turretTrim);
         joinedTelemetry.addData("Turret Wraps", robot.turret.getWraps());
         joinedTelemetry.addData("Turret On Goal", robot.turret.atTarget());
         joinedTelemetry.addData("Turret Kill Switch", robot.isTurretKilled());
