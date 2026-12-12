@@ -26,7 +26,7 @@ public class Teleop extends OpMode {
     Robot robot;
     final Alliance alliance;
 
-    public static double shooterVelocity = 1475; // ticks/s while right bumper is held, change it live in panels
+    public static double shooterVelocity = 1475;
 
     // gamepad2 dpad up/down manual turret: one step on press, then another every turretRepeatSeconds while held
     public static double turretStepDegrees = 5;
@@ -40,7 +40,7 @@ public class Teleop extends OpMode {
 
     // shoot (gamepad1 left trigger, hold): latch opens, wait shootLatchDelaySeconds, then intake + transfer feed.
     // releasing the trigger ends the command: intake + transfer off, latch closed
-    public static double shootLatchDelaySeconds = 0.2;
+    public static double shootLatchDelaySeconds = 0.15;
     private Command shootCommand = null;
 
     public boolean hold = false;
@@ -181,7 +181,7 @@ public class Teleop extends OpMode {
         if (isShooting()) return;
 
         robot.latch.close();
-        if (gamepad1.left_bumper) {
+        if (gamepad1.right_bumper) {
             robot.reverseIntake();
         } else if (gamepad1.right_trigger_pressed) {
             robot.feed();
