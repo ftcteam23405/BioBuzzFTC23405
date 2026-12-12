@@ -6,6 +6,7 @@ import com.bylazar.telemetry.JoinedTelemetry;
 import com.bylazar.telemetry.PanelsTelemetry;
 import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.follower.ManualDrive;
+import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
@@ -32,14 +33,10 @@ public class Teleop extends OpMode {
     public static double turretRepeatSeconds = 0.15;
     private final ElapsedTime turretStepTimer = new ElapsedTime();
 
-    private boolean lastRightTrigger = false; // gamepad2 right trigger last loop, for the tracking toggle
-
-    // shoot sequence: transfer reverses (latch closed), then the latch opens, then intake + transfer feed
-    public static double shootReverseSeconds = 0.3;   // transfer reverse time before the latch opens
-    public static double shootLatchDelaySeconds = 0.3; // wait after the latch opens before feeding
-    private boolean shooting = false;
-    private final ElapsedTime shootTimer = new ElapsedTime();
-    private boolean lastShootTrigger = false;
+    // shoot (gamepad1 left trigger, hold): latch opens, wait shootLatchDelaySeconds, then intake + transfer feed.
+    // releasing the trigger ends the command: intake + transfer off, latch closed
+    public static double shootLatchDelaySeconds = 0.2;
+    private Command shootCommand = null;
 
     public boolean hold = false;
     public double speed = 1;
@@ -104,12 +101,11 @@ public class Teleop extends OpMode {
 
 
 
-        boolean rightTrigger = gamepad2.right_trigger_pressed;
-        if (rightTrigger && !lastRightTrigger) {
+        // gamepad2 a: toggle shooter tracking
+        if (gamepad2.aWasPressed()) {
             if (robot.shooter.isTracking()) robot.shooter.stop();
             else robot.shooter.startTracking();
         }
-        lastRightTrigger = rightTrigger;
 
         if (gamepad2.left_trigger_pressed) {
             robot.shooter.setTargetVelocity(shooterVelocity);
@@ -147,36 +143,43 @@ public class Teleop extends OpMode {
 
 
 
-    // gamepad1 right trigger (hold): intake, latch closed. left trigger (press): toggle shooting, which runs
-    // transfer reverse (shootReverseSeconds) -> latch opens -> wait (shootLatchDelaySeconds) -> intake + transfer
-    // feed. holding the intake trigger cancels shooting. left bumper (hold): reverse intake + transfer
+    // runs once per left trigger press: latch opens -> wait shootLatchDelaySeconds -> intake + transfer on,
+    // until the trigger is released. ending (released, or cancelled by Scheduler.reset) stops the feed and
+    // closes the latch, so the latch can't get stuck open
+    private Command buildShootCommand() {
+        ElapsedTime timer = new ElapsedTime();
+        return Command.build()
+                .setStart(() -> {
+                    robot.intakeOff();
+                    robot.latch.open();
+                    timer.reset();
+                })
+                .setExecute(() -> {
+                    if (timer.seconds() >= shootLatchDelaySeconds) robot.feed();
+                })
+                .setDone(() -> !gamepad1.left_trigger_pressed)
+                .setEnd(end -> robot.stopFeed());
+    }
+
+    private boolean isShooting() {
+        return shootCommand != null && Scheduler.isScheduled(shootCommand);
+    }
+
+    // gamepad1 left trigger (hold): shoot command above. while it runs it owns the latch, intake and transfer.
+    // otherwise right trigger (hold): intake, latch closed. left bumper (hold): reverse intake + transfer
     private void intakeAndShootControls() {
-        boolean intakeHeld = gamepad1.right_trigger_pressed;
-
-        boolean shootTrigger = gamepad1.left_trigger_pressed;
-        if (shootTrigger && !lastShootTrigger && !intakeHeld) {
-            shooting = !shooting;
-            if (shooting) shootTimer.reset();
+        if (gamepad1.leftTriggerWasPressed() && !isShooting()) {
+            shootCommand = buildShootCommand();
+            Scheduler.schedule(shootCommand);
         }
-        lastShootTrigger = shootTrigger;
 
-        if (intakeHeld) shooting = false;
+        if (isShooting()) return;
 
-        double shootTime = shootTimer.seconds();
-        boolean shootReversing = shooting && shootTime < shootReverseSeconds;
-        boolean shootFeeding = shooting && shootTime >= shootReverseSeconds + shootLatchDelaySeconds;
-
-        // set every loop from the state, so the latch can never get stuck open (or start uncommanded)
-        if (shooting && !shootReversing) robot.latch.open();
-        else robot.latch.close();
-
+        robot.latch.close();
         if (gamepad1.left_bumper) {
             robot.reverseIntake();
-        } else if (intakeHeld || shootFeeding) {
+        } else if (gamepad1.right_trigger_pressed) {
             robot.feed();
-        } else if (shootReversing) {
-            robot.intake.intakeOff();
-            robot.transfer.transferReverse();
         } else {
             robot.intakeOff();
         }
