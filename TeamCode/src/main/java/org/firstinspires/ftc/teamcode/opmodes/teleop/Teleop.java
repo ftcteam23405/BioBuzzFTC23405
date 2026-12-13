@@ -14,9 +14,16 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
+import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.commandbase.Robot;
 
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
+import java.util.Date;
 import java.util.Locale;
 
 @Config
@@ -66,10 +73,22 @@ public class Teleop extends OpMode {
     public static boolean logShooter = true;
     public static int shooterLogRows = 50;
     private static final String SHOOTER_LOG_HEADER =
-            "time_s,loop_ms,target,velocity,error,power,current_a,battery_v,shooting,latch_open";
+            "time_s,loop_ms,target,velocity,error,power,current_a,battery_v,shooting,latch_open,transfer_full";
     private final ArrayDeque<String> shooterLog = new ArrayDeque<>();
     private final ElapsedTime shooterLogTimer = new ElapsedTime();
     private long lastLogNanos = 0;
+
+    // shooter csv: the same rows as the history above, every loop the shooter has a target, for the whole
+    // teleop. a new file each time teleop starts, in the hub's internal storage:
+    //   /sdcard/FIRST/shooter_logs/shooter_<date>_<time>.csv
+    // pull it with: adb pull /sdcard/FIRST/shooter_logs   (telemetry shows the file name). checked at start,
+    // turn off for matches
+    public static boolean logShooterCsv = true;
+    private static final File CSV_FOLDER = new File(AppUtil.ROOT_FOLDER, "shooter_logs");
+    private static final double CSV_FLUSH_SECONDS = 2; // a dead battery or crash loses at most this much
+    private BufferedWriter csv;
+    private String csvStatus = "off";
+    private final ElapsedTime csvFlushTimer = new ElapsedTime();
 
 
 
@@ -105,6 +124,7 @@ public class Teleop extends OpMode {
         shooterLog.clear();
         shooterLogTimer.reset();
         lastLogNanos = System.nanoTime();
+        if (logShooterCsv) openCsv();
 
         robot.periodic();
     }
@@ -191,6 +211,7 @@ public class Teleop extends OpMode {
     public void stop() { //what happens when stop button is clicked
         robot.setEnd();
         Scheduler.reset();
+        closeCsv();
     }
 
     // one row per loop while the shooter has a target, oldest dropped past shooterLogRows. values are what
@@ -200,16 +221,62 @@ public class Teleop extends OpMode {
         double loopMs = (now - lastLogNanos) / 1e6;
         lastLogNanos = now;
 
-        if (!logShooter) return;
+        boolean toFile = csv != null && logShooterCsv;
+        if (!logShooter && !toFile) return;
         double target = robot.shooter.getTargetVelocity();
         if (target <= 0) return;
 
         double velocity = robot.shooter.getVelocity();
-        shooterLog.addLast(String.format(Locale.US, "%.3f,%.1f,%.0f,%.0f,%.0f,%.4f,%.2f,%.2f,%d,%d",
+        String row = String.format(Locale.US, "%.3f,%.1f,%.0f,%.0f,%.0f,%.4f,%.2f,%.2f,%d,%d,%d",
                 shooterLogTimer.seconds(), loopMs, target, velocity, target - velocity,
                 robot.shooter.getPower(), robot.shooter.getCurrent(), robot.shooter.getBatteryVoltage(),
-                isShooting() ? 1 : 0, robot.latch.isOpen() ? 1 : 0));
-        while (shooterLog.size() > Math.max(0, shooterLogRows)) shooterLog.removeFirst();
+                isShooting() ? 1 : 0, robot.latch.isOpen() ? 1 : 0, robot.transfer.isFull() ? 1 : 0);
+
+        if (logShooter) {
+            shooterLog.addLast(row);
+            while (shooterLog.size() > Math.max(0, shooterLogRows)) shooterLog.removeFirst();
+        }
+        if (toFile) writeCsv(row);
+    }
+
+    private void openCsv() {
+        closeCsv();
+        String name = "shooter_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".csv";
+        try {
+            if (!CSV_FOLDER.isDirectory() && !CSV_FOLDER.mkdirs()) throw new IOException("can't make " + CSV_FOLDER);
+            csv = new BufferedWriter(new FileWriter(new File(CSV_FOLDER, name)), 1 << 16);
+            csv.write(SHOOTER_LOG_HEADER);
+            csv.newLine();
+            csvFlushTimer.reset();
+            csvStatus = "writing " + name;
+        } catch (IOException e) {
+            csv = null;
+            csvStatus = "FAILED: " + e.getMessage();
+        }
+    }
+
+    // rows sit in memory and go to storage every CSV_FLUSH_SECONDS, so the loop isn't writing flash every time
+    private void writeCsv(String row) {
+        try {
+            csv.write(row);
+            csv.newLine();
+            if (csvFlushTimer.seconds() >= CSV_FLUSH_SECONDS) {
+                csvFlushTimer.reset();
+                csv.flush();
+            }
+        } catch (IOException e) {
+            closeCsv();
+            csvStatus = "FAILED: " + e.getMessage();
+        }
+    }
+
+    private void closeCsv() {
+        if (csv == null) return;
+        try {
+            csv.close(); // flushes what's left
+        } catch (IOException ignored) {
+        }
+        csv = null;
     }
 
 
@@ -336,6 +403,7 @@ public class Teleop extends OpMode {
 
         joinedTelemetry.addData("Latch Open", robot.latch.isOpen());
         joinedTelemetry.addData("Hold Position", hold);
+        joinedTelemetry.addData("Shooter CSV", csvStatus);
 
         if (logShooter) {
             joinedTelemetry.addLine();
