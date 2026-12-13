@@ -14,6 +14,8 @@ import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
+
 import java.util.List;
 
 import smile.interpolation.Interpolation;
@@ -182,6 +184,12 @@ public class Shooter {
 
     public double getPower() {
         return power;
+    }
+
+    // motor current draw in amps. not part of the bulk read, each call is its own hub command, so only
+    // call it for telemetry, not every loop
+    public double getCurrent() {
+        return shooterMotor.getCurrent(CurrentUnit.AMPS);
     }
 
 

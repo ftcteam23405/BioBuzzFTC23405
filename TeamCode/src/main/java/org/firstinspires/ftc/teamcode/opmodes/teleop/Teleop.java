@@ -16,6 +16,9 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
 import org.firstinspires.ftc.teamcode.commandbase.Robot;
 
+import java.util.ArrayDeque;
+import java.util.Locale;
+
 @Config
 @Configurable
 
@@ -56,6 +59,18 @@ public class Teleop extends OpMode {
     private long loopStartNanos = 0;
     private double opmodeMs = 0; // ms the last loop() spent outside robot.periodic() and telemetry
 
+    // shooter history: one comma separated row per loop while the shooter is spinning, the last shooterLogRows
+    // rows are shown at the bottom of telemetry. stop the shooter (gamepad2 b) and the history stops changing,
+    // so it can be copied out of panels and pasted into a spreadsheet. reading the current costs ~1-2 ms a
+    // loop, so turn logShooter off for matches
+    public static boolean logShooter = true;
+    public static int shooterLogRows = 50;
+    private static final String SHOOTER_LOG_HEADER =
+            "time_s,loop_ms,target,velocity,error,power,current_a,battery_v,shooting,latch_open";
+    private final ArrayDeque<String> shooterLog = new ArrayDeque<>();
+    private final ElapsedTime shooterLogTimer = new ElapsedTime();
+    private long lastLogNanos = 0;
+
 
 
     public Teleop(Alliance alliance) {
@@ -86,6 +101,10 @@ public class Teleop extends OpMode {
     @Override
     public void start() {
         robot.turret.startTracking(); //turret faces the closest goal for the whole match
+
+        shooterLog.clear();
+        shooterLogTimer.reset();
+        lastLogNanos = System.nanoTime();
 
         robot.periodic();
     }
@@ -159,6 +178,8 @@ public class Teleop extends OpMode {
         robot.periodic();
         opmodeMs = (System.nanoTime() - loopStartNanos) / 1e6 - robot.getPeriodicMs();
 
+        logShooterSample();
+
         if (telemetryTimer.milliseconds() >= telemetryPeriodMs) {
             telemetryTimer.reset();
             updateTelemetry();
@@ -170,6 +191,25 @@ public class Teleop extends OpMode {
     public void stop() { //what happens when stop button is clicked
         robot.setEnd();
         Scheduler.reset();
+    }
+
+    // one row per loop while the shooter has a target, oldest dropped past shooterLogRows. values are what
+    // periodic() just used and sent
+    private void logShooterSample() {
+        long now = System.nanoTime();
+        double loopMs = (now - lastLogNanos) / 1e6;
+        lastLogNanos = now;
+
+        if (!logShooter) return;
+        double target = robot.shooter.getTargetVelocity();
+        if (target <= 0) return;
+
+        double velocity = robot.shooter.getVelocity();
+        shooterLog.addLast(String.format(Locale.US, "%.3f,%.1f,%.0f,%.0f,%.0f,%.4f,%.2f,%.2f,%d,%d",
+                shooterLogTimer.seconds(), loopMs, target, velocity, target - velocity,
+                robot.shooter.getPower(), robot.shooter.getCurrent(), robot.shooter.getBatteryVoltage(),
+                isShooting() ? 1 : 0, robot.latch.isOpen() ? 1 : 0));
+        while (shooterLog.size() > Math.max(0, shooterLogRows)) shooterLog.removeFirst();
     }
 
 
@@ -287,11 +327,22 @@ public class Teleop extends OpMode {
         joinedTelemetry.addData("Shooter Manual Velocity (ticks/s)", shooterVelocity);
         joinedTelemetry.addData("Shooter Target (ticks/s)", robot.shooter.getTargetVelocity());
         joinedTelemetry.addData("Shooter Velocity (ticks/s)", robot.shooter.getVelocity());
+        joinedTelemetry.addData("Shooter Error (ticks/s)", robot.shooter.getTargetVelocity() - robot.shooter.getVelocity());
+        joinedTelemetry.addData("Shooter Power", robot.shooter.getPower());
+        joinedTelemetry.addData("Shooter Current (A)", robot.shooter.getCurrent());
+        joinedTelemetry.addData("Battery (V)", robot.shooter.getBatteryVoltage());
         joinedTelemetry.addData("Shooter At Target", robot.shooter.atTarget());
         joinedTelemetry.addLine();
 
         joinedTelemetry.addData("Latch Open", robot.latch.isOpen());
         joinedTelemetry.addData("Hold Position", hold);
+
+        if (logShooter) {
+            joinedTelemetry.addLine();
+            joinedTelemetry.addLine("Shooter history (oldest first):");
+            joinedTelemetry.addLine(SHOOTER_LOG_HEADER);
+            for (String row : shooterLog) joinedTelemetry.addLine(row);
+        }
         joinedTelemetry.update();
     }
 }
