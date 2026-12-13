@@ -43,8 +43,14 @@ public class Robot {
     private Pose goal = null; //alliance goal the shooter and turret are aiming at, picked every loop
     public double loops = 0, lastLoop = 0, loopTime = 0;
 
+    // ms each part of the last periodic() took, for finding what's slow. a hub's bulk read is counted in
+    // whichever part reads from that hub first (sensors / shooter / turret), the pinpoint read is in drive
+    private double driveMs, sensorsMs, limelightMs, shooterMs, turretMs, periodicMs;
+    private double worstLoopMs = 0, worstLoopWindowMs = 0; // longest loop in the last averaging window
+    private long lastPeriodicNanos = 0;
 
-    public static double cornerX = 9.6, cornerY = 137, cornerHeadingDeg = 0;
+
+    public static double cornerX = 8.5, cornerY = 135, cornerHeadingDeg = 0;
 
     private boolean turretKilled = false; // kill switch: turret holds at 0 and stops tracking the goal
 
@@ -62,7 +68,9 @@ public class Robot {
 
         hubs = hardwareMap.getAll(LynxModule.class);
         for (LynxModule hub : hubs) {
-            hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
+            // MANUAL: one bulk read per hub per loop, cleared at the top of periodic(). AUTO starts a new bulk
+            // read whenever something is read twice (telemetry re-reading the shooter velocity, isFull(), ...)
+            hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
         }
 
         loopTimer.reset();
@@ -71,6 +79,18 @@ public class Robot {
     }
 
     public void periodic() {
+        long start = System.nanoTime();
+
+        // new readings for this loop. everything after this (and telemetry after periodic()) reads the cache,
+        // so a value can be read as many times as you want without another hub command
+        for (LynxModule hub : hubs) {
+            hub.clearBulkCache();
+        }
+
+        if (lastPeriodicNanos != 0)
+            worstLoopWindowMs = Math.max(worstLoopWindowMs, (start - lastPeriodicNanos) / 1e6);
+        lastPeriodicNanos = start;
+
         loops++;
 
         if (loops > 10) { //for ref, 50hz is a solid loop time
@@ -78,6 +98,8 @@ public class Robot {
             loopTime = (now - lastLoop) / loops;
             lastLoop = now;
             loops = 0;
+            worstLoopMs = worstLoopWindowMs;
+            worstLoopWindowMs = 0;
         }
 
         // while tracking, setVelocityFromDistance() below drives the hood from the table instead
@@ -85,6 +107,8 @@ public class Robot {
             shooter.closeHood();
 
         follower.update();
+        long t = System.nanoTime();
+        driveMs = (t - start) / 1e6;
 
 //        if (!shooter.atTarget()) {
 //            light.notAtRPM();
@@ -97,6 +121,9 @@ public class Robot {
         } else {
             light.notFull();
         }
+        long t2 = System.nanoTime();
+        sensorsMs = (t2 - t) / 1e6;
+        t = t2;
 
         //use tags pipeluine while the shooter or turret is tracking
         if (shooter.isTracking() || turret.isTracking())
@@ -104,6 +131,9 @@ public class Robot {
 
         //everything below uses what ll just cached
         limelight.periodic();
+        t2 = System.nanoTime();
+        limelightMs = (t2 - t) / 1e6;
+        t = t2;
 
         // one goal, picked once per loop so the shooter and turret always agree. only that goal's tags go to
         // the filters. the limelight picks it when one of our cells is in view (only one can be at a time), so
@@ -119,14 +149,33 @@ public class Robot {
         if (shooter.isTracking())
             shooter.setVelocityFromDistance(pose, goal);
         shooter.periodic();
+        t2 = System.nanoTime();
+        shooterMs = (t2 - t) / 1e6;
+        t = t2;
 
 
         turret.aim(pose, goal, limelight.freshAngle(goalTags), limelight.getFrameCaptureNanos());
         turret.periodic();
+        t2 = System.nanoTime();
+        turretMs = (t2 - t) / 1e6;
+        periodicMs = (t2 - start) / 1e6;
+    }
 
-        for (LynxModule hub : hubs) {
-            hub.clearBulkCache();
-        }
+    // "drive 4.1 | sens 2.0 | ll 0.1 | shoot 1.2 | turret 2.3 | total 9.7" in ms, from the last periodic()
+    public String getLoopBreakdown() {
+        return String.format(java.util.Locale.US,
+                "drive %.1f | sens %.1f | ll %.1f | shoot %.1f | turret %.1f | total %.1f",
+                driveMs, sensorsMs, limelightMs, shooterMs, turretMs, periodicMs);
+    }
+
+    // ms the robot's own periodic() took last loop. loop time - this = time spent in the opmode + telemetry
+    public double getPeriodicMs() {
+        return periodicMs;
+    }
+
+    // longest single loop in the last averaging window, catches spikes the average hides
+    public double getWorstLoopMs() {
+        return worstLoopMs;
     }
 
     public void setEnd() { //use at end of all autos

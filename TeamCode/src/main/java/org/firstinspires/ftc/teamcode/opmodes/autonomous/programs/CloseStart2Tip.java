@@ -32,7 +32,7 @@ public class CloseStart2Tip extends OpMode {
     public static double launch2Deg = 167; // turret limit is +/-180, goal is ~+167 from goAcross2End
     public static double launch3Deg = -165;
 
-    public static double intakePathSpeed = 0.6;
+    public static double intakePathSpeed = 0.3;
     public static double shooterVelocity = 1400; // ticks/s, fixed for now instead of distance tracking
 
     public static double latchDelayMs = 500;
@@ -41,6 +41,8 @@ public class CloseStart2Tip extends OpMode {
     public static double intakeMs = 1200;
     public static double flowerDownMs = 500;
     public static double flowerUpDelayMs = 300;
+
+    public static double spinUpTime = 2000;
 
     public CloseStart2Tip(Alliance alliance) {
         this.alliance = alliance;
@@ -80,6 +82,7 @@ public class CloseStart2Tip extends OpMode {
     public Command autoRoutine() {
         return sequential(
                 // preloads
+                Commands.waitMs(spinUpTime),
                 launch(),
 
                 // intake along the wall, swing the turret for the next shot on the way

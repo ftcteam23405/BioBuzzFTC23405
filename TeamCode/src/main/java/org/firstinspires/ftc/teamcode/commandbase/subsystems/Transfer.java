@@ -31,7 +31,12 @@ public class Transfer {
         laser.setMode(DigitalChannel.Mode.INPUT);
     }
 
+    private double lastPower = Double.NaN; // last power sent, NaN so the first one always goes through
+
+    // called every loop, so only send it to the hub when it changes (each write is a hub command)
     public void setPower(double power){
+        if (power == lastPower) return;
+        lastPower = power;
         transferMotor.setPower(power);
     }
 

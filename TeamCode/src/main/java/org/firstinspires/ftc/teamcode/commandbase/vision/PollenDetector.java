@@ -45,9 +45,9 @@ public class PollenDetector {
     private boolean fresh = false;
 
     public PollenDetector(HardwareMap hw, String name) {
+        // same Limelight3A object as the Limelight subsystem, which sets the poll rate and starts it.
+        // setting it here too just got overwritten
         limelight = hw.get(Limelight3A.class, name);
-        limelight.setPollRateHz(100);
-        limelight.start();
     }
 
     /** Call once per loop. Returns the balls seen in the latest frame. */

@@ -21,19 +21,27 @@ public class Latch {
     }
 
     private boolean open = false;
+    private double lastPos = Double.NaN; // last position sent, NaN so the first one always goes through
+
+    // teleop closes the latch every loop, so only send it to the hub when it changes
+    private void setPos(double pos) {
+        if (pos == lastPos) return;
+        lastPos = pos;
+        latchServo.setPosition(pos);
+    }
 
     public void close() {
-        latchServo.setPosition(closePos);
+        setPos(closePos);
         open = false;
     }
 
     public void open() {
-        latchServo.setPosition(openPos);
+        setPos(openPos);
         open = true;
     }
 
     public void intake() {
-        latchServo.setPosition(intakePos);
+        setPos(intakePos);
         open = false;
     }
 

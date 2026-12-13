@@ -25,10 +25,10 @@ public class Shooter {
 
 
     // tune with ShooterAutoTuner
-    public static double kS = 0.1355;      // power to overcome friction
-    public static double kV = 0.0003764;   // linear term for ff
-    public static double kP = 0.00015;
-    public static double tolerance = 20; // ticks/s
+    public static double kS = 0.1455;     // power to overcome friction
+    public static double kV = 0.000386;   // linear term for ff
+    public static double kP = 0.00061;
+    public static double tolerance = 10; // ticks/s
     public static double nominalVoltage = 12;
 
 
@@ -167,8 +167,16 @@ public class Shooter {
         return batteryVoltage;
     }
 
+    // power changes smaller than this aren't sent to the hub (each write is a hub command). ~5 ticks/s, well
+    // under tolerance. 0 is always sent so it can't get stuck at a tiny power
+    public static double powerDeadband = 0.002;
+    private double sentPower = Double.NaN;
+
     private void setPower(double power) {
         this.power = power;
+        boolean small = Math.abs(power - sentPower) < powerDeadband; // false while sentPower is NaN
+        if (small && !(power == 0 && sentPower != 0)) return;
+        sentPower = power;
         shooterMotor.setPower(power);
     }
 

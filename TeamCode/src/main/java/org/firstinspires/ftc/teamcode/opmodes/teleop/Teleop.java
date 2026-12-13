@@ -26,7 +26,9 @@ public class Teleop extends OpMode {
     Robot robot;
     final Alliance alliance;
 
-    public static double shooterVelocity = 1475;
+    public static double shooterVelocity = 1430;
+    // gamepad2 right/left bumper: +/- this many ticks/s on shooterVelocity per press
+    public static double shooterVelocityStep = 10;
 
     // gamepad2 dpad up/down manual turret: one step on press, then another every turretRepeatSeconds while held
     public static double turretStepDegrees = 5;
@@ -35,16 +37,24 @@ public class Teleop extends OpMode {
 
     // gamepad2 dpad left/right: trim where tracking aims, for drift. each press shifts the aim turretTrimStep deg
     // (left = ccw, right = cw). added after the goal filter, so limelight corrections keep working underneath it
-    public static double turretTrimStep = 1;
+    public static double turretTrimStep = 5;
     private double turretTrim = 0;
 
-    // shoot (gamepad1 left trigger, hold): latch opens, wait shootLatchDelaySeconds, then intake + transfer feed.
+    // shoot (gamepad1 left trigger, hold): intake + transfer reverse for shootOuttakeSeconds, latch opens,
+    // wait shootLatchDelaySeconds, then intake + transfer feed.
     // releasing the trigger ends the command: intake + transfer off, latch closed
+    public static double shootOuttakeSeconds = 0.05;
     public static double shootLatchDelaySeconds = 0.15;
     private Command shootCommand = null;
 
     public boolean hold = false;
     public double speed = 1;
+
+    // telemetry is only built and sent this often. sending it (driver station + panels) every loop costs loop time
+    public static double telemetryPeriodMs = 100;
+    private final ElapsedTime telemetryTimer = new ElapsedTime();
+    private long loopStartNanos = 0;
+    private double opmodeMs = 0; // ms the last loop() spent outside robot.periodic() and telemetry
 
 
 
@@ -82,6 +92,7 @@ public class Teleop extends OpMode {
 
     @Override
     public void loop() {
+        loopStartNanos = System.nanoTime();
 
         Scheduler.execute();
 
@@ -120,6 +131,17 @@ public class Teleop extends OpMode {
             robot.shooter.setTargetVelocity(0);
         }
 
+        // gamepad2 right/left bumper: bump the manual shooter velocity up/down. read both every loop so
+        // neither press flag stays latched
+        boolean velocityUp = gamepad2.rightBumperWasPressed();
+        boolean velocityDown = gamepad2.leftBumperWasPressed();
+        if (velocityUp) shooterVelocity += shooterVelocityStep;
+        if (velocityDown) shooterVelocity = Math.max(0, shooterVelocity - shooterVelocityStep);
+        // already spinning at a fixed velocity (not tracking): apply the new value right away
+        if ((velocityUp || velocityDown) && !robot.shooter.isTracking() && robot.shooter.getTargetVelocity() > 0) {
+            robot.shooter.setTargetVelocity(shooterVelocity);
+        }
+
         if (gamepad2.yWasPressed()) {
             turretTrim = 0; // reset the dpad left/right aim trim
         }
@@ -135,8 +157,12 @@ public class Teleop extends OpMode {
         manualTurret();
 
         robot.periodic();
+        opmodeMs = (System.nanoTime() - loopStartNanos) / 1e6 - robot.getPeriodicMs();
 
-        updateTelemetry();
+        if (telemetryTimer.milliseconds() >= telemetryPeriodMs) {
+            telemetryTimer.reset();
+            updateTelemetry();
+        }
 
     }
 
@@ -148,19 +174,28 @@ public class Teleop extends OpMode {
 
 
 
-    // runs once per left trigger press: latch opens -> wait shootLatchDelaySeconds -> intake + transfer on,
-    // until the trigger is released. ending (released, or cancelled by Scheduler.reset) stops the feed and
-    // closes the latch, so the latch can't get stuck open
+    // runs once per left trigger press: intake + transfer reverse for shootOuttakeSeconds (pulls balls off the
+    // latch) -> latch opens -> wait shootLatchDelaySeconds -> intake + transfer on, until the trigger is released.
+    // ending (released, or cancelled by Scheduler.reset) stops the feed and closes the latch, so the latch can't
+    // get stuck open
     private Command buildShootCommand() {
         ElapsedTime timer = new ElapsedTime();
+        boolean[] latchOpened = {false};
         return Command.build()
                 .setStart(() -> {
-                    robot.intakeOff();
-                    robot.latch.open();
+                    robot.reverseIntake();
+                    latchOpened[0] = false;
                     timer.reset();
                 })
                 .setExecute(() -> {
-                    if (timer.seconds() >= shootLatchDelaySeconds) robot.feed();
+                    double t = timer.seconds();
+                    if (t < shootOuttakeSeconds) return;
+                    if (!latchOpened[0]) {
+                        robot.intakeOff();
+                        robot.latch.open();
+                        latchOpened[0] = true;
+                    }
+                    if (t >= shootOuttakeSeconds + shootLatchDelaySeconds) robot.feed();
                 })
                 .setDone(() -> !gamepad1.left_trigger_pressed)
                 .setEnd(end -> robot.stopFeed());
@@ -170,12 +205,18 @@ public class Teleop extends OpMode {
         return shootCommand != null && Scheduler.isScheduled(shootCommand);
     }
 
-    // gamepad1 left trigger (hold): shoot command above. while it runs it owns the latch, intake and transfer.
-    // otherwise right trigger (hold): intake, latch closed. left bumper (hold): reverse intake + transfer
+    // gamepad1 left trigger (hold): shoot command above. the left trigger has priority: while it's held (or the
+    // shoot command is still running) the right trigger and right bumper are ignored, so holding both triggers
+    // shoots and the intake controls can't fight the shoot command over the latch, intake and transfer.
+    // otherwise right trigger (hold): intake only (transfer off), latch closed. right bumper (hold): reverse intake + transfer
     private void intakeAndShootControls() {
-        if (gamepad1.leftTriggerWasPressed() && !isShooting()) {
-            shootCommand = buildShootCommand();
-            Scheduler.schedule(shootCommand);
+        if (gamepad1.left_trigger_pressed) {
+            // level, not edge: if the trigger is held and no shoot command is running, start one
+            if (!isShooting()) {
+                shootCommand = buildShootCommand();
+                Scheduler.schedule(shootCommand);
+            }
+            return;
         }
 
         if (isShooting()) return;
@@ -184,7 +225,9 @@ public class Teleop extends OpMode {
         if (gamepad1.right_bumper) {
             robot.reverseIntake();
         } else if (gamepad1.right_trigger_pressed) {
-            robot.feed();
+            // intake only: the transfer runs only while shooting (left trigger)
+            robot.intake.intakeOn();
+            robot.transfer.transferOff();
         } else {
             robot.intakeOff();
         }
@@ -220,6 +263,9 @@ public class Teleop extends OpMode {
 
     public void updateTelemetry() {
         joinedTelemetry.addData("LoopTime Hz", robot.getLoopTimeHz());
+        joinedTelemetry.addData("Worst loop (ms)", robot.getWorstLoopMs());
+        joinedTelemetry.addData("Robot periodic (ms)", robot.getLoopBreakdown());
+        joinedTelemetry.addData("Opmode, not periodic (ms)", opmodeMs);
         joinedTelemetry.addLine();
         joinedTelemetry.addData("Follower Pose", robot.follower.pose().toString());
         joinedTelemetry.addLine();
@@ -238,6 +284,7 @@ public class Teleop extends OpMode {
 
         joinedTelemetry.addData("Shooter Tracking", robot.shooter.isTracking());
         joinedTelemetry.addData("Goal Distance (filtered, in)", robot.shooter.getGoalDistance());
+        joinedTelemetry.addData("Shooter Manual Velocity (ticks/s)", shooterVelocity);
         joinedTelemetry.addData("Shooter Target (ticks/s)", robot.shooter.getTargetVelocity());
         joinedTelemetry.addData("Shooter Velocity (ticks/s)", robot.shooter.getVelocity());
         joinedTelemetry.addData("Shooter At Target", robot.shooter.atTarget());

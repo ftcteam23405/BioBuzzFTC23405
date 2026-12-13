@@ -21,8 +21,17 @@ public class Light {
         intakeLight = hardwareMap.get(Servo.class, "light");
     }
 
+    private double lastPos = Double.NaN; // last position sent, NaN so the first one always goes through
+
+    // Robot sets the light every loop, so only send it to the hub when it changes
+    private void setPos(double pos) {
+        if (pos == lastPos) return;
+        lastPos = pos;
+        intakeLight.setPosition(pos);
+    }
+
     public void toFull() {
-        intakeLight.setPosition(intakeFullColor);
+        setPos(intakeFullColor);
     }
 
 //    public void toAtTargetColor() {
@@ -34,6 +43,6 @@ public class Light {
 //    }
 
     public void notFull() {
-        intakeLight.setPosition(defaultColor);
+        setPos(defaultColor);
     }
 }
