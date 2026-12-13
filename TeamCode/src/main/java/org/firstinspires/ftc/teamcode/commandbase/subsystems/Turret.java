@@ -36,7 +36,7 @@ public class Turret {
     public static double minVoltage = 0, maxVoltage = 3.2; // lowest / highest voltage it reads over one of its turns
     public static boolean encoderReversed = false;
     public static double encoderGearRatio = 5; // abs encoder turns per turret turn (5 on the 5:1 input, 1 on the turret)
-    public static double encoderOffset = 2.0;    // abs encoder reading (0-360 deg) when the shooter faces forward
+    public static double encoderOffset = 359;    // abs encoder reading (0-360 deg) when the shooter faces forward
 
     // -180 to +180 deg (half a turret turn each way). when the goal goes behind the robot the turret holds at
     // +/-180 until the goal is wrapBuffer past it, then swings a full turn to the other side
