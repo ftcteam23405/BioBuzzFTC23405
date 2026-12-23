@@ -79,6 +79,7 @@ public class Teleop extends OpMode {
 
     @Override
     public void init() {
+        Scheduler.reset();
         robot = new Robot(hardwareMap, alliance);
         robot.setPose(robot.getEnd()); //also resets the shooter's distance filter
 

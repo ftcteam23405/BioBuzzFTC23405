@@ -69,6 +69,6 @@ public class Transfer {
     }
 
     public String getCurrent() {
-        return "Intake Motor: " + transferMotor.getCurrent(CurrentUnit.AMPS);
+        return "Transfer Motor: " + transferMotor.getCurrent(CurrentUnit.AMPS);
     }
 }
