@@ -29,7 +29,7 @@ public class Teleop extends OpMode {
     Robot robot;
     final Alliance alliance;
 
-    public static double shooterVelocity = 1430;
+    public static double shooterVelocity = 1410;
     // gamepad2 right/left bumper: +/- this many ticks/s on shooterVelocity per press
     public static double shooterVelocityStep = 10;
 
@@ -46,7 +46,7 @@ public class Teleop extends OpMode {
     // shoot (gamepad1 left trigger, hold): intake + transfer reverse for shootOuttakeSeconds, latch opens,
     // wait shootLatchDelaySeconds, then intake + transfer feed.
     // releasing the trigger ends the command: intake + transfer off, latch closed
-    public static double shootOuttakeSeconds = 0.05;
+    public static double shootOuttakeSeconds = 0.01;
     public static double shootLatchDelaySeconds = 0.15;
     private Command shootCommand = null;
 

@@ -17,7 +17,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
 public class Constants {
     // global cap on path following speed (fraction of max), applies to every auto path
-    public static double autoPathSpeed = 0.9;
+    public static double autoPathSpeed = 1;
 
     public static MecanumConfig drivetrainConfig = new MecanumConfig(
             c -> {
