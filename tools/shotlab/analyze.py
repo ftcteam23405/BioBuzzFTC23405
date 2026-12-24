@@ -1,6 +1,6 @@
 """Slow-mo video of shots + the robot's shot log -> how consistent the shooter is.
 
-The camera must be still, level, and square to the ball's path.
+The camera must be level and square to the ball's path. Small hand shake is cancelled out, a tripod is better.
 """
 import csv
 import io
@@ -14,9 +14,12 @@ import numpy as np
 G = 386.1  # in/s^2
 # holey balls have a lot of drag, which pulls down on the way up and makes gravity look a bit bigger
 EXPECTED_G = G * 1.1
+DRAG = 0.0013  # 1/in, slowdown = DRAG * speed^2. estimate for a 2.8 in holey ball
 REAL_FPS = [30, 60, 120, 240, 480, 960]
 FIT_SECONDS = 0.2  # only fit the start of the flight, drag bends the path after that (0.4% error at 0.2 s)
 MAX_SIDE = 1280
+MIN_BALL_PX = 10
+EDGE = 5  # px. balls this close to the edge are probably cut off
 
 # HSV ranges (hue is 0-180 in opencv)
 COLORS = {
@@ -31,7 +34,7 @@ class ShotError(Exception):
 
 @dataclass
 class Settings:
-    yellow_in: float = 3.0      # ball diameters, inches
+    yellow_in: float = 2.8      # ball diameters, inches
     blue_in: float = 3.0
     goal_height_in: float = 35  # goal opening above the shooter's exit
     real_fps: float = 0         # 0 = work it out from gravity
@@ -57,35 +60,95 @@ def open_video(path):
     return cap
 
 
+def frame_count(path):
+    cap = open_video(path)
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    cap.release()
+    return n
+
+
 def shrink(frame):
     s = MAX_SIDE / max(frame.shape[:2])
     return frame if s >= 1 else cv2.resize(frame, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
 
 
+class Steady:
+    """Follows the still parts of the scene to undo hand shake. Everything is lined up with the first frame."""
+
+    def __init__(self, frame):
+        self.ref = self.small(frame)
+        self.pts = cv2.goodFeaturesToTrack(self.ref, 300, 0.01, 8)
+        self.move = np.eye(2, 3)  # first frame -> this frame
+        self.lost = 0
+
+    @staticmethod
+    def small(frame):
+        return cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+
+    def update(self, frame):
+        if self.pts is None or len(self.pts) < 12:
+            return self.move  # nothing to hold on to, trust the tripod
+        half = self.move.copy()
+        half[:, 2] /= 2
+        guess = cv2.transform(self.pts, half).astype(np.float32)
+        now, ok, _ = cv2.calcOpticalFlowPyrLK(self.ref, self.small(frame), self.pts, guess, winSize=(15, 15),
+                                              maxLevel=2, flags=cv2.OPTFLOW_USE_INITIAL_FLOW)
+        ok = ok.ravel() > 0
+        found, used = (None, None)
+        if ok.sum() >= 12:
+            found, used = cv2.estimateAffinePartial2D(self.pts[ok], now[ok], ransacReprojThreshold=1.0)
+        # people and balls move too, so only believe it if a good part of the scene agrees
+        if found is None or used.sum() < max(12, 0.25 * len(self.pts)):
+            self.lost += 1
+        else:
+            found[:, 2] *= 2
+            self.move = found
+        return self.move
+
+
 def background(path):
-    """Median of frames across the clip = the scene without the flying balls."""
+    """Median of frames across the clip = the scene without the flying balls.
+
+    Returns it with how the camera moved in every frame (None if it was still).
+    """
     cap = open_video(path)
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     picks = set(np.linspace(0, max(n - 1, 0), 25).astype(int).tolist())
-    frames, i = [], 0
-    while cap.grab():
-        if i in picks:
-            ok, f = cap.retrieve()
-            if ok:
-                frames.append(shrink(f))
-        i += 1
+    frames, moves, steady = [], [], None
+    while True:
+        ok, f = cap.read()
+        if not ok:
+            break
+        f = shrink(f)
+        steady = steady or Steady(f)
+        moves.append(steady.update(f).copy())
+        if len(moves) - 1 in picks:
+            frames.append(f)
     cap.release()
-    if i < 10 or not frames:
+    if len(moves) < 10:
         raise ShotError("That video is too short or couldn't be read.")
-    bg = np.median(np.stack(frames), axis=0).astype(np.uint8)
-    moved = np.median([(cv2.absdiff(f, bg).max(axis=2) > 40).mean() for f in frames])
-    if moved > 0.2:
-        raise ShotError("The camera looks like it moved. Prop the phone up so it can't shift, then film again.")
-    return bg, i
+    shake = max(np.abs(m[:, 2]).max() for m in moves)
+    if steady.lost > 0.3 * len(moves):
+        # couldn't follow the scene. that's fine if it never moved, like a plain wall from a tripod
+        still = np.median(np.stack(frames), axis=0).astype(np.uint8)
+        if np.median([(cv2.absdiff(f, still).max(axis=2) > 40).mean() for f in frames]) > 0.05:
+            raise ShotError("The camera moved too much. Prop the phone up so it can't shift, then film again.")
+        shake = 0
+    if shake < 0.7:
+        moves = None
+    else:
+        where = sorted(p for p in picks if p < len(moves))
+        frames = [level(f, moves[p]) for f, p in zip(frames, where)]
+    return np.median(np.stack(frames), axis=0).astype(np.uint8), moves
 
 
-def sharpen(contour, light):
-    """Move the ball's edge to where the brightness is halfway to the background.
+def level(frame, move):
+    """Shift a frame back so it lines up with the first one."""
+    return cv2.warpAffine(frame, move, (frame.shape[1], frame.shape[0]), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+
+
+def sharpen(contour, diff):
+    """Move the ball's edge to where the picture is halfway to the background.
 
     Video stores color at half resolution, so the color mask bleeds past the real edge and the ball looks
     too big, which would make every speed read low.
@@ -93,35 +156,36 @@ def sharpen(contour, light):
     x, y, w, h = cv2.boundingRect(contour)
     inside = np.zeros((h, w), np.uint8)
     cv2.drawContours(inside, [contour - [x, y]], -1, 255, -1)
-    patch = light[y:y + h, x:x + w]
+    patch = diff[y:y + h, x:x + w]
     level = np.percentile(patch[inside > 0], 70) / 2
-    if level < 10:  # ball is as bright as what's behind it, color is all there is
+    if level < 10:  # ball looks like what's behind it, color is all there is
         return contour
     pts = cv2.findNonZero(((patch > level) & (inside > 0)).astype(np.uint8))
     return contour if pts is None else pts + [x, y]
 
 
-def find_balls(frame, bg):
+def find_balls(frame, bg, move=None):
     diff = cv2.absdiff(frame, bg)
-    moving = cv2.threshold(cv2.max(cv2.max(diff[..., 0], diff[..., 1]), diff[..., 2]), 30, 255,
-                           cv2.THRESH_BINARY)[1]
+    # the strongest of the 3 channels. yellow on a white wall is just as bright, but its blue is way off
+    diff = cv2.max(cv2.max(diff[..., 0], diff[..., 1]), diff[..., 2])
+    moving = cv2.threshold(diff, 30, 255, cv2.THRESH_BINARY)[1]
     if cv2.countNonZero(moving) < 30:
         return []
     h, w = moving.shape
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    light = cv2.absdiff(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), cv2.cvtColor(bg, cv2.COLOR_BGR2GRAY))
     found = []
     for color, (lo, hi) in COLORS.items():
         mask = cv2.bitwise_and(cv2.inRange(hsv, lo, hi), moving)
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
         for c in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]:
-            hull = cv2.convexHull(sharpen(c, light))
+            hull = cv2.convexHull(sharpen(c, diff))
             area = cv2.contourArea(hull)
-            if area < 40 or cv2.contourArea(c) < 0.6 * area or area < 0.3 * cv2.contourArea(c):
+            if area < MIN_BALL_PX ** 2 * 0.7 or cv2.contourArea(c) < 0.6 * area or area < 0.3 * cv2.contourArea(c):
                 continue
-            x, y, bw, bh = cv2.boundingRect(hull)
-            if x <= 1 or y <= 1 or x + bw >= w - 1 or y + bh >= h - 1:
+            edge = hull if move is None else cv2.transform(hull.astype(np.float64), move).astype(np.float32)
+            x, y, bw, bh = cv2.boundingRect(edge)
+            if x <= EDGE or y <= EDGE or x + bw >= w - EDGE or y + bh >= h - EDGE:
                 continue  # cut off by the edge, its center would be wrong
             (_, (a, b), _) = cv2.minAreaRect(hull)
             if max(a, b) > 2.5 * max(min(a, b), 1):
@@ -132,7 +196,7 @@ def find_balls(frame, bg):
     return found
 
 
-def track_balls(path, bg, total, progress):
+def track_balls(path, bg, moves, total, progress):
     cap = open_video(path)
     active, done, times = [], [], []
     i = 0
@@ -142,7 +206,11 @@ def track_balls(path, bg, total, progress):
         if not ok:
             break
         times.append(stamp)
-        balls = find_balls(shrink(frame), bg)
+        frame, move = shrink(frame), None
+        if moves:
+            move = moves[min(i, len(moves) - 1)]
+            frame = level(frame, move)
+        balls = find_balls(frame, bg, move)
 
         pairs = []
         for ti, t in enumerate(active):
@@ -203,40 +271,65 @@ def poly(t, v):
 
 
 def free_flight(track, times):
-    """The part of the track where the ball is flying free, as indexes (start, end). None if it isn't a shot."""
+    """The part of the track where the ball is flying free, as indexes (start, end). None if it isn't a shot.
+
+    Finds a piece that is clearly a parabola, then grows it both ways until the ball stops following it. Going
+    backwards that is the hand or shooter letting go, going forwards it's the ball hitting something.
+    """
     n = len(track.pts)
-    if n < 8:
+    if n < 8 or track.diam < MIN_BALL_PX:
         return None
     p, t = np.array(track.pts), times[track.frames]
-    step = np.diff(p, axis=0) / np.diff(t)[:, None]
-    speed = np.convolve(np.hypot(step[:, 0], step[:, 1]), np.ones(3) / 3, "same")
-    # balls can crawl through the robot in view first, the shot starts when they get fast
-    start = int(np.argmax(speed > 0.6 * speed[1:-1].max()))
     limit = max(0.05 * track.diam, 0.7)
-    # the ball may still be speeding up in the first frames, so slide the start until a parabola fits
-    for s in range(start, min(start + 6, n - 7)):
-        end = s + 8
-        while True:
-            tt = t[s:end] - t[s]
-            cx, rx, _ = poly(tt, p[s:end, 0])
-            cy, ry, _ = poly(tt, p[s:end, 1])
-            if math.hypot(rx, ry) > limit:
+
+    def fit(s, e):
+        tt = t[s:e] - t[s]
+        cx, rx, _ = poly(tt, p[s:e, 0])
+        cy, ry, _ = poly(tt, p[s:e, 1])
+        return cx, cy, math.hypot(rx, ry)
+
+    def travelled(s, e):
+        return np.hypot(*(p[s:e] - p[s]).T).max()
+
+    def misses(s, e, i):
+        cx, cy, _ = fit(s, e)
+        at = t[i] - t[s]
+        return math.hypot(np.polyval(cx, at) - p[i, 0], np.polyval(cy, at) - p[i, 1])
+
+    # a ball waiting in a hand can be in the track for ages, so only look where it's moving at speed
+    size = min(max(8, n // 8), 24)
+    fast = [travelled(s, s + size) / (t[s + size - 1] - t[s]) for s in range(n - size + 1)]
+    best = None
+    for s in np.flatnonzero(np.array(fast) > 0.4 * max(fast)):
+        s = int(s)
+        cx, cy, off = fit(s, s + size)
+        if off < limit and cy[0] > 0 and travelled(s, s + size) > 0.5 * track.diam:
+            if best is None or off < best[0]:
+                best = (off, s)
+    if best is None:
+        return None
+
+    s, e = best[1], best[1] + size
+    # up to 2 bad frames in a row are noise, a 3rd means the flight ended there
+    for step in (1, -1):
+        bad = 0
+        while bad < 3:
+            i = e + bad if step == 1 else s - 1 - bad
+            if not 0 <= i < n:
                 break
-            if end >= n:
-                break
-            nt = t[end] - t[s]
-            miss = math.hypot(np.polyval(cx, nt) - p[end, 0], np.polyval(cy, nt) - p[end, 1])
-            if miss > 0.25 * track.diam:  # hit something
-                break
-            end += 1
-        if math.hypot(rx, ry) > limit:
-            end -= 1
-        if end - s < 8:
-            continue
-        up = cy[1] < 0 and cy[0] > 0  # image y points down
-        far = np.hypot(*(p[s:end] - p[s]).T).max() > 3 * track.diam
-        return (s, end) if up and far else None
-    return None
+            near = (max(s, e - 40), e) if step == 1 else (s, min(e, s + 40))
+            if misses(*near, i) > 0.12 * track.diam:
+                bad += 1
+                continue
+            if step == 1:
+                e = i + 1
+            else:
+                s = i
+            bad = 0
+    cx, cy, off = fit(s, e)
+    if cy[1] >= 0 or cy[0] <= 0 or off > 2 * limit or travelled(s, e) < 3 * track.diam:
+        return None  # not going up, not falling, or didn't go anywhere
+    return s, e
 
 
 def ball_width(track, s, e):
@@ -248,15 +341,23 @@ def ball_width(track, s, e):
         if size < 1e-6:
             continue
         across = track.hulls[i] @ np.array([-d[1], d[0]]) / size
-        widths.append(across.max() - across.min() + 1)
-    return float(np.median(widths))
+        # should be + 1 to count both edge pixels, but the half resolution color adds about 1 px back
+        widths.append(across.max() - across.min())
+    # a bright window behind the ball eats into its edge, so lean towards the bigger readings
+    return float(np.percentile(widths, 75))
 
 
 def landing(speed, angle_deg, height):
-    """How far out the ball comes back down through this height, inches. No drag, so only good for spread."""
+    """How far out the ball comes back down through this height, inches. None if it never gets that high."""
     vx, vy = speed * math.cos(math.radians(angle_deg)), speed * math.sin(math.radians(angle_deg))
-    d = vy * vy - 2 * G * height
-    return vx * (vy + math.sqrt(d)) / G if d > 0 else None
+    x, y, dt = 0.0, 0.0, 0.001
+    while vy > 0 or y > height:
+        v = math.hypot(vx, vy)
+        vx, vy = vx - DRAG * v * vx * dt, vy - (G + DRAG * v * vy) * dt
+        if vy <= 0 and y < height:
+            return None
+        x, y = x + vx * dt, y + vy * dt
+    return x
 
 
 def measure(tracks, times, cfg):
@@ -449,6 +550,8 @@ def notes(shots, groups, info, cfg):
     if not 0.87 < off < 1.15:
         out.append(f"Gravity came out {info['gravity']:.0f} in/s² instead of about {EXPECTED_G:.0f}, so speeds are "
                    "off. Check the ball size, and that the phone was level and square to the shot.")
+    if info["shaky"]:
+        out.append("The phone was moving. That was corrected, but a tripod or a stack of books is more accurate.")
     if info["fps"] < 120:
         out.append(f"This looks like {info['fps']:.0f} fps video. Use 240 fps slow-mo for better numbers.")
     if any(g["shots"] < 5 for g in groups):
@@ -490,9 +593,10 @@ def draw(bg, shots):
 def analyze(video, log_text=None, cfg=None, now=None, progress=lambda p: None):
     """now: this computer's clock (unix s) when the log was fetched."""
     cfg = cfg or Settings()
-    bg, total = background(video)
-    tracks, times = track_balls(video, bg, total, progress)
+    bg, moves = background(video)
+    tracks, times = track_balls(video, bg, moves, frame_count(video), progress)
     shots, info = measure(tracks, times, cfg)
+    info["shaky"] = moves is not None
 
     message = "No robot log, so this is video only."
     if log_text:

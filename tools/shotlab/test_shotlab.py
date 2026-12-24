@@ -7,7 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from analyze import G, analyze, find_dips, read_log, sync
+from analyze import G, Settings, analyze, find_dips, read_log, sync
 
 PX = 14          # px per inch
 DRAG = 0.0014    # 1/in, about right for a holey ball
@@ -30,16 +30,26 @@ def flight(speed, dt):
     return out
 
 
-def make_video(path, real_fps=240, file_fps=30, size=(1280, 720)):
+def shake(i):
+    """Handheld phone: slow drift plus wobble, px."""
+    return 0.02 * i + 5 * math.sin(i / 40), 6 * math.sin(i / 55)
+
+
+def make_video(path, real_fps=240, file_fps=30, size=(1280, 720), handheld=False, shots=len(SPEEDS)):
     rng = np.random.default_rng(1)
     w, h = size
     base = np.full((h, w, 3), 90, np.uint8)
     cv2.rectangle(base, (0, 560), (250, h), (110, 60, 190), -1)      # pink robot
     cv2.circle(base, (900, 650), 21, (20, 210, 235), -1)             # a pollen sitting still
+    if handheld:  # stuff on the wall to hold on to, and a bright window behind the path
+        for _ in range(120):
+            x, y = int(rng.integers(0, w)), int(rng.integers(0, h))
+            cv2.rectangle(base, (x, y), (x + 30, y + 20), int(rng.integers(40, 160)), -1)
+        cv2.rectangle(base, (330, 100), (520, 420), (235, 235, 235), -1)
     grain = [rng.integers(-6, 7, (h // 4, w // 4, 1), np.int16).repeat(4, 0).repeat(4, 1) for _ in range(8)]
     out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), file_fps, size)
-    paths = [flight(s, 1 / real_fps) for s in SPEEDS]
-    for i in range(int(6 * real_fps)):
+    paths = [flight(s, 1 / real_fps) for s in SPEEDS[:shots]]
+    for i in range(int((TIMES[shots - 1] + 1.1) * real_fps)):
         f = base.copy()
         for start, p in zip(TIMES, paths):
             k = i - round(start * real_fps)
@@ -53,6 +63,9 @@ def make_video(path, real_fps=240, file_fps=30, size=(1280, 720)):
                 patch[:] = patch * (1 - cover) + np.array([20, 210, 235]) * cover
                 for hx, hy in ((0, 0), (9, 5), (-8, 7), (3, -10)):   # holes
                     cv2.circle(f, (round(c[0] + hx), round(c[1] + hy)), 3, (20, 60, 70), -1)
+        if handheld:
+            dx, dy = shake(i)
+            f = cv2.warpAffine(f, np.float32([[1, 0, dx], [0, 1, dy]]), size, borderMode=cv2.BORDER_REPLICATE)
         out.write(np.clip(f + grain[i % 8], 0, 255).astype(np.uint8))
     out.release()
 
@@ -78,7 +91,7 @@ class ShotLabTest(unittest.TestCase):
         cls.dir = tempfile.TemporaryDirectory()
         cls.video = Path(cls.dir.name) / "slow.mp4"
         make_video(cls.video)
-        cls.result = analyze(cls.video, make_log())
+        cls.result = analyze(cls.video, make_log(), Settings(yellow_in=3))
 
     @classmethod
     def tearDownClass(cls):
@@ -110,6 +123,19 @@ class ShotLabTest(unittest.TestCase):
         dips = [dict(t=float(t)) for t in range(3, 60, 5)]
         self.assertEqual(sync(shots, dips)[0], {})
         self.assertEqual(sync(shots, dips, clock_offset=13.5)[0], {0: 2, 1: 3, 2: 4, 3: 5})
+
+
+class HandheldTest(unittest.TestCase):
+    def test_shaky_phone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            video = Path(folder) / "shaky.mp4"
+            make_video(video, handheld=True, shots=2)
+            result = analyze(video, cfg=Settings(yellow_in=3))
+        self.assertTrue(result["info"]["shaky"])
+        self.assertEqual(len(result["shots"]), 2)
+        for shot, true in zip(result["shots"], SPEEDS):
+            self.assertAlmostEqual(shot["speed"] / true, 1, delta=0.03)
+            self.assertAlmostEqual(shot["angle"], ANGLE, delta=1.5)
 
 
 if __name__ == "__main__":

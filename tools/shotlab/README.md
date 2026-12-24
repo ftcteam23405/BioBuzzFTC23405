@@ -10,7 +10,8 @@ Film your shots in slow-mo, send the video from your phone, get how consistent t
 ## Every time
 1. Connect the computer **and** the phone to the robot's WiFi.
 2. Run `python shotlab.py`. If the computer asks about the firewall, allow it.
-3. Prop the phone 6-8 ft to the side, level and square to the shot. Use 240 fps slow-mo and lots of light.
+3. Prop the phone 6-8 ft to the side, level and square to the shot. Use 240 fps slow-mo and lots of light. A little
+   hand shake gets corrected, but a tripod is better. Avoid bright windows behind the ball.
    Leave the ball's path clear, with nothing yellow or blue moving behind it.
 4. Run teleop and shoot 5 or more balls, with **uneven gaps** between them. That pattern is how the video gets
    matched to the robot, so keep the robot still and film every shot in one clip.
@@ -19,7 +20,7 @@ Film your shots in slow-mo, send the video from your phone, get how consistent t
 
 ## Reading it
 - **± %** is the shot-to-shot spread in exit speed (one standard deviation). Lower is better.
-- **Landing ±** estimates how much shots spread short/long at goal height. It ignores drag.
+- **Landing ±** estimates how much shots spread short/long at goal height, with a rough guess for drag.
 - A side view can't see left/right misses.
 - **Gravity check** should be near 425 in/s² (386 plus drag). If it's far off, check the ball size and phone angle.
 
