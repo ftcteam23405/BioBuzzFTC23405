@@ -81,13 +81,24 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
     // coordinates) and turns blue's back around, so the robot shows up on its real side of the field
     public void pose(String name, Pose pose) {
         if (writer == null) return;
+        double[] p = onField(pose);
+        writer.pose(name, p[0], p[1], p[2]);
+    }
+
+    // same, but null shows nothing on the field instead of leaving the robot at its last spot
+    public void poseIfAny(String name, Pose pose) {
+        if (writer != null) writer.poseIfAny(name, pose == null ? null : onField(pose));
+    }
+
+    // {x meters, y meters, heading radians}
+    private double[] onField(Pose pose) {
         double x = pose.x(), y = pose.y(), heading = pose.heading();
         if (alliance == Alliance.BLUE) {
             x = 2 * FIELD_CENTER - x;
             y = 2 * FIELD_CENTER - y;
             heading += Math.PI;
         }
-        writer.pose(name, x * METERS_PER_INCH, y * METERS_PER_INCH, heading);
+        return new double[] {x * METERS_PER_INCH, y * METERS_PER_INCH, heading};
     }
 
     private static void deleteOldLogs() {

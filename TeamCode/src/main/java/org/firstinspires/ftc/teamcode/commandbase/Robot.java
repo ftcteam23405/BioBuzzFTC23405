@@ -17,6 +17,8 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
+import org.firstinspires.ftc.teamcode.commandbase.util.ComplementaryPoseFilter;
+import org.firstinspires.ftc.teamcode.commandbase.util.PoseTracker;
 import org.firstinspires.ftc.teamcode.commandbase.util.RobotLogger;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
@@ -37,6 +39,7 @@ public class Robot {
     public final FlowerIntake flowerMech;
     public final Transfer transfer;
     public final RobotLogger log;
+    public final PoseTracker poses; // odometry vs limelight vs filter, only logged for now
     public Alliance alliance;
 
     private final List<LynxModule> hubs;
@@ -77,6 +80,7 @@ public class Robot {
         }
 
         log = new RobotLogger(alliance);
+        poses = new PoseTracker(alliance, new ComplementaryPoseFilter()); // swap the filter here
 
         loopTimer.reset();
 
@@ -167,6 +171,8 @@ public class Robot {
         turretMs = (t2 - t) / 1e6;
         t = t2;
 
+        poses.update(System.nanoTime(), pose, turret.getAngle(),
+                limelight.hasNewTagFrame(), limelight.tagSights(), limelight.getFrameCaptureNanos());
         logEverything(pose);
         t2 = System.nanoTime();
         logMs = (t2 - t) / 1e6;
@@ -177,6 +183,8 @@ public class Robot {
     // every 0.1 s, the shooter does the same one while it's spinning) and the shooter velocity, which can cost
     // a bulk read while the shooter is off. don't add motor currents here, each one is its own hub command
     private void logEverything(Pose pose) {
+        poses.log(log);
+
         log.pose("Drive/Pose", pose);
         log.number("Drive/X", pose.x());
         log.number("Drive/Y", pose.y());
@@ -262,6 +270,7 @@ public class Robot {
     public void resetHeading() {
         follower.setPose(follower.pose().withHeading(0));
         turret.resetFilter();
+        poses.reset();
     }
 
     // call after moving the robot's position with follower.setPose(), or the filters read the jump as motion
@@ -269,6 +278,7 @@ public class Robot {
         follower.setPose(pose);
         goal = null; // pick the closest goal fresh from the new pose
         turret.resetFilter();
+        poses.reset();
     }
 
     public void relocalizeCorner() {
