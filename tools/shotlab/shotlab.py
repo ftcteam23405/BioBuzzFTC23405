@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlparse
 import cv2
 
 from analyze import Settings, ShotError, analyze, read_log, to_csv
+from phone import Phone, PhoneError
 
 HERE = Path(__file__).parent
 DATA = HERE / "data"
@@ -32,6 +33,7 @@ work = queue.Queue()
 settings = Settings()
 robot_url = ""
 log = dict(text=None, when=None, source=None)
+phone = Phone()
 
 
 def fetch_log():
@@ -45,6 +47,47 @@ def fetch_log():
     with lock:
         log.update(text=text, when=time.time(), source="robot")
     return True
+
+
+def run_of(text):
+    """The log without the hub's clock, which is different on every download."""
+    return "\n".join(x for x in (text or "").splitlines() if not x.startswith("# hub_now_ms"))
+
+
+def newest_job():
+    with lock:
+        return list(jobs.values())[-1] if jobs else None
+
+
+def watch_robot():
+    """The robot only saves its log on Stop, usually after the video got here. Redo the newest video when it does."""
+    while True:
+        time.sleep(3)
+        job = newest_job()
+        if not job or job["status"] != "done" or any(s.get("robot") for s in job["result"]["shots"]):
+            continue
+        with lock:
+            old, source = run_of(log["text"]), log["source"]
+        if source != "from file" and fetch_log() and run_of(log["text"]) != old:
+            queue_job(job)
+
+
+def new_job(name, status):
+    with lock:
+        job_id = str(max(time.time_ns() // 1_000_000, *(int(k) + 1 for k in jobs), 0))
+        folder = DATA / job_id
+        folder.mkdir(parents=True)
+        job = jobs[job_id] = dict(id=job_id, name=name[:80], path=str(folder / "video.mp4"), status=status,
+                                  progress=0, error=None)
+    return job
+
+
+def copy_from_phone(job):
+    try:
+        job["name"] = phone.fetch(job["path"])
+        queue_job(job)
+    except PhoneError as e:
+        job.update(status="error", error=str(e))
 
 
 def worker():
@@ -105,15 +148,27 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def at_computer(self):
+        """The phone's camera is only for whoever sits at this computer, not everyone on the WiFi."""
+        return self.client_address[0] == "127.0.0.1"
+
     def do_GET(self):
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
         if path == "/":
             return self.reply((HERE / "page.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/api/state":
             with lock:
                 info = dict(when=log["when"], source=log["source"])
             shown = [{k: v for k, v in j.items() if k != "path"} for j in reversed(list(jobs.values()))]
-            return self.reply(dict(jobs=shown, settings=asdict(settings), log=info, url=self.server.phone_url))
+            return self.reply(dict(jobs=shown, settings=asdict(settings), log=info, url=self.server.phone_url,
+                                   recording=phone.recording))
+        if path == "/phone.jpg" and self.at_computer():
+            try:
+                turn = int(parse_qs(url.query).get("turn", ["0"])[0])
+                return self.reply(phone.picture(turn), "image/jpeg")
+            except (PhoneError, ValueError) as e:
+                return self.reply({"error": str(e)}, code=409)
         if path == "/qr.png":
             code = cv2.QRCodeEncoder.create().encode(self.server.phone_url)
             big = cv2.resize(code, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
@@ -136,6 +191,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/video":
             return self.take_video(size, parse_qs(url.query).get("name", ["video"])[0])
         body = self.rfile.read(size)
+        if url.path in ("/api/camera", "/api/record", "/api/finish"):
+            return self.use_phone(url.path)
         try:
             if url.path == "/api/log":
                 text = body.decode()
@@ -162,14 +219,23 @@ class Handler(BaseHTTPRequestHandler):
                 queue_job(newest)
         self.reply({"ok": True})
 
+    def use_phone(self, path):
+        if not self.at_computer():
+            return self.reply({"error": "Only the computer running Shot Lab can do that."}, code=403)
+        try:
+            if path == "/api/camera":
+                phone.open_camera()
+            elif path == "/api/record":
+                phone.start()
+            elif phone.stop():
+                job = new_job("New video", "copying")
+                threading.Thread(target=copy_from_phone, args=(job,), daemon=True).start()
+        except PhoneError as e:
+            return self.reply({"error": str(e)}, code=409)
+        self.reply({"ok": True})
+
     def take_video(self, size, name):
-        with lock:
-            job_id = str(max(time.time_ns() // 1_000_000, *(int(k) + 1 for k in jobs), 0))
-            folder = DATA / job_id
-            folder.mkdir(parents=True)
-            job = dict(id=job_id, name=name[:80], path=str(folder / "video.mp4"), status="uploading", progress=0,
-                       error=None)
-            jobs[job_id] = job
+        job = new_job(name, "uploading")
         left = size
         try:
             with open(job["path"], "wb") as f:
@@ -201,6 +267,7 @@ def main():
     server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     server.phone_url = f"http://{my_ip()}:{args.port}"
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=watch_robot, daemon=True).start()
     print(f"Shot Lab is running.\n  On this computer: http://localhost:{args.port}\n  On the phone:     {server.phone_url}")
     if not args.no_browser:
         webbrowser.open(f"http://localhost:{args.port}")
