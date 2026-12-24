@@ -52,8 +52,7 @@ import java.util.Locale;
 @TeleOp(name = "Resistance Test")
 public class ResistanceTest extends LinearOpMode {
 
-    // only used to turn amps into torque. the code doesn't say what these motors are, so check the label on them.
-    // numbers are the 12 V datasheet ones: torque per amp = stall torque / (stall amps - no load amps)
+    // only used to turn amps into torque, change it if a motor gets swapped for another kind. numbers are the 12 V datasheet ones: torque per amp = stall torque / (stall amps - no load amps)
     public enum MotorModel {
         UNKNOWN(0, 0),
         GOBILDA_YELLOW_JACKET(0.1442 / (9.2 - 0.25), 0.25), // every ratio is the same motor inside
@@ -67,8 +66,8 @@ public class ResistanceTest extends LinearOpMode {
         }
     }
 
-    public static MotorModel intakeMotor = MotorModel.UNKNOWN;
-    public static MotorModel transferMotor = MotorModel.UNKNOWN;
+    public static MotorModel intakeMotor = MotorModel.GOBILDA_YELLOW_JACKET; // both are goBILDA 5203
+    public static MotorModel transferMotor = MotorModel.GOBILDA_YELLOW_JACKET;
 
     // the last one is the one that gets compared between runs. keep it under what a low battery can give
     public static double lowVolts = 4, middleVolts = 7, topVolts = 10;
@@ -152,6 +151,10 @@ public class ResistanceTest extends LinearOpMode {
         while (opModeIsActive()) {
             showResult(intakeResult, history, 1);
             showResult(transferResult, history, 3);
+            // only fair between two motors of the same kind
+            if (intakeMotor == transferMotor && intakeResult.torque > 0 && transferResult.torque > 0)
+                joinedTelemetry.addLine(String.format(Locale.US, "Transfer has %.1fx the intake's drag",
+                        transferResult.torque / intakeResult.torque));
             joinedTelemetry.addLine(saved ? "Saved. Press stop." : !measured ? "Nothing to save. Press stop."
                     : "COULDN'T SAVE this run to the history file");
             joinedTelemetry.update();
