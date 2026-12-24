@@ -371,6 +371,12 @@ def setup(url):
     except RuntimeError:
         git("config", "user.name", "Robot logs")
         git("config", "user.email", "robotlogs@localhost")
+    try:
+        git("rev-parse", "HEAD")
+    except RuntimeError:  # brand new repo with nothing in it
+        git("checkout", "-B", "main")
+        git("commit", "--allow-empty", "-m", "Start the log repository")
+        git("push", "-u", "origin", "main")
     LOGS.mkdir(exist_ok=True)
     INFO.mkdir(exist_ok=True)
     (REPO / ".gitattributes").write_text("*.wpilog filter=lfs diff=lfs merge=lfs -text\n", encoding="utf-8")

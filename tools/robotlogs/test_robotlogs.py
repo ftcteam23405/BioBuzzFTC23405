@@ -96,6 +96,12 @@ class RobotLogsTest(unittest.TestCase):
         self.assertIn("## Thursday, December 24, 2026", index)
         self.assertIn(f"| [15:42:07](logs/{name}) | Teleop | RED | 12 | 2:05 | 13.1 V, 11.8 V | lt abc1234 |  |", index)
 
+    def test_setup_with_an_empty_repository(self):
+        self.remote = self.dir / "empty.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.remote)], check=True)
+        self.computer("a")
+        self.assertIn("# Robot logs", self.on_github("README.md"))
+
     def test_waits_while_an_opmode_is_running(self):
         self.computer("a")
         self.robot["2026-12-24_15-00-00_Auto_RED.wpilog"] = (log_bytes(), 600)
