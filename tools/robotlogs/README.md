@@ -28,7 +28,7 @@ The robot itself only keeps its newest 100 logs, so connect to it at least that 
 
 ## Opening several at once
 In AdvantageScope: **File > Open Log(s)...**, go to `RobotLogs/logs`, Ctrl+click the ones you want and open them
-together. They show up as `Log0`, `Log1` and so on, lined up at the moment each one was enabled. In older versions the
+together. They show up as `Log0`, `Log1` and so on, lined up using when the robot was enabled. In older versions the
 menu item is **Open Multiple...** and takes up to 10.
 
 ## Problems
