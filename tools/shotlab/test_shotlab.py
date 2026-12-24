@@ -1,0 +1,116 @@
+"""Fake slow-mo video + fake robot log with known answers. Run: python -m unittest (from this folder)"""
+import math
+import tempfile
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from analyze import G, analyze, find_dips, read_log, sync
+
+PX = 14          # px per inch
+DRAG = 0.0014    # 1/in, about right for a holey ball
+TIMES = [0.5, 1.3, 1.9, 3.0, 3.8, 4.9]
+SPEEDS = [205, 209, 201, 207, 203, 208]
+FLYWHEEL = [1455, 1475, 1435, 1465, 1445, 1470]
+ANGLE = 60
+
+
+def flight(speed, dt):
+    """Positions in inches every dt, with gravity and drag."""
+    x, y, a, sub = 0.0, 0.0, math.radians(ANGLE), 20
+    vx, vy, out = speed * math.cos(a), speed * math.sin(a), []
+    for _ in range(int(0.8 / dt)):
+        out.append((x, y))
+        for _ in range(sub):
+            h, v = dt / sub, math.hypot(vx, vy)
+            vx, vy = vx - DRAG * v * vx * h, vy - (G + DRAG * v * vy) * h
+            x, y = x + vx * h, y + vy * h
+    return out
+
+
+def make_video(path, real_fps=240, file_fps=30, size=(1280, 720)):
+    rng = np.random.default_rng(1)
+    w, h = size
+    base = np.full((h, w, 3), 90, np.uint8)
+    cv2.rectangle(base, (0, 560), (250, h), (110, 60, 190), -1)      # pink robot
+    cv2.circle(base, (900, 650), 21, (20, 210, 235), -1)             # a pollen sitting still
+    grain = [rng.integers(-6, 7, (h // 4, w // 4, 1), np.int16).repeat(4, 0).repeat(4, 1) for _ in range(8)]
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), file_fps, size)
+    paths = [flight(s, 1 / real_fps) for s in SPEEDS]
+    for i in range(int(6 * real_fps)):
+        f = base.copy()
+        for start, p in zip(TIMES, paths):
+            k = i - round(start * real_fps)
+            if 0 <= k < len(p):
+                c = (200 + p[k][0] * PX, 545 - p[k][1] * PX)
+                # exact disc, cv2.circle draws them about a pixel too big
+                x0, y0 = round(c[0]) - 25, max(round(c[1]) - 25, 0)
+                patch = f[y0:y0 + 51, x0:x0 + 51]
+                yy, xx = np.mgrid[y0:y0 + patch.shape[0], x0:x0 + patch.shape[1]]
+                cover = np.clip(1.5 * PX - np.hypot(xx - c[0], yy - c[1]) + 0.5, 0, 1)[..., None]
+                patch[:] = patch * (1 - cover) + np.array([20, 210, 235]) * cover
+                for hx, hy in ((0, 0), (9, 5), (-8, 7), (3, -10)):   # holes
+                    cv2.circle(f, (round(c[0] + hx), round(c[1] + hy)), 3, (20, 60, 70), -1)
+        out.write(np.clip(f + grain[i % 8], 0, 255).astype(np.uint8))
+    out.release()
+
+
+def make_log(offset=7.3, extra=(2.0, 3.1, 20.0)):
+    """50 hz log. Extra shots happen when the phone isn't filming."""
+    events = sorted([(t + offset, f) for t, f in zip(TIMES, FLYWHEEL)] + [(t, 1450) for t in extra])
+    rows = ["# hub_now_ms=2000000", "# start_ms=1000000", "t,target,velocity,power,battery,hood,distance,shooting"]
+    for t in np.arange(0, 25, 0.02):
+        v = 1450.0
+        for e, f in events:
+            if -0.3 < t - e <= 0:
+                v = f
+            elif 0 < t - e < 0.35:
+                v = 1450 - 90 * (1 - (t - e) / 0.35)
+        rows.append(f"{t:.4f},1450,{v:.0f},0.7,12.6,0.94,65,1")
+    return "\n".join(rows)
+
+
+class ShotLabTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.video = Path(cls.dir.name) / "slow.mp4"
+        make_video(cls.video)
+        cls.result = analyze(cls.video, make_log())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dir.cleanup()
+
+    def test_speeds(self):
+        self.assertEqual(len(self.result["shots"]), len(SPEEDS))
+        for shot, true in zip(self.result["shots"], SPEEDS):
+            self.assertAlmostEqual(shot["speed"] / true, 1, delta=0.03)
+            self.assertAlmostEqual(shot["angle"], ANGLE, delta=1.5)
+
+    def test_spread(self):
+        self.assertAlmostEqual(self.result["groups"][0]["speed_sd"], np.std(SPEEDS, ddof=1), delta=1)
+
+    def test_finds_slow_motion_rate(self):
+        self.assertEqual(self.result["info"]["fps"], 240)
+
+    def test_matches_robot_log(self):
+        for shot, fly in zip(self.result["shots"], FLYWHEEL):
+            self.assertAlmostEqual(shot["robot"]["velocity"], fly, delta=6)
+
+    def test_wrong_log_is_not_matched(self):
+        log, _ = read_log(make_log())
+        dips = [d for d in find_dips(log) if d["t"] < 4 or d["t"] > 15]
+        self.assertEqual(sync(self.result["shots"], dips)[0], {})
+
+    def test_even_shots_need_the_clock(self):
+        shots = [dict(video_t=float(t)) for t in range(0, 20, 5)]
+        dips = [dict(t=float(t)) for t in range(3, 60, 5)]
+        self.assertEqual(sync(shots, dips)[0], {})
+        self.assertEqual(sync(shots, dips, clock_offset=13.5)[0], {0: 2, 1: 3, 2: 4, 3: 5})
+
+
+if __name__ == "__main__":
+    unittest.main()
