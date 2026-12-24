@@ -6,6 +6,8 @@ Film your shots in slow-mo, send the video from your phone, get how consistent t
 1. Install Python 3.9 or newer on the computer.
 2. In this folder: `pip install -r requirements.txt`
 3. Deploy the robot code (Teleop saves the shot log this reads).
+   The first time, use the normal Run button in Android Studio, not `deploySloth`: the robot only adds the page Shot
+   Lab reads from when its app starts. After that, `deploySloth` is fine.
 
 ## Every time
 1. Connect the computer **and** the phone to the robot's WiFi.
