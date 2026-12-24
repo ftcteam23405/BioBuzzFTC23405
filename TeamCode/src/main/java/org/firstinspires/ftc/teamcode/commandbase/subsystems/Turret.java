@@ -29,7 +29,7 @@ public class Turret {
 
     // motor encoder (all the control math)
     public static double motorTicksPerRev = 145.1; // goBILDA 1150 rpm yellow jacket, at the output shaft
-    public static double gearRatio = 5;            // motor output turns per turret turn
+    public static double gearRatio = (double) 97 / 53;            // motor output turns per turret turn
     public static boolean motorReversed = true;   // flips power AND the encoder together, so the PID can't fight itself
 
     // absolute encoder (only for the starting position)
