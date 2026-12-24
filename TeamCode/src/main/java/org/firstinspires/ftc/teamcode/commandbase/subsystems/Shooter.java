@@ -57,14 +57,14 @@ public class Shooter {
     private static final Interpolation hoodTable = new LinearInterpolation(DISTANCES, HOODS);
 
     // true = the hood follows the table whenever the velocity follows the distance (setVelocityFromDistance/applyTable)
-    public static boolean autoHood = true;
+    public static boolean autoHood = false;
 
     private final DcMotorEx shooterMotor;  // shooter1, the only shooter motor
 
     private Servo hood;
     private double hoodPos = Double.NaN; // last position sent to the hood, NaN so the first one always goes through
 
-    public static double closePos = 0.94;
+    public static double closePos = 0.8;
 
     private final List<VoltageSensor> voltageSensors;
 
