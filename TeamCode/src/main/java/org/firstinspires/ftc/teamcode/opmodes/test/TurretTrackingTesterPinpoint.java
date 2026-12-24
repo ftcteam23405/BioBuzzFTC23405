@@ -40,8 +40,8 @@ import java.util.Locale;
 //    grows as pedro drifts, that drift is what the limelight corrects in the fused tracking tester.
 // 5. Cover the limelight. Nothing should change, the limelight isn't aiming.
 // 6. Press y. Each time the goal goes behind the robot the turret should stop at the limit (Clamped), wait
-//    until the goal is wrapBuffer past it, then swing a full turn ONCE. Wraps should go up by 1 per turn.
-//    If Wraps climbs fast while the goal sits behind the robot, raise Turret.wrapBuffer.
+//    until the goal is wrapBufferDegrees past it, then swing a full turn ONCE. Wraps should go up by 1 per turn.
+//    If Wraps climbs fast while the goal sits behind the robot, raise Turret.wrapBufferDegrees.
 @Configurable
 @Config
 @TeleOp
@@ -124,7 +124,7 @@ public class TurretTrackingTesterPinpoint extends OpMode {
         lastTarget = target;
 
         // only count it once the turret has had a chance to get there, not mid-wrap or pinned at a limit
-        if (!turret.isClamped() && Math.abs(turret.getError()) < Turret.wrapError) {
+        if (!turret.isClamped() && Math.abs(turret.getError()) < Turret.wrapErrorTicks()) {
             maxAimError = Math.max(maxAimError, Math.abs(aimError()));
             double ll = limelightAimError();
             if (!Double.isNaN(ll)) maxLimelightError = Math.max(maxLimelightError, Math.abs(ll));
@@ -185,8 +185,8 @@ public class TurretTrackingTesterPinpoint extends OpMode {
         t.addData("LL tx (not used)", String.format(Locale.US, "%.2f deg  (camera yaw %.2f)", robot.limelight.angle(), Turret.cameraYawOffset));
         t.addData("LL tags", robot.limelight.visibleTagIds().toString());
         t.addData("Limits", String.format(Locale.US, "%.0f to %.0f deg  wrap buffer %.1f deg",
-                Turret.ticksToDegrees(Turret.minTicks), Turret.ticksToDegrees(Turret.maxTicks),
-                Turret.ticksToDegrees(Turret.wrapBuffer)));
+                Turret.minDegrees, Turret.maxDegrees,
+                Turret.wrapBufferDegrees));
         t.addData("Loop", String.format(Locale.US, "%.0f Hz", robot.getLoopTimeHz()));
         t.update();
     }

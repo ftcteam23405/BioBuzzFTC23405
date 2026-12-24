@@ -67,7 +67,7 @@ public class TurretTester extends OpMode {
     }
 
     private void goTo(double degrees) {
-        target = Math.max(Turret.ticksToDegrees(Turret.minTicks), Math.min(Turret.ticksToDegrees(Turret.maxTicks), degrees));
+        target = Math.max(Turret.minDegrees, Math.min(Turret.maxDegrees, degrees));
         turret.setTargetDegrees(target);
     }
 
@@ -102,7 +102,8 @@ public class TurretTester extends OpMode {
         telemetry.addData("Ratios", "%.1f motor ticks/rev x %.2f = %.1f ticks/turret turn, abs %.2f:1",
                 Turret.motorTicksPerRev, Turret.gearRatio, Turret.ticksPerTurretRev(), Turret.encoderGearRatio);
         telemetry.addData("Reversed", "motor %b  abs %b", Turret.motorReversed, Turret.encoderReversed);
-        telemetry.addData("Limits", "%.0f to %.0f ticks", Turret.minTicks, Turret.maxTicks);
+        telemetry.addData("Limits", "%.0f to %.0f deg  (%.1f to %.1f ticks)", Turret.minDegrees, Turret.maxDegrees,
+                Turret.minTicks(), Turret.maxTicks());
         telemetry.addData("Gains", "kP %.4f  kD %.5f  kS %.3f", Turret.kP, Turret.kD, Turret.kS);
         telemetry.update();
     }

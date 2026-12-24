@@ -29,11 +29,12 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 // init: back = resync from the abs encoder (point the shooter forward first)
 // graph Target, Position, Error, Power and Velocity in panels / dashboard to watch it work
 //
-// everything is in MOTOR ENCODER TICKS from forward, same as Turret (0 = forward, + = left, range minTicks..maxTicks,
-// ~2.02 ticks per deg). it only ever drives the turret through Turret.setTarget / setOpenLoopPower + periodic(),
+// where it steps is set in turret DEGREES from forward (0 = forward, + = left, inside Turret.minDegrees..maxDegrees).
+// speeds, gains and what counts as settled / overshot are in MOTOR ENCODER TICKS, same as Turret.
+// it only ever drives the turret through Turret.setTarget / setOpenLoopPower + periodic(),
 // so the real controller is what gets scored:
 //   out = kP * error + kD * (targetRate - velocity) + kV * targetRate + kS * sign(error) (outside tolerance)
-//   clipped to maxPower (wrapPower past wrapError), cut at the soft limits
+//   clipped to maxPower (wrapPower past wrapErrorDegrees), cut at the soft limits
 //
 // what it does:
 // 1. feedforward sweep: runs fixed powers with no PID from one end of the swing to the other (both directions),
@@ -43,19 +44,20 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 // 2. PD search: with the motor modelled as speed' = (power / kV - speed) / tau, PD on position gives
 //    tau s^2 + (1 + kD / kV) s + kP / kV = 0. so for a natural frequency wn and damping zeta:
 //       kP = wn^2 * tau * kV       kD = (2 * zeta * wn * tau - 1) * kV   (never below minKD, slop needs some)
-//    it steps stepSize back and forth with bigger and bigger wn until a step overshoots, oscillates or buzzes,
+//    it steps stepDegrees back and forth with bigger and bigger wn until a step overshoots, oscillates or buzzes,
 //    takes the smallest wn that settles about as fast as the fastest, then tries a bit less / more damping there
-// 3. kS check: small steps (smallStep). if they stop short of tolerance it raises kS, if it hunts it lowers it
-// 4. validation: normal steps plus one bigStep (over wrapError, so it uses wrapPower) and reports them, then holds
+// 3. kS check: small steps (smallStepDegrees). if they stop short of tolerance it raises kS, if it hunts it lowers it
+// 4. validation: normal steps plus one bigStepDegrees (over wrapErrorDegrees, so it uses wrapPower), reports them
+//    and holds
 @Configurable
 @Config
 @TeleOp
 public class TurretAutoTuner extends OpMode {
-    // where it steps, ticks
-    public static double center = 0;        // middle of the swing (limits are -180 to +180 deg)
-    public static double stepSize = 91;     // ~45 deg, keep under Turret.wrapError so steps use maxPower
-    public static double bigStep = 242;     // ~120 deg, validation only, checks wrapPower doesn't slam
-    public static double smallStep = 8;     // ~4 deg, for the kS check
+    // where it steps, turret deg
+    public static double centerDegrees = 0;     // middle of the swing (limits are -180 to +180 deg)
+    public static double stepDegrees = 45;      // keep under Turret.wrapErrorDegrees so steps use maxPower
+    public static double bigStepDegrees = 120;  // validation only, checks wrapPower doesn't slam
+    public static double smallStepDegrees = 4;  // for the kS check
     public static double stepHold = 1.2;    // s per step
     public static double smallStepHold = 0.8;
 
@@ -63,7 +65,7 @@ public class TurretAutoTuner extends OpMode {
     public static double sweepStartPower = 0.12;
     public static double sweepEndPower = 0.45;
     public static int sweepSteps = 6;       // powers, each one run both directions
-    public static double edgeMargin = 60;   // ticks kept clear of minTicks / maxTicks
+    public static double edgeMarginDegrees = 30; // kept clear of the limits
     public static double brakeLead = 0.08;  // s of travel at the current speed it brakes early by
 
     // PD search
@@ -72,7 +74,7 @@ public class TurretAutoTuner extends OpMode {
     public static int pdTests = 12;
     public static double minKD = 0.0005;    // kD floor, with ~0 kD the gear slop makes it oscillate
     public static double defaultTimeConstant = 0.08; // s, tau used for dpad right if the sweep hasn't run
-    public static double settleBand = 4;    // ticks, "settled" for the PD search (kS check uses Turret.tolerance)
+    public static double settleBand = 4;    // ticks, "settled" for the PD search (kS check uses Turret.toleranceDegrees)
     public static double overshootLimit = 4; // ticks
     public static double buzzVelocity = 40; // ticks/s velocity noise once settled that counts as buzzing
     public static double settleMargin = 0.15; // picks the smallest wn within this fraction of the fastest settle
@@ -247,8 +249,8 @@ public class TurretAutoTuner extends OpMode {
         double voltage = batteryVoltage();
         if (voltage < LOW_BATTERY)
             warnings.add(String.format(Locale.US, "battery is %.1f V, kS / kV come out different on a charged one", voltage));
-        if (stepSize >= Turret.wrapError)
-            warnings.add("stepSize is over Turret.wrapError, the PD steps run at wrapPower instead of maxPower");
+        if (stepDegrees >= Turret.wrapErrorDegrees)
+            warnings.add("stepDegrees is over Turret.wrapErrorDegrees, the PD steps run at wrapPower instead of maxPower");
 
         if (r == Run.PD) startPDSearch();
         else startSweep();
@@ -256,13 +258,13 @@ public class TurretAutoTuner extends OpMode {
 
     // null = fine
     private String checkSetup(Run r) {
-        double lo = Turret.minTicks, hi = Turret.maxTicks;
-        double reach = Math.max(Math.max(stepSize, bigStep), 2 * smallStep) / 2;
-        if (center - reach < lo || center + reach > hi)
-            return String.format(Locale.US, "center %.0f +/- %.0f doesn't fit in minTicks %.0f .. maxTicks %.0f",
-                    center, reach, lo, hi);
-        if (r != Run.PD && hi - lo - 2 * edgeMargin < 200)
-            return "less than 200 ticks of swing between the edge margins, lower edgeMargin";
+        double lo = Turret.minDegrees, hi = Turret.maxDegrees;
+        double reach = Math.max(Math.max(stepDegrees, bigStepDegrees), 2 * smallStepDegrees) / 2;
+        if (centerDegrees - reach < lo || centerDegrees + reach > hi)
+            return String.format(Locale.US, "center %.0f +/- %.0f deg doesn't fit in the limits, %.0f to %.0f deg",
+                    centerDegrees, reach, lo, hi);
+        if (r != Run.PD && upperEnd() - lowerEnd() < 200)
+            return "less than 200 ticks of swing between the edge margins, lower edgeMarginDegrees";
         if (r == Run.PD && Turret.kV <= 0) return "Turret.kV is 0, run the feedforward sweep first (dpad up or a)";
         return null;
     }
@@ -318,7 +320,7 @@ public class TurretAutoTuner extends OpMode {
     }
 
     private void startHold() {
-        turret.setTarget(center);
+        turret.setTarget(center());
         enter(Stage.HOLD);
     }
 
@@ -346,11 +348,11 @@ public class TurretAutoTuner extends OpMode {
     // ---------------------------------------------------------------- feedforward sweep
 
     private double lowerEnd() {
-        return Turret.minTicks + edgeMargin;
+        return Turret.degreesToTicks(Turret.minDegrees + edgeMarginDegrees);
     }
 
     private double upperEnd() {
-        return Turret.maxTicks - edgeMargin;
+        return Turret.degreesToTicks(Turret.maxDegrees - edgeMarginDegrees);
     }
 
     private int sweepCount() {
@@ -527,12 +529,17 @@ public class TurretAutoTuner extends OpMode {
 
     // ---------------------------------------------------------------- step tests
 
+    // ticks
+    private double center() {
+        return Turret.degreesToTicks(centerDegrees);
+    }
+
     private double targetA() {
-        return center + stepSize / 2;
+        return Turret.degreesToTicks(centerDegrees + stepDegrees / 2);
     }
 
     private double targetB() {
-        return center - stepSize / 2;
+        return Turret.degreesToTicks(centerDegrees - stepDegrees / 2);
     }
 
     private void startSteps(Purpose p, double[] targets, double holdTime, double settledBand) {
@@ -716,9 +723,9 @@ public class TurretAutoTuner extends OpMode {
 
     private void startKSTest(double kS) {
         Turret.kS = kS;
-        double up = center + smallStep;
-        moveTo(center, () -> startSteps(Purpose.KS, new double[] {up, center, up, center}, smallStepHold,
-                Turret.tolerance));
+        double mid = center(), up = Turret.degreesToTicks(centerDegrees + smallStepDegrees);
+        moveTo(mid, () -> startSteps(Purpose.KS, new double[] {up, mid, up, mid}, smallStepHold,
+                Turret.toleranceTicks()));
     }
 
     private void scoreKSTest() {
@@ -726,7 +733,7 @@ public class TurretAutoTuner extends OpMode {
         r.kS = Turret.kS;
         r.steps = stepResults.size();
         for (StepResult s : stepResults) {
-            if (Math.abs(s.steadyError) < Turret.tolerance) r.reached++;
+            if (Math.abs(s.steadyError) < Turret.toleranceTicks()) r.reached++;
             if (s.flips >= 2 || s.noise > buzzVelocity) r.hunting = true;
         }
         kSResults.add(r);
@@ -746,7 +753,7 @@ public class TurretAutoTuner extends OpMode {
                 if (!k.hunting && (best == null || k.reached > best.reached)) best = k;
             Turret.kS = best != null ? best.kS : kSLow;
             warnings.add("kS check never got every small step inside tolerance without hunting. the gear slop may be "
-                    + "bigger than Turret.tolerance, try a bigger tolerance");
+                    + "bigger than Turret.toleranceDegrees, try a bigger tolerance");
             startValidation();
             return;
         }
@@ -764,7 +771,8 @@ public class TurretAutoTuner extends OpMode {
         if (kSBefore > 0 && Math.abs(Turret.kS - kSBefore) > 0.25 * kSBefore)
             warnings.add("kS moved a lot in the kS check, run dpad right once more so the PD search uses it");
         moveTo(targetA(), () -> startSteps(Purpose.VALIDATE, new double[] {targetB(), targetA(),
-                center + bigStep / 2, center - bigStep / 2}, stepHold, Turret.tolerance));
+                Turret.degreesToTicks(centerDegrees + bigStepDegrees / 2),
+                Turret.degreesToTicks(centerDegrees - bigStepDegrees / 2)}, stepHold, Turret.toleranceTicks()));
     }
 
     private void finishValidation() {
@@ -772,8 +780,8 @@ public class TurretAutoTuner extends OpMode {
         validation.addAll(stepResults);
         StepResult big = validation.get(validation.size() - 1);
         if (big.overshoot > 2 * overshootLimit)
-            warnings.add(String.format(Locale.US, "the %.0f tick step overshot %.0f ticks, lower Turret.wrapPower",
-                    bigStep, big.overshoot));
+            warnings.add(String.format(Locale.US, "the %.0f deg step overshot %.0f ticks, lower Turret.wrapPower",
+                    bigStepDegrees, big.overshoot));
         finish();
     }
 
@@ -814,7 +822,7 @@ public class TurretAutoTuner extends OpMode {
                         s.start, s.target, Double.isNaN(s.settle) ? "never" : String.format(Locale.US, "%.2f s", s.settle),
                         s.overshoot, s.steadyError));
             }
-            joinedTelemetry.addLine("goal: settle < 0.3 s on the 91 tick steps, overshoot < ~4, steady error < tolerance");
+            joinedTelemetry.addLine("goal: settle < 0.3 s on the normal steps, overshoot < ~4 ticks, steady error < tolerance");
             joinedTelemetry.addLine();
         }
 
@@ -869,7 +877,7 @@ public class TurretAutoTuner extends OpMode {
                                 kSResults.size() + 1, Turret.kS)
                         : "validation";
                 return String.format(Locale.US, "%s: step %d / %d", what, stepIndex + 1, stepTargets.length);
-            case HOLD: return String.format(Locale.US, "holding %.0f (x or b to stop)", center);
+            case HOLD: return String.format(Locale.US, "holding %.0f deg (x or b to stop)", centerDegrees);
             default: return "idle, press a to auto tune";
         }
     }
