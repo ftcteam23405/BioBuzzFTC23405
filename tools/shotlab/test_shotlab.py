@@ -1,4 +1,5 @@
 """Fake slow-mo video + fake robot log with known answers. Run: python -m unittest (from this folder)"""
+import json
 import math
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from analyze import G, Settings, analyze, find_dips, read_log, sync
+from analyze import G, Settings, Track, analyze, find_dips, landing, measure, read_log, sync
 
 PX = 14          # px per inch
 DRAG = 0.0014    # 1/in, about right for a holey ball
@@ -136,6 +137,25 @@ class HandheldTest(unittest.TestCase):
         for shot, true in zip(result["shots"], SPEEDS):
             self.assertAlmostEqual(shot["speed"] / true, 1, delta=0.03)
             self.assertAlmostEqual(shot["angle"], ANGLE, delta=1.5)
+
+
+class RealThrowsTest(unittest.TestCase):
+    """Three hand throws filmed at 240 fps (played back at 30) with a 2.8 in ball. Distance from the wall to the
+    first bounce was measured with a tape. Only the ball's tracked outline is saved, not the video."""
+
+    def test_landing_matches_the_tape_measure(self):
+        throws = json.loads((Path(__file__).parent / "real_throws.json").read_text())
+        for throw in throws:
+            hulls = [np.array(h, float) for h in throw["hulls"]]
+            track = Track("yellow", throw["frames"], [tuple(p) for p in throw["pts"]], hulls, 43)
+            shots, info = measure([track], np.arange(throw["frames"][-1] + 1) / 30, Settings(yellow_in=2.8))
+            self.assertEqual(info["fps"], 240)
+            shot, (x, y) = shots[0], shots[0]["path"][0]
+            inch = 2.8 / shot["width_px"]
+            drop = (throw["floor_px"] - y) * inch - 1.4
+            distance = landing(shot["speed"], shot["angle"], -drop) + (throw["wall_px"] - x) * inch
+            print(f"tape {throw['measured_in']} in, shot lab {distance:.0f} in, gravity {info['gravity']:.0f}")
+            self.assertAlmostEqual(distance / throw["measured_in"], 1, delta=0.15)
 
 
 if __name__ == "__main__":

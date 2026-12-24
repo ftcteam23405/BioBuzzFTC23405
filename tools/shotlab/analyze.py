@@ -388,7 +388,7 @@ def measure(tracks, times, cfg):
     real = times * stamped / fps
 
     shots, g_all = [], []
-    for t, s, e, _ in flights:
+    for t, s, e, width in flights:
         tt = real[t.frames[s:e]] - real[t.frames[s]]
         m = max(8, int(np.sum(tt <= FIT_SECONDS)))
         xy = np.array(t.pts)[s:s + m] * scale[t.color]
@@ -401,7 +401,7 @@ def measure(tracks, times, cfg):
         g_all.append(2 * cy[0])
         shots.append(dict(
             n=len(shots) + 1, color=t.color, video_t=float(real[t.frames[s]]), speed=speed, angle=angle,
-            noise=noise, frames=int(e - s), land=landing(speed, angle, cfg.goal_height_in),
+            noise=noise, width_px=width, frames=int(e - s), land=landing(speed, angle, cfg.goal_height_in),
             path=[t.pts[i] for i in range(s, e)]))
     return shots, dict(fps=fps, gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
 
