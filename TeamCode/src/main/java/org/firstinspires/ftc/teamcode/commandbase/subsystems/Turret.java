@@ -37,16 +37,16 @@ public class Turret {
     public static double minVoltage = 0, maxVoltage = 3.2; // lowest / highest voltage it reads over one of its turns
     public static boolean encoderReversed = false;
     public static double encoderOffset = 231.3;    // abs encoder reading (0-360 deg) when the shooter faces forward
-    public static double encoderGearRatio = 5; // abs encoder turns per turret turn (5 on the 5:1 input, 1 on the turret)
+    public static double encoderGearRatio = 1; // abs encoder turns per turret turn (1 = it turns with the turret itself)
 
     // -180 to +180 deg (half a turret turn each way). when the goal goes behind the robot the turret holds at
     // +/-180 until the goal is wrapBufferDegrees past it, then swings a full turn to the other side
     public static double minDegrees = -180, maxDegrees = 180;
     public static double wrapBufferDegrees = 5; // deg the goal can go past a limit before the turret wraps
     // deg, top of the window the abs encoder is trusted in at startup (see getAbsoluteAngle()). the window is
-    // 360 / encoderGearRatio wide (72 deg at 5:1), so by default -67 to +5 deg: start with the shooter forward
-    // or turned up to 67 deg right
-    public static double resyncWindowTop = 5;
+    // 360 / encoderGearRatio wide, the whole turn at 1:1, so by default -180 to +180 deg: start with the shooter
+    // anywhere except facing straight back, where +180 and -180 read the same
+    public static double resyncWindowTop = 180;
 
 
     public static double kP = 0.007;
@@ -170,8 +170,8 @@ public class Turret {
     }
 
     // turret deg from forward according to the abs encoder alone. it repeats every 360 / encoderGearRatio deg
-    // (72 at 5:1), so it's put in the one repeat that ends at resyncWindowTop: -67 to +5 deg by default.
-    // a reading of +20 is taken as -52. only right inside that window
+    // (a whole turn at 1:1), so it's put in the one repeat that ends at resyncWindowTop: -180 to +180 deg by default.
+    // only right inside that window
     public double getAbsoluteAngle() {
         double angle = GoalAngleFilter.wrap(encoderDegrees - encoderOffset) / encoderGearRatio;
         double period = 360 / encoderGearRatio, top = absoluteWindowTop();
@@ -192,7 +192,7 @@ public class Turret {
     }
 
     // sets the motor encoder zero from the abs encoder, assuming the turret is in getAbsoluteAngle()'s window
-    // (forward to 67 deg clockwise at 5:1 by default). anywhere outside it reads 72 deg off
+    // (-180 to +180 deg by default). anywhere outside it reads 360 / encoderGearRatio deg off
     public void resync() {
         readAbsolute();
         zeroTicks = rawMotorTicks() - direction() * degreesToTicks(getAbsoluteAngle());
