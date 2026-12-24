@@ -132,12 +132,23 @@ public class PoseFilterTest extends OpMode {
         if (robot.turret.isTracking()) {
             robot.turret.stop();
             turretNote = "";
-        } else if (Turret.ticksToDegrees(Math.max(-Turret.minTicks, Turret.maxTicks)) > MAX_SAFE_TURRET_DEGREES) {
+        } else if (turretTravelDegrees() > MAX_SAFE_TURRET_DEGREES) {
             turretNote = "won't track: its limits allow more than half a turn each way, which could pull the wires";
         } else {
             robot.turret.startTracking();
             turretNote = "";
         }
+    }
+
+    // furthest the turret's limits let it go from forward. asks for a target way past each end and reads back where
+    // it got cut off. doesn't move it: the motor only gets power in periodic(), and this stops it again before that
+    private double turretTravelDegrees() {
+        robot.turret.setTargetDegrees(1e6);
+        double left = robot.turret.getTargetDegrees();
+        robot.turret.setTargetDegrees(-1e6);
+        double right = robot.turret.getTargetDegrees();
+        robot.turret.stop();
+        return Math.max(left, -right);
     }
 
     private void measure() {
