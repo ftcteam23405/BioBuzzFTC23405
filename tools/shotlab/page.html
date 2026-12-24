@@ -6,7 +6,7 @@
 <style>
 :root { color-scheme: light dark; --line: light-dark(#d9d9de, #3a3a40); --soft: light-dark(#5c5c66, #a5a5b0);
   --card: light-dark(#fff, #1e1e22); --pink: light-dark(#b02a56, #f0709a); }
-* { box-sizing: border-box }
+* { box-sizing: border-box } [hidden] { display: none !important }
 body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 960px; padding: 20px 16px 60px;
   background: light-dark(#f5f5f7, #131316); }
 h1 { font-size: 22px; margin: 0 0 16px } h2 { font-size: 17px; margin: 0; overflow-wrap: anywhere }
@@ -178,6 +178,8 @@ async function live() {
     img.hidden = true; $('phonemsg').textContent = r ? (await r.json()).error : "Can't reach Shot Lab."
   }
   $('phonemsg').hidden = !$('phonemsg').textContent
+  if (r?.ok && !$('pairing').hidden && $('live').dataset.off) showPairing(false)  // it just connected
+  $('live').dataset.off = r?.ok ? '' : 1
   $('record').disabled = !r?.ok
 }
 async function watchPhone() { for (;;) { if (recording || document.hidden) await wait(500); else { await live(); await wait($('live').hidden ? 1500 : wireless ? 1000 : 100) } } }
@@ -187,9 +189,13 @@ function showRecording(on) {
   if (on) { $('record').disabled = false; $('phonemsg').hidden = false; $('phonemsg').textContent = 'Recording. The picture is paused so the phone keeps up. Shoot now.' }
 }
 $('record').onclick = async () => { $('record').disabled = true; await post(recording ? '/api/finish' : '/api/record'); $('record').disabled = false }
+function showPairing(show) {
+  $('pairing').hidden = !show; $('connect').setAttribute('aria-expanded', show)
+  document.querySelector('.send').hidden = show  // so nobody scans the wrong code
+}
 $('connect').onclick = () => {
   const show = $('pairing').hidden
-  $('pairing').hidden = !show; $('connect').setAttribute('aria-expanded', show)
+  showPairing(show)
   if (show) $('paircode').src = '/pair.png?' + Date.now()  // a new code every time
 }
 $('typed').onsubmit = e => { e.preventDefault(); post('/api/pair', JSON.stringify(Object.fromEntries(new FormData(e.target)))) }
