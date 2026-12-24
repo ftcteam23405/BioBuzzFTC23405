@@ -21,15 +21,25 @@ Film your shots in slow-mo, send the video from your phone, get how consistent t
 6. Scan the code on the computer with the phone and pick the video. Results show up on both.
 
 ## Filming without touching the phone
-Plug the phone into the computer and the page gets a camera view and a Record button. Works with Samsung phones.
-1. Once: turn on USB debugging on the phone (Settings > About phone > Software information, tap Build number 7 times,
-   then Settings > Developer options). Plug it in and tap Allow.
-2. In the phone's camera app pick Slow motion, 240 fps. In its settings, turn on Settings to keep > Camera mode.
-3. Open the page on the computer at `http://localhost:8123`. Press Rotate view if the picture is sideways.
-4. Start teleop, press **Record**, shoot 5 or more balls, press **Stop recording**. The video copies over by itself.
-5. Press Stop on the driver station. The flywheel numbers get added a few seconds later.
+The page can show the phone's camera and press Record for you, all over WiFi. Needs a Samsung phone with Android 11 or
+newer, and Android Studio on the computer (Shot Lab uses its `adb`).
 
-The computer still needs the robot's WiFi, the phone doesn't. The picture pauses while recording.
+Once:
+1. On the phone, turn on developer options: Settings > About phone > Software information, tap Build number 7 times.
+2. In the phone's camera app pick Slow motion, 240 fps. In its settings, turn on Settings to keep > Camera mode.
+3. Put the computer and the phone on the robot's WiFi. On the phone open Settings > Developer options > Wireless
+   debugging, turn it on, and pick Always allow on this network.
+4. Open `http://localhost:8123` on the computer, press **Connect phone**, and scan the code from the phone's Wireless
+   debugging screen (Pair device with QR code).
+
+Every time:
+1. Check that Wireless debugging is still on. The phone can turn it off when it restarts or leaves the WiFi.
+2. Press **Open camera**. Press Rotate view if the picture is sideways.
+3. Start teleop, press **Record**, shoot 5 or more balls, press **Stop recording**.
+4. Press Stop on the driver station. The video copies over by itself, and the flywheel numbers get added after that.
+
+Keep clips short. The video goes over the same WiFi as the driver station, so don't drive while it copies.
+A USB cable works too, with USB debugging turned on. It's faster.
 
 ## Reading it
 - **± %** is the shot-to-shot spread in exit speed (one standard deviation). Lower is better.

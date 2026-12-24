@@ -134,6 +134,11 @@ def my_ip():
     return "127.0.0.1"
 
 
+def qr(text):
+    big = cv2.resize(cv2.QRCodeEncoder.create().encode(text), None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
+    return cv2.imencode(".png", big)[1].tobytes()
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -162,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
                 info = dict(when=log["when"], source=log["source"])
             shown = [{k: v for k, v in j.items() if k != "path"} for j in reversed(list(jobs.values()))]
             return self.reply(dict(jobs=shown, settings=asdict(settings), log=info, url=self.server.phone_url,
-                                   recording=phone.recording))
+                                   recording=phone.recording, wireless=phone.wireless, pair=phone.pair_note))
         if path == "/phone.jpg" and self.at_computer():
             try:
                 turn = int(parse_qs(url.query).get("turn", ["0"])[0])
@@ -170,9 +175,9 @@ class Handler(BaseHTTPRequestHandler):
             except (PhoneError, ValueError) as e:
                 return self.reply({"error": str(e)}, code=409)
         if path == "/qr.png":
-            code = cv2.QRCodeEncoder.create().encode(self.server.phone_url)
-            big = cv2.resize(code, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
-            return self.reply(cv2.imencode(".png", big)[1].tobytes(), "image/png")
+            return self.reply(qr(self.server.phone_url), "image/png")
+        if path == "/pair.png" and self.at_computer():
+            return self.reply(qr(phone.pair_code()), "image/png")
         m = re.fullmatch(r"/result/(\d+)/(paths\.jpg|shots\.csv)", path)
         if m and m[1] in jobs:
             file = Path(jobs[m[1]]["path"]).parent / m[2]
@@ -191,8 +196,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/video":
             return self.take_video(size, parse_qs(url.query).get("name", ["video"])[0])
         body = self.rfile.read(size)
-        if url.path in ("/api/camera", "/api/record", "/api/finish"):
-            return self.use_phone(url.path)
+        if url.path in ("/api/camera", "/api/record", "/api/finish", "/api/pair"):
+            return self.use_phone(url.path, body)
         try:
             if url.path == "/api/log":
                 text = body.decode()
@@ -219,12 +224,15 @@ class Handler(BaseHTTPRequestHandler):
                 queue_job(newest)
         self.reply({"ok": True})
 
-    def use_phone(self, path):
+    def use_phone(self, path, body):
         if not self.at_computer():
             return self.reply({"error": "Only the computer running Shot Lab can do that."}, code=403)
         try:
             if path == "/api/camera":
                 phone.open_camera()
+            elif path == "/api/pair":
+                new = json.loads(body)
+                phone.pair(new["address"].strip(), new["code"].strip(), new["connect"].strip() or None)
             elif path == "/api/record":
                 phone.start()
             elif phone.stop():
@@ -232,6 +240,8 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=copy_from_phone, args=(job,), daemon=True).start()
         except PhoneError as e:
             return self.reply({"error": str(e)}, code=409)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return self.reply({"error": "Those values don't look right."}, code=400)
         self.reply({"ok": True})
 
     def take_video(self, size, name):

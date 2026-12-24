@@ -31,7 +31,10 @@ label.field input, label.field select { display: block; width: 130px; font: inhe
 .camera { display: grid; place-items: center; min-height: 180px; background: #000; color: #ddd; border-radius: 8px; margin: 12px 0;
   padding: 0; overflow: hidden; text-align: center }
 .camera img { max-width: 100%; max-height: 60vh; display: block } .camera p { padding: 16px }
+.pair { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; margin-top: 16px } .pair img { width: 200px; background: #fff;
+  padding: 8px; border-radius: 8px } .pair > div { flex: 1; min-width: 260px } ol { padding-left: 20px; margin: 8px 0 }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
+label.wide input { width: 260px }
 .error { color: light-dark(#b3261e, #ff8a80) }
 @media (max-width: 600px), (pointer: coarse) { .send img, .desktop { display: none } }
 </style>
@@ -44,6 +47,28 @@ label.field input, label.field select { display: block; width: 130px; font: inhe
     <button class="button" id="record" disabled>Record</button>
     <button class="button plain" id="camera">Open camera</button>
     <button class="button plain" id="turn">Rotate view</button>
+    <button class="button plain" id="connect" aria-expanded="false" aria-controls="pairing">Connect phone</button>
+  </div>
+  <div id="pairing" hidden>
+    <div class="pair">
+      <img id="paircode" alt="Pairing code for the phone">
+      <div>
+        <p>Only needed once per computer. No cable.</p>
+        <ol><li>Put the phone on the same WiFi as this computer.</li>
+          <li>On the phone: Settings &gt; Developer options &gt; Wireless debugging. Turn it on.</li>
+          <li>Tap <b>Pair device with QR code</b> and scan this.</li></ol>
+        <p id="pairnote" role="status"></p>
+      </div>
+    </div>
+    <details><summary>Scanning doesn't work?</summary>
+      <form id="typed">
+        <p class="soft">Tap Pair device with pairing code on the phone and copy what it shows.</p>
+        <label class="field">Pairing code<input name="code" inputmode="numeric" required></label>
+        <label class="field wide">Address under the code<input name="address" placeholder="192.168.43.55:37123" required></label>
+        <label class="field wide">Address on the Wireless debugging screen<input name="connect" placeholder="192.168.43.55:41234"></label>
+        <p><button class="button plain">Pair</button></p>
+      </form>
+    </details>
   </div>
 </div>
 
@@ -140,8 +165,8 @@ function show(job) {
   return card
 }
 
-// phone plugged into this computer. the picture is a few screenshots a second, enough to aim the camera with
-let recording = false, turn = +(localStorage.turn ?? 3)
+// the picture is one screenshot after another, enough to aim the camera with. slower on wifi to leave room for the robot
+let recording = false, wireless = false, turn = +(localStorage.turn ?? 3)
 const wait = ms => new Promise(r => setTimeout(r, ms))
 async function live() {
   const r = await fetch('/phone.jpg?turn=' + turn).catch(() => null), img = $('live')
@@ -155,13 +180,19 @@ async function live() {
   $('phonemsg').hidden = !$('phonemsg').textContent
   $('record').disabled = !r?.ok
 }
-async function watchPhone() { for (;;) { if (recording || document.hidden) await wait(500); else { await live(); await wait($('live').hidden ? 1500 : 100) } } }
+async function watchPhone() { for (;;) { if (recording || document.hidden) await wait(500); else { await live(); await wait($('live').hidden ? 1500 : wireless ? 1000 : 100) } } }
 function showRecording(on) {
   recording = on; $('record').textContent = on ? 'Stop recording' : 'Record'
-  $('camera').disabled = $('turn').disabled = on
+  $('camera').disabled = $('turn').disabled = $('connect').disabled = on
   if (on) { $('record').disabled = false; $('phonemsg').hidden = false; $('phonemsg').textContent = 'Recording. The picture is paused so the phone keeps up. Shoot now.' }
 }
 $('record').onclick = async () => { $('record').disabled = true; await post(recording ? '/api/finish' : '/api/record'); $('record').disabled = false }
+$('connect').onclick = () => {
+  const show = $('pairing').hidden
+  $('pairing').hidden = !show; $('connect').setAttribute('aria-expanded', show)
+  if (show) $('paircode').src = '/pair.png?' + Date.now()  // a new code every time
+}
+$('typed').onsubmit = e => { e.preventDefault(); post('/api/pair', JSON.stringify(Object.fromEntries(new FormData(e.target)))) }
 $('camera').onclick = () => post('/api/camera')
 $('turn').onclick = () => { turn = (turn + 1) % 4; localStorage.turn = turn }
 if (['localhost', '127.0.0.1'].includes(location.hostname)) { $('phone').hidden = false; watchPhone() }
@@ -170,6 +201,7 @@ async function refresh() {
   const r = await fetch('/api/state').catch(() => null); if (!r) return
   const s = await r.json()
   if (s.recording != recording) showRecording(s.recording)
+  wireless = s.wireless; $('pairnote').textContent = s.pair
   $('url').textContent = 'or open ' + s.url
   $('log').textContent = s.log.when ? 'Robot log fetched ' + new Date(s.log.when * 1000).toLocaleTimeString()
     : s.log.source ? 'Using a log file' : 'No robot log yet. It is fetched by itself when a video arrives.'
