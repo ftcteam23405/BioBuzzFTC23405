@@ -145,7 +145,7 @@ def pull(adb):
 def read_log(path):
     """Yields (seconds, name, type, bytes) from a .wpilog. Stops quietly where a log was cut off by a power loss."""
     data = path.read_bytes()
-    if data[:6] != b"WPILOG":
+    if len(data) < 12 or data[:6] != b"WPILOG":
         return
     pos = 12 + struct.unpack_from("<I", data, 8)[0]
     entries = {}
@@ -247,9 +247,13 @@ def write_index():
 
 # ---------- this computer -> GitHub ----------
 
+def merging():
+    return (REPO / ".git" / "MERGE_HEAD").exists()
+
+
 def commit(message):
     git("add", "-A")
-    if git("status", "--porcelain"):
+    if git("status", "--porcelain") or merging():
         git("commit", "-m", message)
 
 
@@ -262,13 +266,28 @@ def github_reachable():
     return host is None or reachable(host[1], 443)
 
 
+def keep_notes():
+    """A computer that copied the same log writes a blank note for it. Don't let that replace one typed elsewhere."""
+    for name in git("diff", "--name-only", "--diff-filter=M", "@{u}", "--", "info").splitlines():
+        ours = read_json(REPO / name, {})
+        note = json.loads(git("show", f"@{{u}}:{name}")).get("note")
+        if note and not ours.get("note"):
+            write_json(REPO / name, {**ours, "note": note})
+
+
 def upload():
     """Sends everything new to GitHub, and gets what other computers sent."""
-    if (REPO / ".git" / "rebase-merge").exists():  # the computer went to sleep or off in the middle of one
-        git("rebase", "--abort")
     commit("Add robot logs")
-    # if two computers changed the same note or the index, keep ours. the logs themselves can't conflict
-    git("pull", "--rebase", "-X", "theirs", timeout=300)
+    git("fetch", timeout=300)
+    try:
+        # if two computers changed the same note or the index, keep ours. the logs themselves can't conflict
+        git("merge", "--no-edit", "-X", "ours", "@{u}", timeout=300)
+    except RuntimeError:
+        if not merging():
+            raise
+        # one computer deleted a log and another changed its note. git keeps the note, the loop below removes it
+        commit("Merge logs from another computer")
+    keep_notes()
     git("lfs", "pull", timeout=3600)
     for info in INFO.glob("*.json"):
         if not (LOGS / (info.stem + ".wpilog")).exists():

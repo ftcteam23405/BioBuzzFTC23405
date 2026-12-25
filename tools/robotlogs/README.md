@@ -36,7 +36,8 @@ menu item is **Open Multiple...** and takes up to 10.
 ## Problems
 - **What is it doing?** The window says when it copies or uploads something, and shows any errors.
 - **Closed it too early?** Nothing is lost. It picks up where it stopped the next time you open it.
-- **Deleting a log** from `RobotLogs/logs` also takes it off the list on GitHub. It won't be copied from the robot again.
+- **Deleting a log** from `RobotLogs/logs` also takes it off the list on GitHub. This computer won't copy it
+  from the robot again, but another one that never had it still can.
 - **GitHub storage**: free accounts and organizations get 10 GiB. If it fills up, uploads stop with an error and logs
   stay safe on this computer. Every new computer downloads all the logs once, and GitHub allows 10 GiB of that a month.
 
