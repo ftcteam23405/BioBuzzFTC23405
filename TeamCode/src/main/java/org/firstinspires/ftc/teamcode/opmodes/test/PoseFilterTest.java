@@ -66,10 +66,10 @@ public class PoseFilterTest extends OpMode {
             samples = 0;
         }
 
-        void add(Pose pose, Pose truth) {
-            x += pose.x() - truth.x();
-            y += pose.y() - truth.y();
-            heading += PoseMath.wrap(pose.heading() - truth.heading());
+        void add(Pose pose, Pose knownPoint) {
+            x += pose.x() - knownPoint.x();
+            y += pose.y() - knownPoint.y();
+            heading += PoseMath.wrap(pose.heading() - knownPoint.heading());
             samples++;
         }
     }
@@ -118,8 +118,8 @@ public class PoseFilterTest extends OpMode {
         robot.periodic();
 
         // the point is always on the field view, so you can see where to go. it only counts while measuring
-        robot.log.pose("Pose/Truth", POINTS[point].pose);
-        robot.log.bool("Truth/Measuring", measuring);
+        robot.log.pose("Pose/KnownPoint", POINTS[point].pose);
+        robot.log.bool("KnownPoint/Measuring", measuring);
         if (measuring) measure();
 
         showTelemetry();
@@ -165,10 +165,10 @@ public class PoseFilterTest extends OpMode {
     }
 
     private void measure() {
-        Pose truth = POINTS[point].pose;
-        odometry.add(robot.poses.getOdometry(), truth);
-        fused.add(robot.poses.getFused(), truth);
-        if (robot.poses.hasNewLimelight()) limelight.add(robot.poses.getLimelight(), truth);
+        Pose knownPoint = POINTS[point].pose;
+        odometry.add(robot.poses.getOdometry(), knownPoint);
+        fused.add(robot.poses.getFused(), knownPoint);
+        if (robot.poses.hasNewLimelight()) limelight.add(robot.poses.getLimelight(), knownPoint);
 
         if (getRuntime() - measureStart < measureSeconds) return;
 
@@ -184,10 +184,10 @@ public class PoseFilterTest extends OpMode {
             s.totalInches += inches;
             s.worstInches = Math.max(s.worstInches, inches);
             line.append(String.format(Locale.US, " | %s: %.1f in, %+.1f deg", s.name, inches, degrees));
-            robot.log.number("Truth/" + s.name + "ErrorIn", inches);
-            robot.log.number("Truth/" + s.name + "ErrorDeg", degrees);
+            robot.log.number("KnownPoint/" + s.name + "ErrorIn", inches);
+            robot.log.number("KnownPoint/" + s.name + "ErrorDeg", degrees);
         }
-        robot.log.text("Truth/Result", line.toString());
+        robot.log.text("KnownPoint/Result", line.toString());
         results.addFirst(line.toString());
         if (results.size() > 6) results.removeLast();
         measuring = false;
@@ -203,7 +203,7 @@ public class PoseFilterTest extends OpMode {
         show("Odometry", robot.poses.getOdometry());
         show("Limelight", robot.poses.getLimelight());
         show("Fused", robot.poses.getFused());
-        telemetry.addData("Tag vs raised cell", "%.1f in off", robot.poses.getCellUpError());
+        telemetry.addData("Tag position error", "%.1f in (over 12 = cell is probably down)", robot.poses.getTagPositionError());
         telemetry.addLine();
 
         for (Source s : sources) {

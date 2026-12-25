@@ -27,13 +27,13 @@ public class PoseTracker {
     // MEASURE THESE TWO. an error in either shows up as the limelight robot being off by about that much
     // how far out from the middle of the field the tags are (in). hang a string from the 4 tags under a raised cell and
     // measure along the floor from there to under the hive's pivot. 16 is a guess from the hive's size
-    public static double tagsFromCenter = 16;
-    // turret pivot to the limelight lens, towards where the shooter points (in)
-    public static double cameraForward = 0;
+    public static double fieldCenterToTagsInches = 16;
+    // how far the limelight's lens is in front of the point the turret spins around (in)
+    public static double turretCenterToLimelightInches = 0;
 
     // skip a tag if it's further than this (in) from where a raised cell's would be. a lowered cell's tags are. if
-    // every tag gets skipped, check Limelight.tagHeightAboveCamera and raisedTagTilt
-    public static double maxCellUpError = 12;
+    // every tag gets skipped, check Limelight.tagHeightAboveCamera and cellTiltDegrees
+    public static double maxTagPositionErrorInches = 12;
 
     private static final double FIELD_CENTER = 70.5;
     private static final long HISTORY_NANOS = 500_000_000L;
@@ -70,7 +70,7 @@ public class PoseTracker {
     private int resets = 0;
     private boolean newLimelight = false;
     private int tagsUsed = 0;
-    private double cellUpError = Double.NaN;
+    private double tagPositionError = Double.NaN;
 
     public PoseTracker(Alliance alliance, PoseFilter filter) {
         this.alliance = alliance;
@@ -125,13 +125,13 @@ public class PoseTracker {
     private Pose fromTags(List<Limelight.TagReading> tags, double turretDegrees) {
         double x = 0, y = 0, cos = 0, sin = 0;
         tagsUsed = 0;
-        cellUpError = Double.NaN;
+        tagPositionError = Double.NaN;
         for (Limelight.TagReading reading : tags) {
             Pose cell = cellOf(reading.id);
             if (cell == null) continue;
-            Limelight.TagSight tag = Limelight.sight(reading);
-            if (Double.isNaN(cellUpError) || tag.cellUpError < cellUpError) cellUpError = tag.cellUpError;
-            if (tag.cellUpError > maxCellUpError) continue;
+            Limelight.CameraFromTag tag = Limelight.sight(reading);
+            if (Double.isNaN(tagPositionError) || tag.tagPositionError < tagPositionError) tagPositionError = tag.tagPositionError;
+            if (tag.tagPositionError > maxTagPositionErrorInches) continue;
 
             Pose robot = fromTag(tag, cell, turretDegrees);
             x += robot.x();
@@ -143,12 +143,12 @@ public class PoseTracker {
         return tagsUsed == 0 ? null : new Pose(x / tagsUsed, y / tagsUsed, Math.atan2(sin, cos));
     }
 
-    private static Pose fromTag(Limelight.TagSight tag, Pose cell, double turretDegrees) {
+    private static Pose fromTag(Limelight.CameraFromTag tag, Pose cell, double turretDegrees) {
         // the tags face away from the field center. standing in front of them, "right" is +x at the low y cell
         // and -x at the high y one
         double out = cell.y() < FIELD_CENTER ? -1 : 1;
         double tagX = cell.x() + out * Limelight.goalOffset(tag.id);
-        double tagY = FIELD_CENTER + out * tagsFromCenter;
+        double tagY = FIELD_CENTER + out * fieldCenterToTagsInches;
         double cameraX = tagX - out * tag.cameraRight;
         double cameraY = tagY + out * tag.cameraOut;
 
@@ -157,7 +157,7 @@ public class PoseTracker {
         double cameraHeading = toTag + Math.toRadians(tag.bearingRight);
         double heading = PoseMath.wrap(cameraHeading - Math.toRadians(turretDegrees + Turret.cameraYawOffset));
 
-        Pose pivot = PoseMath.offset(new Pose(cameraX, cameraY, cameraHeading), -cameraForward, 0);
+        Pose pivot = PoseMath.offset(new Pose(cameraX, cameraY, cameraHeading), -turretCenterToLimelightInches, 0);
         return PoseMath.offset(pivot.withHeading(heading), -Turret.pivotForward, -Turret.pivotLeft);
     }
 
@@ -187,7 +187,7 @@ public class PoseTracker {
         return raw;
     }
 
-    // puts one loop out of a log back in: the Raw/Limelight from that loop (null if none), then its Raw/Loop
+    // puts one loop out of a log back in: the Raw/Limelight from that loop (null if none), then its Raw/OdometryAndTurret
     public void replay(double[] rawFrame, double[] rawLoop) {
         if ((int) rawLoop[6] != resets) {
             reset();
@@ -221,12 +221,12 @@ public class PoseTracker {
         log.poseIfAny("Pose/Limelight", limelight);
         // everything update() was given, untouched, so the run can go through another filter later (PoseReplay).
         // Raw/Limelight: image time (s), then id, x, y, z, tx, ty for each tag. only when there's a new image
-        // Raw/Loop: time (s), odometry x, y, heading (rad), turret deg, tags in view, times the pose was reset
+        // Raw/OdometryAndTurret: time (s), odometry x, y, heading (rad), turret deg, tags in view, times the pose was reset
         if (rawFrame != null) log.numbers("Raw/Limelight", rawFrame);
-        log.numbers("Raw/Loop", rawLoop);
+        log.numbers("Raw/OdometryAndTurret", rawLoop);
 
         log.number("Pose/LimelightTagsUsed", limelight == null ? 0 : tagsUsed);
-        log.number("Pose/LimelightCellUpError", cellUpError);
+        log.number("Pose/TagPositionErrorIn", tagPositionError);
         log.number("Pose/LimelightToOdometryIn", limelight == null ? Double.NaN : limelight.distance(odometry));
         log.number("Pose/FusedToOdometryIn", fused.distance(odometry));
     }
@@ -250,7 +250,7 @@ public class PoseTracker {
     }
 
     // in, how far the best tag was from where a raised cell's would be on the last frame. NaN if none of ours were seen
-    public double getCellUpError() {
-        return cellUpError;
+    public double getTagPositionError() {
+        return tagPositionError;
     }
 }

@@ -29,7 +29,7 @@ public class PoseTrackerTest {
 
     @After
     public void restore() {
-        PoseTracker.cameraForward = 0;
+        PoseTracker.turretCenterToLimelightInches = 0;
     }
 
     private static double dot(double[] a, double[] b) {
@@ -42,16 +42,16 @@ public class PoseTrackerTest {
         double h = robot.heading(), a = h + Math.toRadians(turretDegrees + Turret.cameraYawOffset);
         double[] camera = {
                 robot.x() + Turret.pivotForward * Math.cos(h) - Turret.pivotLeft * Math.sin(h)
-                        + PoseTracker.cameraForward * Math.cos(a),
+                        + PoseTracker.turretCenterToLimelightInches * Math.cos(a),
                 robot.y() + Turret.pivotForward * Math.sin(h) + Turret.pivotLeft * Math.cos(h)
-                        + PoseTracker.cameraForward * Math.sin(a),
+                        + PoseTracker.turretCenterToLimelightInches * Math.sin(a),
                 CAMERA_HEIGHT};
         double cp = Math.cos(CAMERA_PITCH), sp = Math.sin(CAMERA_PITCH);
         double[] ahead = {Math.cos(a) * cp, Math.sin(a) * cp, sp};
         double[] right = {Math.sin(a), -Math.cos(a), 0};
         double[] up = {-Math.cos(a) * sp, -Math.sin(a) * sp, cp};
 
-        double tilt = Math.toRadians(Limelight.raisedTagTilt);
+        double tilt = Math.toRadians(Limelight.cellTiltDegrees);
         for (double goalY : new double[] {Shooter.audienceGoalY, Shooter.farGoalY}) {
             double out = goalY < 70.5 ? -1 : 1;
             double[] tagRight = {-out, 0, 0};
@@ -60,7 +60,7 @@ public class PoseTrackerTest {
             for (int id : Robot.cellTags(new Pose(Shooter.goalX, goalY), alliance)) {
                 double[] toCamera = {
                         camera[0] - (Shooter.goalX + out * Limelight.goalOffset(id)),
-                        camera[1] - (70.5 + out * PoseTracker.tagsFromCenter),
+                        camera[1] - (70.5 + out * PoseTracker.fieldCenterToTagsInches),
                         camera[2] - (CAMERA_HEIGHT + Limelight.tagHeightAboveCamera)};
                 double x = -dot(toCamera, right), y = -dot(toCamera, up), z = -dot(toCamera, ahead);
                 double off = dot(toCamera, tagFace);
@@ -87,7 +87,7 @@ public class PoseTrackerTest {
 
     @Test
     public void rightAtEveryTurretAngle() {
-        PoseTracker.cameraForward = 5;
+        PoseTracker.turretCenterToLimelightInches = 5;
         for (Alliance alliance : Alliance.values()) {
             int[] tested = new int[12]; // per 30 deg of turret
             for (int i = 0; i < 20000; i++) {
@@ -109,7 +109,7 @@ public class PoseTrackerTest {
     // turret swinging, robot driving and turning, and the image is 60 ms old by the time it's used
     @Test
     public void rightWhileTheTurretMoves() {
-        PoseTracker.cameraForward = 5;
+        PoseTracker.turretCenterToLimelightInches = 5;
         PoseTracker tracker = new PoseTracker(Alliance.RED, new ComplementaryPoseFilter());
         int checked = 0;
         for (int i = 0; i < 500; i++) {
@@ -168,17 +168,17 @@ public class PoseTrackerTest {
             writer.text("Info/Alliance", alliance.toString());
 
             PoseTracker tracker = new PoseTracker(alliance, new ComplementaryPoseFilter());
-            Pose truth = new Pose(56.5, 7.5, 0), drifted = new Pose(59.5, 11.5, 0); // 5 in off
+            Pose knownPoint = new Pose(56.5, 7.5, 0), drifted = new Pose(59.5, 11.5, 0); // 5 in off
             for (int i = 0; i < 400; i++) {
                 if (i == 100) tracker.reset();
                 boolean frame = i % 3 == 0, measuring = i >= 300 && i < 350;
                 long now = (long) (1e9 + i * 20 * MS);
-                double turret = aim(truth);
-                tracker.update(now, drifted, turret, frame ? see(truth, turret, alliance) : null, true,
+                double turret = aim(knownPoint);
+                tracker.update(now, drifted, turret, frame ? see(knownPoint, turret, alliance) : null, true,
                         (long) (now - 40 * MS));
                 tracker.log(log);
-                log.pose("Pose/Truth", truth);
-                writer.bool("Truth/Measuring", measuring);
+                log.pose("Pose/KnownPoint", knownPoint);
+                writer.bool("KnownPoint/Measuring", measuring);
             }
             writer.close();
 

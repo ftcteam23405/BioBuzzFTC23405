@@ -28,7 +28,7 @@ import com.pedropathing.math.Pose;
 // 4. open the ..._replayed.wpilog it makes next to your log in AdvantageScope. it's the same log plus Replayed/<filter>
 //    poses, drag them onto the 2D field. if the log has "I'm here" points, each filter's error is printed too
 //
-// uses the PoseTracker settings from the code, not whatever they were on the robot (tagsFromCenter and so on), so you
+// uses the PoseTracker settings from the code, not whatever they were on the robot (fieldCenterToTagsInches and so on), so you
 // can try different ones of those as well
 public class PoseReplay {
     private static final File FOLDER = new File("replay"); // tests run in TeamCode/
@@ -36,8 +36,8 @@ public class PoseReplay {
     private static Map<String, PoseFilter> filters() {
         Map<String, PoseFilter> filters = new LinkedHashMap<>();
         filters.put("Current", new ComplementaryPoseFilter());
-        filters.put("TrustLimelightMore", new ComplementaryPoseFilter(0.3, 0.15));
-        filters.put("TrustLimelightLess", new ComplementaryPoseFilter(0.03, 0.015));
+        filters.put("LimelightWeight0.3", new ComplementaryPoseFilter(0.3, 0.15));
+        filters.put("LimelightWeight0.03", new ComplementaryPoseFilter(0.03, 0.015));
         return filters;
     }
 
@@ -98,7 +98,7 @@ public class PoseReplay {
         Map<String, PoseTracker> trackers = new LinkedHashMap<>();
         Map<String, Error> errors = new LinkedHashMap<>();
         Alliance alliance = Alliance.RED;
-        double[] frame = null, truth = null;
+        double[] frame = null, knownPoint = null;
         boolean measuring = false;
 
         while (in.remaining() >= 4) {
@@ -119,15 +119,15 @@ public class PoseReplay {
                 }
             } else if ("Info/Alliance".equals(name)) {
                 alliance = Alliance.valueOf(text(in, size));
-            } else if ("Pose/Truth".equals(name)) {
-                truth = doubles(in, size);
-            } else if ("Truth/Measuring".equals(name)) {
+            } else if ("Pose/KnownPoint".equals(name)) {
+                knownPoint = doubles(in, size);
+            } else if ("KnownPoint/Measuring".equals(name)) {
                 boolean now = in.get() != 0;
                 if (measuring && !now) finish(errors, result);
                 measuring = now;
             } else if ("Raw/Limelight".equals(name)) {
                 frame = doubles(in, size);
-            } else if ("Raw/Loop".equals(name)) {
+            } else if ("Raw/OdometryAndTurret".equals(name)) {
                 double[] loop = doubles(in, size);
                 if (trackers.isEmpty()) {
                     int next = 1_000_000; // ids way past the log's own
@@ -143,12 +143,12 @@ public class PoseReplay {
                     any = t.getValue();
                     any.replay(frame, loop);
                     pose(out, next++, PoseMath.onField(any.getFused(), alliance), time);
-                    if (measuring) add(errors, t.getKey(), any.getFused(), truth, alliance);
+                    if (measuring) add(errors, t.getKey(), any.getFused(), knownPoint, alliance);
                     result.last.put(t.getKey(), any.getFused());
                 }
                 if (measuring && any != null) {
-                    add(errors, "Odometry", any.getOdometry(), truth, alliance);
-                    if (any.hasNewLimelight()) add(errors, "Limelight", any.getLimelight(), truth, alliance);
+                    add(errors, "Odometry", any.getOdometry(), knownPoint, alliance);
+                    if (any.hasNewLimelight()) add(errors, "Limelight", any.getLimelight(), knownPoint, alliance);
                 }
                 frame = null;
                 result.loops++;
@@ -156,16 +156,16 @@ public class PoseReplay {
             ((Buffer) in).position(end);
         }
         if (result.loops == 0)
-            throw new IllegalArgumentException("no Raw/Loop in this log, it's from before the robot saved raw readings");
+            throw new IllegalArgumentException("no Raw/OdometryAndTurret in this log, it's from before the robot saved raw readings");
         result.log = out.toByteArray();
         return result;
     }
 
-    private static void add(Map<String, Error> errors, String name, Pose pose, double[] truth, Alliance alliance) {
+    private static void add(Map<String, Error> errors, String name, Pose pose, double[] knownPoint, Alliance alliance) {
         double[] p = PoseMath.onField(pose, alliance);
         Error e = errors.computeIfAbsent(name, n -> new Error());
-        e.x += (p[0] - truth[0]) / PoseMath.METERS_PER_INCH;
-        e.y += (p[1] - truth[1]) / PoseMath.METERS_PER_INCH;
+        e.x += (p[0] - knownPoint[0]) / PoseMath.METERS_PER_INCH;
+        e.y += (p[1] - knownPoint[1]) / PoseMath.METERS_PER_INCH;
         e.n++;
     }
 

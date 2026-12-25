@@ -92,7 +92,7 @@ public class Limelight {
 
     // deg the tags lean when their cell is up. only used to tell which side of the tag the camera is on and
     // whether the cell is really up, so it doesn't have to be exact
-    public static double raisedTagTilt = 30;
+    public static double cellTiltDegrees = 30;
 
     // one tag exactly as the limelight sent it. logged, so a run can be replayed later (see PoseReplay)
     public static class TagReading {
@@ -111,19 +111,19 @@ public class Limelight {
     }
 
     // where the camera was compared to one tag, for working out the robot's position (PoseTracker)
-    public static class TagSight {
+    public static class CameraFromTag {
         public final int id;
         public final double cameraRight;  // in, camera is this far to the tag's right as you face it, along the floor
         public final double cameraOut;    // in, and this far out in front of it, along the floor
         public final double bearingRight; // deg along the floor, tag is this far right of where the camera points
-        public final double cellUpError;  // in, how far the tag is from where a raised cell's would be. big = cell is down
+        public final double tagPositionError;  // in, how far the tag is from where a raised cell's would be. big = cell is down
 
-        public TagSight(int id, double cameraRight, double cameraOut, double bearingRight, double cellUpError) {
+        public CameraFromTag(int id, double cameraRight, double cameraOut, double bearingRight, double tagPositionError) {
             this.id = id;
             this.cameraRight = cameraRight;
             this.cameraOut = cameraOut;
             this.bearingRight = bearingRight;
-            this.cellUpError = cellUpError;
+            this.tagPositionError = tagPositionError;
         }
     }
 
@@ -433,12 +433,12 @@ public class Limelight {
         return new TagReading(tag.getFiducialId(), p.x, p.y, p.z, tag.getTargetXDegrees(), tag.getTargetYDegrees());
     }
 
-    public static TagSight sight(TagReading tag) {
+    public static CameraFromTag sight(TagReading tag) {
         Position p = new Position(DistanceUnit.INCH, tag.x, tag.y, tag.z, 0);
         double tx = txReversed ? -tag.tx : tag.tx;
 
         // split the tag's lean out of y and z. abs because the camera is always in front of the tag
-        double tilt = Math.toRadians(raisedTagTilt);
+        double tilt = Math.toRadians(cellTiltDegrees);
         double upTag = -p.y, offTag = Math.abs(p.z);
         double out = upTag * Math.cos(tilt) + offTag * Math.sin(tilt);
         double height = offTag * Math.cos(tilt) - upTag * Math.sin(tilt);
@@ -453,8 +453,8 @@ public class Limelight {
         double ground = Math.hypot(p.x, depth);
         double bearing = Math.asin(Math.max(-1, Math.min(1, sideways / ground)));
 
-        double cellUpError = Math.hypot(height - tagHeightAboveCamera, out - depth);
-        return new TagSight(tag.id, p.x, depth, Math.toDegrees(bearing), cellUpError);
+        double tagPositionError = Math.hypot(height - tagHeightAboveCamera, out - depth);
+        return new CameraFromTag(tag.id, p.x, depth, Math.toDegrees(bearing), tagPositionError);
     }
 
     // tx points at the tag, the goal center is off to the side of it, so add the angle between the two rays
