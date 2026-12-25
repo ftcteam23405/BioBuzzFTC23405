@@ -35,11 +35,6 @@ public class Intake {
         intakeMotor.setPower(power);
     }
 
-    // last power sent, NaN if nothing has been sent yet
-    public double getPower() {
-        return lastPower;
-    }
-
     public void intakeOff() {
         setPower(intakeOffSpeed);
     }

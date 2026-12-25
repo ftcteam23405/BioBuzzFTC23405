@@ -179,10 +179,6 @@ public class Teleop extends OpMode {
         robot.periodic();
         opmodeMs = (System.nanoTime() - loopStartNanos) / 1e6 - robot.getPeriodicMs();
 
-        robot.log.bool("Shooter/Shooting", isShooting());
-        robot.log.number("Shooter/ManualVelocity", shooterVelocity);
-        robot.log.number("Turret/TrimDeg", turretTrim);
-        robot.log.number("Loop/OpmodeMs", opmodeMs);
         logShooterSample();
 
         if (telemetryTimer.milliseconds() >= telemetryPeriodMs) {
@@ -210,11 +206,9 @@ public class Teleop extends OpMode {
         if (target <= 0) return;
 
         double velocity = robot.shooter.getVelocity();
-        double current = robot.shooter.getCurrent();
-        robot.log.number("Shooter/CurrentAmps", current); // already read for the history, so free to log
         shooterLog.addLast(String.format(Locale.US, "%.3f,%.1f,%.0f,%.0f,%.0f,%.4f,%.2f,%.2f,%d,%d",
                 shooterLogTimer.seconds(), loopMs, target, velocity, target - velocity,
-                robot.shooter.getPower(), current, robot.shooter.getBatteryVoltage(),
+                robot.shooter.getPower(), robot.shooter.getCurrent(), robot.shooter.getBatteryVoltage(),
                 isShooting() ? 1 : 0, robot.latch.isOpen() ? 1 : 0));
         while (shooterLog.size() > Math.max(0, shooterLogRows)) shooterLog.removeFirst();
     }
