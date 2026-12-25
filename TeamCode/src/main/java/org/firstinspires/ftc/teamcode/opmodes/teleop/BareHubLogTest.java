@@ -8,7 +8,11 @@ import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
 @TeleOp(name = "Bare Hub Log Test", group = "Test")
 public class BareHubLogTest extends Teleop {
     public BareHubLogTest() {
-        super(Alliance.BLUE);
+        this(Alliance.BLUE);
+    }
+
+    BareHubLogTest(Alliance alliance) {
+        super(alliance);
     }
 
     @Override
