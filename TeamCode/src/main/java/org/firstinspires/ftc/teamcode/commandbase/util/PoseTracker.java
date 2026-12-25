@@ -25,7 +25,8 @@ import java.util.List;
 @Config
 public class PoseTracker {
     // MEASURE THESE TWO. an error in either shows up as the limelight robot being off by about that much
-    // field center to the middle of a raised cell's 4 tags, along the floor (in). worked out from the hive's size
+    // how far out from the middle of the field the tags are (in). hang a string from the 4 tags under a raised cell and
+    // measure along the floor from there to under the hive's pivot. 16 is a guess from the hive's size
     public static double tagsFromCenter = 16;
     // turret pivot to the limelight lens, towards where the shooter points (in)
     public static double cameraForward = 0;
