@@ -15,8 +15,8 @@ import java.util.Locale;
 
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 
-// Steps the turret between two positions (set in turret deg) and scores each step. Gains live under Turret in
-// Panels/Dashboard and apply next loop. Graph Target and Position, those are in motor ticks.
+// Steps the turret between two positions (motor encoder ticks) and scores each step. Gains live under Turret in
+// Panels/Dashboard and apply next loop. Graph Target and Position. ~0.74 ticks per turret deg (265.6 per turn).
 // a = start/stop stepping   b = motor off   x = hold targetA   y = hold targetB
 // init: back = resync from the abs encoder (point the shooter forward first)
 //
@@ -26,19 +26,19 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 // 1. Set kS, kV to 0 and kD to 0.001 (NOT 0, the turret is heavy and with no kD every kP overshoots ~25 deg
 //    and the gear slop makes it oscillate). Raise kP until it reaches the target fast with a little overshoot.
 // 2. Raise kD until the overshoot is gone. Too much kD makes it buzz near the target.
-// 3. Set stepDegrees to 4. Raise kS until small steps just reach the target. Too much and it hunts.
-//    Go back to stepDegrees 45 and repeat 1-3 once, the gains affect each other.
+// 3. Set stepSize to 3 (~4 deg). Raise kS until small steps just reach the target. Too much and it hunts.
+//    Go back to stepSize 33 and repeat 1-3 once, the gains affect each other.
 // kV is tuned in TurretTrackingTester (spin with y), the tuner never moves the target so it does nothing here.
-// 4. Set stepDegrees to 120 and check it doesn't slam. Steps over wrapErrorDegrees (90) use wrapPower,
+// 4. Set stepSize to 88 (~120 deg) and check it doesn't slam. Steps over wrapError (~90 deg) use wrapPower,
 //    not maxPower, so lower wrapPower if it does.
-// Goal: SETTLE < 0.3 s on a 45 deg step, OVERSHOOT < ~2 deg, STEADY ERROR inside tolerance.
+// Goal: SETTLE < 0.3 s on a 33 tick (45 deg) step, OVERSHOOT < ~4 ticks, STEADY ERROR inside tolerance.
 // Copy the final gains into Turret.java.
 @Configurable
 @Config
 @TeleOp
 public class TurretPIDTuner extends OpMode {
-    public static double centerDegrees = 0;  // forward, middle of the -180 to +180 deg range so both steps are reachable
-    public static double stepDegrees = 45;
+    public static double center = 0;       // ticks, forward, middle of the -180 to +180 deg range so both steps are reachable
+    public static double stepSize = 33;    // ticks, ~45 deg
     public static double holdTime = 1.5;  // s
 
     private Turret turret;
@@ -72,7 +72,7 @@ public class TurretPIDTuner extends OpMode {
         turret.periodic();
         joinedTelemetry.addData("Position", turret.getPosition());
         joinedTelemetry.addLine("back to resync if the shooter faces forward and Position isn't ~0");
-        joinedTelemetry.addLine("a to start stepping between " + (centerDegrees + stepDegrees / 2) + " and " + (centerDegrees - stepDegrees / 2) + " deg");
+        joinedTelemetry.addLine("a to start stepping between " + targetA() + " and " + targetB() + " ticks");
         joinedTelemetry.update();
     }
 
@@ -115,7 +115,7 @@ public class TurretPIDTuner extends OpMode {
         joinedTelemetry.addLine("--- last step ---");
         joinedTelemetry.addData("SETTLE", lastSettle < 0 ? "never got inside tolerance" : String.format(Locale.US, "%.2f s", lastSettle));
         joinedTelemetry.addData("OVERSHOOT", String.format(Locale.US, "%.1f ticks  (%.2f deg)", lastOvershoot, Turret.ticksToDegrees(lastOvershoot)));
-        joinedTelemetry.addData("STEADY ERROR", String.format(Locale.US, "%.1f ticks  (tolerance %.1f)", lastSteadyError, Turret.toleranceTicks()));
+        joinedTelemetry.addData("STEADY ERROR", String.format(Locale.US, "%.1f ticks  (tolerance %.1f)", lastSteadyError, Turret.tolerance));
         joinedTelemetry.update();
     }
 
@@ -142,17 +142,17 @@ public class TurretPIDTuner extends OpMode {
         double past = (turret.getPosition() - stepTarget) * direction;
         maxOvershoot = Math.max(maxOvershoot, past);
 
-        boolean inside = Math.abs(turret.getError()) < Turret.toleranceTicks();
+        boolean inside = Math.abs(turret.getError()) < Turret.tolerance;
         if (inside && settleTime < 0) settleTime = stepTimer.seconds();
         if (!inside) settleTime = -1;
     }
 
     private double targetA() {
-        return Turret.degreesToTicks(centerDegrees + stepDegrees / 2);
+        return center + stepSize / 2;
     }
 
     private double targetB() {
-        return Turret.degreesToTicks(centerDegrees - stepDegrees / 2);
+        return center - stepSize / 2;
     }
 
     @Override

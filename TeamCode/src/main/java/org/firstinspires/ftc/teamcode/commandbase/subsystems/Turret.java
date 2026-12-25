@@ -16,10 +16,9 @@ import org.firstinspires.ftc.teamcode.commandbase.util.GoalAngleFilter;
 
 import java.util.function.LongSupplier;
 
-// positions, targets and PID gains in here are in MOTOR ENCODER TICKS from forward (0 = shooter facing forward,
-// positive = left / ccw from above). 145.1 * 97 / 53 = ~265.6 ticks per turret turn, ~0.74 ticks per deg.
-// limits and tolerances are set in turret DEGREES and turned into ticks with degreesToTicks() when they're used,
-// so they keep meaning the same angle when gearRatio changes. the gains don't, retune them after a ratio change
+// every position, target, limit and PID number in here is in MOTOR ENCODER TICKS from forward
+// (0 = shooter facing forward, positive = left / ccw from above). 145.1 * 97 / 53 = 265.6 ticks per turret turn,
+// ~0.74 ticks per deg. degrees only show up in the aiming math and get turned into ticks with degreesToTicks()
 //
 // the analog absolute encoder is ONLY used to find where the turret is when the code starts (resync()).
 // after that everything runs off the motor's own encoder, which the hub keeps counting between opmodes,
@@ -30,22 +29,22 @@ public class Turret {
 
     // motor encoder (all the control math)
     public static double motorTicksPerRev = 145.1; // goBILDA 1150 rpm yellow jacket, at the output shaft
-    public static double gearRatio = 97.0 / 53; // motor output turns per turret turn
+    public static double gearRatio = (double) 97 / 53;            // motor output turns per turret turn
     public static boolean motorReversed = true;   // flips power AND the encoder together, so the PID can't fight itself
 
     // absolute encoder (only for the starting position)
     public static double minVoltage = 0, maxVoltage = 3.2; // lowest / highest voltage it reads over one of its turns
     public static boolean encoderReversed = false;
     public static double encoderOffset = 231.3;    // abs encoder reading (0-360 deg) when the shooter faces forward
-    public static double encoderGearRatio = 1; // abs encoder turns per turret turn (1 = it turns with the turret itself)
+    public static double encoderGearRatio = 1; // abs encoder turns per turret turn (1 = on the turret)
 
     // -180 to +180 deg (half a turret turn each way). when the goal goes behind the robot the turret holds at
-    // +/-180 until the goal is wrapBufferDegrees past it, then swings a full turn to the other side
-    public static double minDegrees = -180, maxDegrees = 180;
-    public static double wrapBufferDegrees = 5; // deg the goal can go past a limit before the turret wraps
+    // +/-180 until the goal is wrapBuffer past it, then swings a full turn to the other side
+    public static double minTicks = -132.8, maxTicks = 132.8;
+    public static double wrapBuffer = 3.7; // ticks (~5 deg) the goal can go past a limit before the turret wraps
     // deg, top of the window the abs encoder is trusted in at startup (see getAbsoluteAngle()). the window is
-    // 360 / encoderGearRatio wide, the whole turn at 1:1, so by default -180 to +180 deg: start with the shooter
-    // anywhere except facing straight back, where +180 and -180 read the same
+    // 360 / encoderGearRatio wide (360 deg at 1:1), so by default -180 to +180 deg: start anywhere except
+    // facing straight back
     public static double resyncWindowTop = 180;
 
 
@@ -54,14 +53,14 @@ public class Turret {
     public static double kS = 0.1;
     public static double kV = 0.0003;      // power per tick/s of target motion, ~1 / turret top speed
     public static double maxPower = 0.8;
-    public static double wrapPower = 1;    // max power while error > wrapErrorDegrees, so wrapping around is fast
-    public static double wrapErrorDegrees = 90;
-    public static double toleranceDegrees = 1; // under one motor tick, which is ~1.36 deg at 97/53
+    public static double wrapPower = 1;    // max power while error > wrapError, so wrapping around is fast
+    public static double wrapError = 66;   // ~90 deg
+    public static double tolerance = 0.74; // ~1 deg
 
     // aiming
     public static double pivotForward = -1.5, pivotLeft = 0;
     public static double cameraYawOffset = 0; // deg
-    public static double maxCorrectionDegreesPerSec = 60; // turret deg/s, limelight ignored above this
+    public static double maxCorrectionSpeed = 44; // ticks/s (~60 deg/s), limelight ignored above this
 
     static LongSupplier clock = System::nanoTime;
 
@@ -126,23 +125,6 @@ public class Turret {
         return ticks * 360 / ticksPerTurretRev();
     }
 
-    // the settings above in motor ticks, worked out on every call so live gearRatio changes apply
-    public static double minTicks() {
-        return degreesToTicks(minDegrees);
-    }
-
-    public static double maxTicks() {
-        return degreesToTicks(maxDegrees);
-    }
-
-    public static double wrapErrorTicks() {
-        return degreesToTicks(wrapErrorDegrees);
-    }
-
-    public static double toleranceTicks() {
-        return degreesToTicks(toleranceDegrees);
-    }
-
     // any value -> (-period / 2, period / 2]
     static double wrap(double value, double period) {
         double a = value % period;
@@ -170,7 +152,7 @@ public class Turret {
     }
 
     // turret deg from forward according to the abs encoder alone. it repeats every 360 / encoderGearRatio deg
-    // (a whole turn at 1:1), so it's put in the one repeat that ends at resyncWindowTop: -180 to +180 deg by default.
+    // (360 at 1:1), so it's put in the one repeat that ends at resyncWindowTop: -180 to +180 deg by default.
     // only right inside that window
     public double getAbsoluteAngle() {
         double angle = GoalAngleFilter.wrap(encoderDegrees - encoderOffset) / encoderGearRatio;
@@ -192,7 +174,7 @@ public class Turret {
     }
 
     // sets the motor encoder zero from the abs encoder, assuming the turret is in getAbsoluteAngle()'s window
-    // (-180 to +180 deg by default). anywhere outside it reads 360 / encoderGearRatio deg off
+    // (-180 to +180 deg at 1:1 by default)
     public void resync() {
         readAbsolute();
         zeroTicks = rawMotorTicks() - direction() * degreesToTicks(getAbsoluteAngle());
@@ -229,7 +211,7 @@ public class Turret {
     }
 
     // fixed power, no PID, for the auto tuner's feedforward sweep. + = left like everything else.
-    // the soft limits in periodic() still cut it at minDegrees / maxDegrees. setTarget / startTracking / stop end it
+    // the soft limits in periodic() still cut it at minTicks / maxTicks. setTarget / startTracking / stop end it
     public void setOpenLoopPower(double power) {
         tracking = false;
         targetRate = 0;
@@ -297,7 +279,7 @@ public class Turret {
             double shift = aimSource == AimSource.LIMELIGHT ? 0 : motionRate * frameAge;
 
             measurement = GoalAngleFilter.wrap(ticksToDegrees(turretThen) + cameraYawOffset - limelightAngle + shift);
-            if (Math.abs(ticksToDegrees(velocity)) > maxCorrectionDegreesPerSec) measurement = Double.NaN;
+            if (Math.abs(velocity) > maxCorrectionSpeed) measurement = Double.NaN;
             this.limelightAngle = measurement;
         }
 
@@ -357,13 +339,12 @@ public class Turret {
         return aimSource;
     }
 
-    // copy of the target closest to the last target, within the limits +/- wrapBufferDegrees. stays on the same side
-    // (held at the limit by updateTarget) until the goal is wrapBufferDegrees past a limit, then wraps a full turn.
+    // copy of the target closest to the last target, within the limits +/- wrapBuffer. stays on the same side
+    // (held at the limit by updateTarget) until the goal is wrapBuffer past a limit, then wraps a full turn.
     // the buffer is so it can't flip back and forth when the goal is right behind the robot
     private double unwrap(double ticks) {
         double turn = ticksPerTurretRev();
-        double buffer = degreesToTicks(wrapBufferDegrees);
-        double min = minTicks() - buffer, max = maxTicks() + buffer;
+        double min = minTicks - wrapBuffer, max = maxTicks + wrapBuffer;
         double best = Double.NaN;
         for (double c = ticks + turn * Math.ceil((min - ticks) / turn); c <= max; c += turn) {
             if (Double.isNaN(best) || Math.abs(c - target) < Math.abs(best - target)) best = c;
@@ -372,7 +353,7 @@ public class Turret {
 
         // limits less than a turn apart and the goal is in the gap between them: stay at the limit we're already
         // at. picking the limit nearest the goal would flip sides every time the goal crosses the middle of the gap
-        return Math.abs(target - minTicks()) < Math.abs(target - maxTicks()) ? minTicks() : maxTicks();
+        return Math.abs(target - minTicks) < Math.abs(target - maxTicks) ? minTicks : maxTicks;
     }
 
     // deg, robot frame
@@ -397,7 +378,7 @@ public class Turret {
 
         if (isOpenLoop()) {
             double out = openLoopPower;
-            if ((position >= maxTicks() && out > 0) || (position <= minTicks() && out < 0)) out = 0;
+            if ((position >= maxTicks && out > 0) || (position <= minTicks && out < 0)) out = 0;
             setPower(out);
             return;
         }
@@ -409,17 +390,17 @@ public class Turret {
         double derivative = targetRate - velocity;
 
         double out = kP * error + kD * derivative + kV * targetRate;
-        if (Math.abs(error) > toleranceTicks()) out += kS * Math.signum(error);
-        double limit = Math.abs(error) > wrapErrorTicks() ? wrapPower : maxPower;
+        if (Math.abs(error) > tolerance) out += kS * Math.signum(error);
+        double limit = Math.abs(error) > wrapError ? wrapPower : maxPower;
         out = Range.clip(out, -limit, limit);
 
-        if ((position >= maxTicks() && out > 0) || (position <= minTicks() && out < 0)) out = 0;
+        if ((position >= maxTicks && out > 0) || (position <= minTicks && out < 0)) out = 0;
 
         setPower(out);
     }
 
     private void updateTarget(double ticks) {
-        double clipped = Range.clip(ticks, minTicks(), maxTicks());
+        double clipped = Range.clip(ticks, minTicks, maxTicks);
         clamped = clipped != ticks;
         target = clipped;
     }
@@ -500,7 +481,7 @@ public class Turret {
     }
 
     public boolean atTarget() {
-        return enabled && !isOpenLoop() && !clamped && Math.abs(getError()) < toleranceTicks();
+        return enabled && !isOpenLoop() && !clamped && Math.abs(getError()) < tolerance;
     }
 
     // call after follower.setPose() or a heading reset

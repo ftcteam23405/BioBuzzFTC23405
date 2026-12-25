@@ -43,7 +43,7 @@ import java.util.Locale;
 // 3. Turn slowly. It should follow, but lag behind (no kV feedforward here) and catch up each frame.
 //    This lag is what pedro fixes in the fused tracking tester.
 // 4. Turn faster. Once Turret speed passes the LL cutoff the frames are ignored and the turret freezes,
-//    so it can fall off the goal. That's expected, raise Turret.maxCorrectionDegreesPerSec only if the frames look clean.
+//    so it can fall off the goal. That's expected, raise Turret.maxCorrectionSpeed only if the frames look clean.
 // 5. Cover the limelight. The turret should hold still at its last target (not drift or snap).
 // no spin test here: the goal goes behind the robot with no tag in view, so it can't wrap
 @Configurable
@@ -122,7 +122,7 @@ public class TurretTrackingTesterLimelight extends OpMode {
         }
 
         Turret turret = robot.turret;
-        if (!turret.isTracking() || turret.isClamped() || Math.abs(turret.getError()) >= Turret.wrapErrorTicks()) return;
+        if (!turret.isTracking() || turret.isClamped() || Math.abs(turret.getError()) >= Turret.wrapError) return;
         double error = aimError();
         if (!Double.isNaN(error)) maxAimError = Math.max(maxAimError, Math.abs(error));
     }
@@ -173,7 +173,7 @@ public class TurretTrackingTesterLimelight extends OpMode {
         t.addData("LL latency", String.format(Locale.US, "%.0f ms  (turret moved %.2f deg since, compensated)",
                 robot.limelight.getFrameLatencyMs(), turret.getLatencyCompensation()));
         t.addData("Turret speed", String.format(Locale.US, "%.0f deg/s  (LL ignored above %.0f)",
-                Turret.ticksToDegrees(Math.abs(turret.getVelocity())), Turret.maxCorrectionDegreesPerSec));
+                Turret.ticksToDegrees(Math.abs(turret.getVelocity())), Turret.ticksToDegrees(Turret.maxCorrectionSpeed)));
         t.addLine();
 
         t.addData("Pose", String.format(Locale.US, "x %.1f  y %.1f  h %.1f deg",
