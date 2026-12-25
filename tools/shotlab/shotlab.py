@@ -4,6 +4,7 @@
     python shotlab.py
 """
 import argparse
+import http.client
 import json
 import queue
 import re
@@ -42,7 +43,7 @@ def fetch_log():
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(robot_url, timeout=3) as r:
             text = r.read().decode()
         read_log(text)
-    except (OSError, ValueError, ShotError):
+    except (OSError, ValueError, http.client.HTTPException, ShotError):
         return False
     with lock:
         log.update(text=text, when=time.time(), source="robot")
@@ -54,22 +55,17 @@ def run_of(text):
     return "\n".join(x for x in (text or "").splitlines() if not x.startswith("# hub_now_ms"))
 
 
-def newest_job():
-    with lock:
-        return list(jobs.values())[-1] if jobs else None
-
-
 def watch_robot():
-    """The robot only saves its log on Stop, usually after the video got here. Redo the newest video when it does."""
+    """The robot only saves its log on Stop, usually after the video got here. Redo unmatched videos then."""
     while True:
         time.sleep(3)
-        job = newest_job()
-        if not job or job["status"] != "done" or any(s.get("robot") for s in job["result"]["shots"]):
-            continue
         with lock:
+            unmatched = [j for j in jobs.values()
+                         if j["status"] == "done" and not any(s.get("robot") for s in j["result"]["shots"])]
             old, source = run_of(log["text"]), log["source"]
-        if source != "from file" and fetch_log() and run_of(log["text"]) != old:
-            queue_job(job)
+        if unmatched and source != "from file" and fetch_log() and run_of(log["text"]) != old:
+            for job in unmatched:
+                queue_job(job)
 
 
 def new_job(name, status):
@@ -101,7 +97,7 @@ def worker():
             result = analyze(job["path"], text, cfg, when, lambda p: job.update(progress=p))
             folder = Path(job["path"]).parent
             cv2.imwrite(str(folder / "paths.jpg"), result.pop("image"))
-            (folder / "shots.csv").write_text(to_csv(result))
+            (folder / "shots.csv").write_bytes(to_csv(result).encode())  # write_text doubles the line ends on Windows
             for s in result["shots"]:
                 s.pop("path")
             if source and source != "robot":

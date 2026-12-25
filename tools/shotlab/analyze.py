@@ -19,6 +19,7 @@ REAL_FPS = [30, 60, 120, 240, 480, 960]
 FIT_SECONDS = 0.2  # only fit the start of the flight, drag bends the path after that (0.4% error at 0.2 s)
 MAX_SIDE = 1280
 MIN_BALL_PX = 10
+CLOCKS_AGREE = 30  # s, how far apart the phone's, computer's and robot's idea of when the shots were can be
 EDGE = 5  # px. balls this close to the edge are probably cut off
 
 # HSV ranges (hue is 0-180 in opencv)
@@ -472,7 +473,7 @@ def video_clock(path):
 def sync(shots, dips, clock_offset=None, tol=0.12):
     """Slide the video along the log until the shots line up with the flywheel dips.
 
-    clock_offset: rough guess from the phone and hub clocks, only used to break ties.
+    clock_offset: rough guess from the phone and hub clocks. Breaks ties and rules out other runs.
     Returns (matches as {shot index: dip index}, message). No matches if it isn't sure.
     """
     if not dips:
@@ -507,7 +508,16 @@ def sync(shots, dips, clock_offset=None, tol=0.12):
     for o in sorted((o for o in options if o[0] == most and o[1] < best_err * 2 + 0.02), key=lambda o: o[1]):
         if all(abs(o[2] - k[2]) > 0.15 for k in ties):
             ties.append(o)
-    if len(ties) == 1 and most >= 3:
+    # a few shots can fit a run they aren't from by luck, like the last one, which the robot hands out until Stop
+    if clock_offset is None:
+        sure = most >= max(4, 0.8 * len(shots))
+    else:
+        ties = [o for o in ties if abs(o[2] - clock_offset) < CLOCKS_AGREE]
+        sure = most >= 3
+        if not ties:
+            return {}, ("The robot log is from a different time than the video. If you haven't pressed Stop yet, do "
+                        "that. If you have, check that the phone's and computer's clocks are right.")
+    if len(ties) == 1 and sure:
         return ties[0][3], f"Matched {most} of {len(shots)} shots to the robot log."
     if clock_offset is not None:
         ties.sort(key=lambda o: abs(o[2] - clock_offset))

@@ -126,6 +126,20 @@ class ShotLabTest(unittest.TestCase):
         self.assertEqual(sync(shots, dips, clock_offset=13.5)[0], {0: 2, 1: 3, 2: 4, 3: 5})
 
 
+    def test_another_run_is_not_matched(self):
+        rng = np.random.default_rng(0)
+        near = far = unknown = 0
+        for _ in range(100):
+            shots = [dict(video_t=float(t)) for t in np.cumsum(rng.uniform(0.5, 2.5, 5))]
+            other = [dict(t=float(t)) for t in 5 + np.cumsum(rng.uniform(0.5, 6, 25))]
+            far += bool(sync(shots, other, clock_offset=600)[0])
+            unknown += bool(sync(shots, other)[0])
+            right = [dict(t=s["video_t"] + 40) for s in shots]
+            near += len(sync(shots, right, clock_offset=45)[0]) == 5
+        self.assertEqual((near, far), (100, 0))
+        self.assertLess(unknown, 10)  # no clock to go by, so luck can't be ruled out completely
+
+
 class HandheldTest(unittest.TestCase):
     def test_shaky_phone(self):
         with tempfile.TemporaryDirectory() as folder:
