@@ -23,7 +23,9 @@ public final class PoseMath {
             y = 2 * FIELD_CENTER - y;
             heading += Math.PI;
         }
-        return new double[] {x * METERS_PER_INCH, y * METERS_PER_INCH, heading};
+        // AdvantageScope's ftc fields have (0, 0) in the middle, +x toward the audience and +y toward blue
+        return new double[] {(FIELD_CENTER - y) * METERS_PER_INCH, (x - FIELD_CENTER) * METERS_PER_INCH,
+                heading + Math.PI / 2};
     }
 
     // the point forward / left inches from a pose, same heading
