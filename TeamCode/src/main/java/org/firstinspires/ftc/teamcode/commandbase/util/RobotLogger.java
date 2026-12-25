@@ -79,6 +79,7 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
 
     // for AdvantageScope's field views. takes a pose the way the rest of the code uses it (inches, blue in red's
     // coordinates) and turns blue's back around, so the robot shows up on its real side of the field
+    // FTC fields there have (0, 0) in the center, +x toward the audience and +y toward blue
     public void pose(String name, Pose pose) {
         if (writer == null) return;
         double x = pose.x(), y = pose.y(), heading = pose.heading();
@@ -87,7 +88,8 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
             y = 2 * FIELD_CENTER - y;
             heading += Math.PI;
         }
-        writer.pose(name, x * METERS_PER_INCH, y * METERS_PER_INCH, heading);
+        writer.pose(name, (FIELD_CENTER - y) * METERS_PER_INCH, (x - FIELD_CENTER) * METERS_PER_INCH,
+                heading + Math.PI / 2);
     }
 
     private static void deleteOldLogs() {
