@@ -1,0 +1,194 @@
+package org.firstinspires.ftc.teamcode.commandbase.util;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import com.pedropathing.math.Pose;
+
+import org.firstinspires.ftc.teamcode.commandbase.Robot;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.Limelight;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
+import org.junit.After;
+import org.junit.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
+
+// checks the limelight robot position against a made up camera on a made up turret. the camera here is plain 3d
+// geometry, written separately from the robot code's shortcuts, so the two can't share a mistake
+public class PoseTrackerTest {
+    private static final double CAMERA_PITCH = Math.toRadians(20), CAMERA_HEIGHT = 14;
+    private static final double MS = 1e6;
+
+    private final Random random = new Random(1);
+
+    @After
+    public void restore() {
+        PoseTracker.cameraForward = 0;
+    }
+
+    private static double dot(double[] a, double[] b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    }
+
+    // every tag on raised cells the camera sees, with the turret at turretDegrees
+    static List<Limelight.TagReading> see(Pose robot, double turretDegrees, Alliance alliance) {
+        List<Limelight.TagReading> seen = new ArrayList<>();
+        double h = robot.heading(), a = h + Math.toRadians(turretDegrees + Turret.cameraYawOffset);
+        double[] camera = {
+                robot.x() + Turret.pivotForward * Math.cos(h) - Turret.pivotLeft * Math.sin(h)
+                        + PoseTracker.cameraForward * Math.cos(a),
+                robot.y() + Turret.pivotForward * Math.sin(h) + Turret.pivotLeft * Math.cos(h)
+                        + PoseTracker.cameraForward * Math.sin(a),
+                CAMERA_HEIGHT};
+        double cp = Math.cos(CAMERA_PITCH), sp = Math.sin(CAMERA_PITCH);
+        double[] ahead = {Math.cos(a) * cp, Math.sin(a) * cp, sp};
+        double[] right = {Math.sin(a), -Math.cos(a), 0};
+        double[] up = {-Math.cos(a) * sp, -Math.sin(a) * sp, cp};
+
+        double tilt = Math.toRadians(Limelight.raisedTagTilt);
+        for (double goalY : new double[] {Shooter.audienceGoalY, Shooter.farGoalY}) {
+            double out = goalY < 70.5 ? -1 : 1;
+            double[] tagRight = {-out, 0, 0};
+            double[] tagUp = {0, out * Math.cos(tilt), Math.sin(tilt)};
+            double[] tagFace = {0, out * Math.sin(tilt), -Math.cos(tilt)};
+            for (int id : Robot.cellTags(new Pose(Shooter.goalX, goalY), alliance)) {
+                double[] toCamera = {
+                        camera[0] - (Shooter.goalX + out * Limelight.goalOffset(id)),
+                        camera[1] - (70.5 + out * PoseTracker.tagsFromCenter),
+                        camera[2] - (CAMERA_HEIGHT + Limelight.tagHeightAboveCamera)};
+                double x = -dot(toCamera, right), y = -dot(toCamera, up), z = -dot(toCamera, ahead);
+                double off = dot(toCamera, tagFace);
+                if (off <= 0 || z <= 0 || Math.abs(x / z) > Math.tan(Math.toRadians(27))
+                        || Math.abs(y / z) > Math.tan(Math.toRadians(21))) continue;
+                if (Math.abs(toCamera[1]) < Limelight.minGroundDepth) continue; // Limelight drops these too
+                seen.add(new Limelight.TagReading(id, dot(toCamera, tagRight), -dot(toCamera, tagUp), -off,
+                        Math.toDegrees(Math.atan(x / z)), Math.toDegrees(Math.atan(y / z))));
+            }
+        }
+        return seen;
+    }
+
+    // turret angle that points at the nearer goal
+    private static double aim(Pose robot) {
+        return Turret.angleTo(robot, new Pose(Shooter.goalX, robot.y() < 70.5 ? Shooter.audienceGoalY : Shooter.farGoalY));
+    }
+
+    private static void assertPose(String message, Pose expected, Pose actual, double inches, double degrees) {
+        assertNotNull(message, actual);
+        assertEquals(message, 0, expected.distance(actual), inches);
+        assertEquals(message, 0, Math.toDegrees(PoseMath.wrap(expected.heading() - actual.heading())), degrees);
+    }
+
+    @Test
+    public void rightAtEveryTurretAngle() {
+        PoseTracker.cameraForward = 5;
+        for (Alliance alliance : Alliance.values()) {
+            int[] tested = new int[12]; // per 30 deg of turret
+            for (int i = 0; i < 20000; i++) {
+                Pose robot = new Pose(8 + 125 * random.nextDouble(), 8 + 125 * random.nextDouble(),
+                        2 * Math.PI * random.nextDouble());
+                double turret = GoalAngleFilter.wrap(aim(robot) + 8 * random.nextGaussian());
+                List<Limelight.TagReading> tags = see(robot, turret, alliance);
+                if (tags.isEmpty()) continue;
+
+                PoseTracker tracker = new PoseTracker(alliance, new ComplementaryPoseFilter());
+                tracker.update((long) 1e9, new Pose(0, 0, 0), turret, tags, true, (long) 1e9);
+                assertPose(robot + " turret " + turret, robot, tracker.getLimelight(), 1e-6, 1e-6);
+                tested[(int) Math.min(11, (turret + 180) / 30)]++;
+            }
+            for (int n : tested) assertTrue("not every turret angle got tested", n > 200);
+        }
+    }
+
+    // turret swinging, robot driving and turning, and the image is 60 ms old by the time it's used
+    @Test
+    public void rightWhileTheTurretMoves() {
+        PoseTracker.cameraForward = 5;
+        PoseTracker tracker = new PoseTracker(Alliance.RED, new ComplementaryPoseFilter());
+        int checked = 0;
+        for (int i = 0; i < 500; i++) {
+            double t = i * 0.02, then = t - 0.06;
+            List<Limelight.TagReading> tags = i < 5 ? Collections.emptyList() : see(moving(then), swing(then), Alliance.RED);
+            tracker.update((long) (1e9 + t * 1e9), moving(t), swing(t), tags.isEmpty() ? null : tags, !tags.isEmpty(),
+                    (long) (1e9 + then * 1e9));
+            if (!tracker.hasNewLimelight()) continue;
+            assertPose("at " + t, moving(t), tracker.getLimelight(), 0.1, 0.2);
+            checked++;
+        }
+        assertTrue("only saw tags " + checked + " times", checked > 100);
+    }
+
+    private static Pose moving(double t) {
+        return new Pose(50 + 10 * Math.sin(t), 12 + 4 * Math.cos(t), 0.5 * Math.sin(2 * t));
+    }
+
+    private static double swing(double t) {
+        return aim(moving(t)) + 20 * Math.sin(5 * t); // up to 100 deg/s on top of tracking
+    }
+
+    // RobotLogger without the robot
+    private static PoseTracker.Log logTo(WpiLogWriter writer, Alliance alliance) {
+        return new PoseTracker.Log() {
+            @Override
+            public void pose(String name, Pose pose) {
+                double[] p = PoseMath.onField(pose, alliance);
+                writer.pose(name, p[0], p[1], p[2]);
+            }
+
+            @Override
+            public void poseIfAny(String name, Pose pose) {
+                writer.poseIfAny(name, pose == null ? null : PoseMath.onField(pose, alliance));
+            }
+
+            @Override
+            public void number(String name, double value) {
+                writer.number(name, value);
+            }
+
+            @Override
+            public void numbers(String name, double... values) {
+                writer.numbers(name, values);
+            }
+        };
+    }
+
+    // writes a log the way the robot does, then runs it back through the same filter: has to end up the same
+    @Test
+    public void replayMatchesTheRobot() {
+        for (Alliance alliance : Alliance.values()) {
+            ByteArrayOutputStream file = new ByteArrayOutputStream();
+            WpiLogWriter writer = new WpiLogWriter(file);
+            PoseTracker.Log log = logTo(writer, alliance);
+            writer.text("Info/Alliance", alliance.toString());
+
+            PoseTracker tracker = new PoseTracker(alliance, new ComplementaryPoseFilter());
+            Pose truth = new Pose(56.5, 7.5, 0), drifted = new Pose(59.5, 11.5, 0); // 5 in off
+            for (int i = 0; i < 400; i++) {
+                if (i == 100) tracker.reset();
+                boolean frame = i % 3 == 0, measuring = i >= 300 && i < 350;
+                long now = (long) (1e9 + i * 20 * MS);
+                double turret = aim(truth);
+                tracker.update(now, drifted, turret, frame ? see(truth, turret, alliance) : null, true,
+                        (long) (now - 40 * MS));
+                tracker.log(log);
+                log.pose("Pose/Truth", truth);
+                writer.bool("Truth/Measuring", measuring);
+            }
+            writer.close();
+
+            PoseReplay.Result result = PoseReplay.run(file.toByteArray(),
+                    Collections.singletonMap("Same", new ComplementaryPoseFilter()));
+            assertEquals(400, result.loops);
+            assertPose("replayed", tracker.getFused(), result.last.get("Same"), 1e-9, 1e-9);
+            assertEquals(5, result.inches.get("Odometry").get(0), 1e-6);
+            assertEquals(0, result.inches.get("Limelight").get(0), 1e-6);
+            assertTrue(result.inches.get("Same").get(0) < 0.5);
+        }
+    }
+}

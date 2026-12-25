@@ -39,7 +39,7 @@ public class Robot {
     public final FlowerIntake flowerMech;
     public final Transfer transfer;
     public final RobotLogger log;
-    public final PoseTracker poses; // odometry vs limelight vs filter, only logged for now
+    public final PoseTracker poses; // odometry vs limelight vs filter, only logged (and shown live) for now
     public Alliance alliance;
 
     private final List<LynxModule> hubs;
@@ -172,7 +172,8 @@ public class Robot {
         t = t2;
 
         poses.update(System.nanoTime(), pose, turret.getAngle(),
-                limelight.hasNewTagFrame(), limelight.tagSights(), limelight.getFrameCaptureNanos());
+                limelight.hasNewTagFrame() ? limelight.tagReadings() : null, limelight.hasTarget(),
+                limelight.getFrameCaptureNanos());
         logEverything(pose);
         t2 = System.nanoTime();
         logMs = (t2 - t) / 1e6;

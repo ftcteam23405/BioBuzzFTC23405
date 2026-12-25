@@ -27,14 +27,12 @@ import java.util.Locale;
 // if anything goes wrong making the file, logging turns itself off and the opmode runs like normal
 @Configurable
 @Config
-public class RobotLogger implements OpModeManagerNotifier.Notifications {
+public class RobotLogger implements OpModeManagerNotifier.Notifications, PoseTracker.Log {
     public static boolean enabled = true;
     public static int maxLogs = 100; // the oldest logs past this are deleted when a new one starts
 
     private static final String TAG = "RobotLogger";
     private static final File FOLDER = new File(AppUtil.FIRST_FOLDER, "robotlogs");
-    private static final double METERS_PER_INCH = 0.0254;
-    private static final double FIELD_CENTER = 70.5; // in, same center teleop resets the pose to
 
     private final Alliance alliance;
     private WpiLogWriter writer = null; // null = not logging
@@ -70,6 +68,11 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
         if (writer != null) writer.number(name, value);
     }
 
+    // a list of numbers, written every time even if it's the same
+    public void numbers(String name, double... values) {
+        if (writer != null) writer.numbers(name, values);
+    }
+
     public void bool(String name, boolean value) {
         if (writer != null) writer.bool(name, value);
     }
@@ -82,24 +85,13 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
     // coordinates) and turns blue's back around, so the robot shows up on its real side of the field
     public void pose(String name, Pose pose) {
         if (writer == null) return;
-        double[] p = onField(pose);
+        double[] p = PoseMath.onField(pose, alliance);
         writer.pose(name, p[0], p[1], p[2]);
     }
 
     // same, but null shows nothing on the field instead of leaving the robot at its last spot
     public void poseIfAny(String name, Pose pose) {
-        if (writer != null) writer.poseIfAny(name, pose == null ? null : onField(pose));
-    }
-
-    // {x meters, y meters, heading radians}
-    private double[] onField(Pose pose) {
-        double x = pose.x(), y = pose.y(), heading = pose.heading();
-        if (alliance == Alliance.BLUE) {
-            x = 2 * FIELD_CENTER - x;
-            y = 2 * FIELD_CENTER - y;
-            heading += Math.PI;
-        }
-        return new double[] {x * METERS_PER_INCH, y * METERS_PER_INCH, heading};
+        if (writer != null) writer.poseIfAny(name, pose == null ? null : PoseMath.onField(pose, alliance));
     }
 
     private static void deleteOldLogs() {

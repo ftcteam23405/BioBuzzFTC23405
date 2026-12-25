@@ -10,12 +10,15 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 
 // where odometry, the limelight and the filter each think the robot is, side by side, for checking the filter.
-// NOTHING drives or aims off this yet: pedro still uses odometry and the turret still uses GoalAngleFilter
+// it's in every log, and live in AdvantageScope with LiveView on. NOTHING drives or aims off this yet: pedro still uses odometry and the turret still uses GoalAngleFilter
 //
-// the limelight pose here comes from the tags and the turret angle only, no odometry, so the two can be compared.
+// the limelight is on the turret, so it goes: tags -> where the camera is and which way it points -> take off the
+// turret angle -> robot. the turret angle is the one from when the image was taken. no odometry in it, so the two
+// can be compared.
 // the tags are on the hive, which tips, so the limelight's own field map can't be used. instead each tag is
 // placed where it sits when its cell is up, and tags that don't look like their cell is up are skipped
 @Configurable
@@ -34,6 +37,17 @@ public class PoseTracker {
     private static final double FIELD_CENTER = 70.5;
     private static final long HISTORY_NANOS = 500_000_000L;
 
+    // what log() needs from RobotLogger. separate because RobotLogger can't be made on a computer, for the tests
+    public interface Log {
+        void pose(String name, Pose pose);
+
+        void poseIfAny(String name, Pose pose); // null = nothing there
+
+        void number(String name, double value);
+
+        void numbers(String name, double... values);
+    }
+
     private static class Sample {
         final long nanos;
         final Pose odometry;
@@ -51,6 +65,8 @@ public class PoseTracker {
     private final ArrayDeque<Sample> history = new ArrayDeque<>(); // oldest first
 
     private Pose odometry, limelight, fused;
+    private double[] rawLoop, rawFrame; // what went into the last update(), for the log
+    private int resets = 0;
     private boolean newLimelight = false;
     private int tagsUsed = 0;
     private double cellUpError = Double.NaN;
@@ -60,22 +76,27 @@ public class PoseTracker {
         this.filter = filter;
     }
 
-    // call every loop after the turret is read. captureNanos = when the limelight image was taken
+    // call every loop after the turret is read. frame = the tags in a NEW limelight image, null if there isn't one.
+    // tagsInView = the last image is still recent. captureNanos = when the image was taken
     public void update(long now, Pose odometry, double turretDegrees,
-                       boolean newFrame, List<Limelight.TagSight> tags, long captureNanos) {
+                       List<Limelight.TagReading> frame, boolean tagsInView, long captureNanos) {
         this.odometry = odometry;
+        rawLoop = new double[] {now / 1e9, odometry.x(), odometry.y(), odometry.heading(), turretDegrees,
+                tagsInView ? 1 : 0, resets};
+        rawFrame = frame == null ? null : pack(frame, captureNanos);
+
         history.addLast(new Sample(now, odometry, turretDegrees));
         while (now - history.peekFirst().nanos > HISTORY_NANOS) history.removeFirst();
 
         newLimelight = false;
-        if (newFrame) {
+        if (frame != null) {
             // the image is old by now: use the turret angle from when it was taken, then add the driving since
             Sample then = at(captureNanos);
-            Pose seen = fromTags(tags, then.turretDegrees);
+            Pose seen = fromTags(frame, then.turretDegrees);
             limelight = seen == null ? null : PoseMath.moveLike(seen, then.odometry, odometry);
             newLimelight = limelight != null;
-        } else if (tags.isEmpty()) {
-            limelight = null; // the limelight timed out, no tags in view
+        } else if (!tagsInView) {
+            limelight = null;
         }
 
         fused = filter.update(odometry, newLimelight ? limelight : null);
@@ -100,13 +121,14 @@ public class PoseTracker {
     }
 
     // average of what each usable tag says, null if none are usable
-    private Pose fromTags(List<Limelight.TagSight> tags, double turretDegrees) {
+    private Pose fromTags(List<Limelight.TagReading> tags, double turretDegrees) {
         double x = 0, y = 0, cos = 0, sin = 0;
         tagsUsed = 0;
         cellUpError = Double.NaN;
-        for (Limelight.TagSight tag : tags) {
-            Pose cell = cellOf(tag.id);
+        for (Limelight.TagReading reading : tags) {
+            Pose cell = cellOf(reading.id);
             if (cell == null) continue;
+            Limelight.TagSight tag = Limelight.sight(reading);
             if (Double.isNaN(cellUpError) || tag.cellUpError < cellUpError) cellUpError = tag.cellUpError;
             if (tag.cellUpError > maxCellUpError) continue;
 
@@ -149,8 +171,42 @@ public class PoseTracker {
         return null;
     }
 
+    private static double[] pack(List<Limelight.TagReading> frame, long captureNanos) {
+        double[] raw = new double[1 + 6 * frame.size()];
+        int i = 0;
+        raw[i++] = captureNanos / 1e9;
+        for (Limelight.TagReading tag : frame) {
+            raw[i++] = tag.id;
+            raw[i++] = tag.x;
+            raw[i++] = tag.y;
+            raw[i++] = tag.z;
+            raw[i++] = tag.tx;
+            raw[i++] = tag.ty;
+        }
+        return raw;
+    }
+
+    // puts one loop out of a log back in: the Raw/Limelight from that loop (null if none), then its Raw/Loop
+    public void replay(double[] rawFrame, double[] rawLoop) {
+        if ((int) rawLoop[6] != resets) {
+            reset();
+            resets = (int) rawLoop[6];
+        }
+        List<Limelight.TagReading> frame = null;
+        if (rawFrame != null) {
+            frame = new ArrayList<>();
+            for (int i = 1; i + 5 < rawFrame.length; i += 6) {
+                frame.add(new Limelight.TagReading((int) rawFrame[i], rawFrame[i + 1], rawFrame[i + 2],
+                        rawFrame[i + 3], rawFrame[i + 4], rawFrame[i + 5]));
+            }
+        }
+        update(Math.round(rawLoop[0] * 1e9), new Pose(rawLoop[1], rawLoop[2], rawLoop[3]), rawLoop[4],
+                frame, rawLoop[5] != 0, rawFrame == null ? 0 : Math.round(rawFrame[0] * 1e9));
+    }
+
     // call when the odometry is moved by hand
     public void reset() {
+        resets++;
         history.clear();
         filter.reset();
         limelight = null;
@@ -158,10 +214,16 @@ public class PoseTracker {
     }
 
     // in AdvantageScope's 2D field, add these as robots / ghosts. Pose/Limelight is empty when no tag is usable
-    public void log(RobotLogger log) {
+    public void log(Log log) {
         log.pose("Pose/Odometry", odometry);
         log.pose("Pose/Fused", fused);
         log.poseIfAny("Pose/Limelight", limelight);
+        // everything update() was given, untouched, so the run can go through another filter later (PoseReplay).
+        // Raw/Limelight: image time (s), then id, x, y, z, tx, ty for each tag. only when there's a new image
+        // Raw/Loop: time (s), odometry x, y, heading (rad), turret deg, tags in view, times the pose was reset
+        if (rawFrame != null) log.numbers("Raw/Limelight", rawFrame);
+        log.numbers("Raw/Loop", rawLoop);
+
         log.number("Pose/LimelightTagsUsed", limelight == null ? 0 : tagsUsed);
         log.number("Pose/LimelightCellUpError", cellUpError);
         log.number("Pose/LimelightToOdometryIn", limelight == null ? Double.NaN : limelight.distance(odometry));

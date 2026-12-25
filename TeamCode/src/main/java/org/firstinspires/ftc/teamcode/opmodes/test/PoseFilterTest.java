@@ -1,6 +1,5 @@
 package org.firstinspires.ftc.teamcode.opmodes.test;
 
-import com.acmerobotics.dashboard.config.Config;
 import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.follower.ManualDrive;
 import com.pedropathing.math.Pose;
@@ -8,29 +7,46 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.commandbase.Robot;
-import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
 import org.firstinspires.ftc.teamcode.commandbase.util.PoseMath;
 
 import java.util.ArrayDeque;
 import java.util.Locale;
 
-// checks odometry, the limelight and the pose filter against spots where we know exactly where the robot is.
-// park with the robot's BACK LEFT corner on a tile corner and its sides along the seams, tell it which one, and it
-// measures how far off each source is. everything also goes in the log to watch in AdvantageScope (Pose/ folder)
+// how far off are odometry, the limelight and the filter? put the robot on a point you know, pick that point, and
+// press a: "I'm here". it compares all three to the point. saying "I'm here" does NOT move the pose, or it would
+// hide the drift you're measuring. start does move it, if you want a fresh start
 //
-// before start: point the shooter forward by hand (the turret is off unless you turn tracking on),
-//               dpad left = blue, dpad right = red
-// dpad = move the spot one tile, bumpers = turn it 90 deg, start = set the odometry to the spot
-// a = measure here (hold still 1 s), sticks = drive, y = turret tracking on / off
+// watch it live in AdvantageScope with LiveView on, or open the log after. PoseReplay runs the log through other filters
+//
+// init:    dpad left / right = blue / red, dpad up / down = the point the robot is starting on
+// running: sticks = drive, dpad up / down = pick a point, a = I'm here (hold still 1 s),
+//          start = reset the odometry to the point, y = turret tracking on / off
+//
+// the limelight is on the turret, so turn the turret to see the tags: by hand, or with y
 @Configurable
-@Config
 @TeleOp
 public class PoseFilterTest extends OpMode {
-    // robot's back / left side to the point odometry tracks (in). from the corner reset: 8.5 and 141 - 135
-    public static double backToCenter = 8.5, leftToCenter = 6;
-    public static double tileSize = 23.5; // 141 in between the walls / 6
     public static double measureSeconds = 1;
+
+    private static class Point {
+        final String name;
+        final Pose pose;
+
+        Point(String name, double x, double y, double headingDegrees) {
+            this.name = String.format(Locale.US, "%s (%.1f, %.1f, %.0f deg)", name, x, y, headingDegrees);
+            this.pose = new Pose(x, y, Math.toRadians(headingDegrees));
+        }
+    }
+
+    // points you can put the robot on exactly. same coordinates as the autos: inches, robot center.
+    // add your own here, the more spread out over the field the better
+    private static final Point[] POINTS = {
+            new Point("Corner reset", Robot.cornerX, Robot.cornerY, Robot.cornerHeadingDeg),
+            new Point("Close start", 56.5, 7.5, 0),
+            new Point("Complementary start", 31, 132, -90),
+            new Point("Park right start", 8, 80, 90),
+    };
 
     private static final double MAX_SAFE_TURRET_DEGREES = 200;
 
@@ -63,8 +79,8 @@ public class PoseFilterTest extends OpMode {
 
     private Alliance alliance = Alliance.BLUE;
     private Robot robot;
-    private int column = 0, row = 6, headingDegrees = 0; // starts at the corner reset's spot
-    private Pose measuring = null; // the true pose while a measurement is running
+    private int point = 0;
+    private boolean measuring = false;
     private double measureStart = 0;
     private String turretNote = "";
     private final ArrayDeque<String> results = new ArrayDeque<>();
@@ -77,7 +93,9 @@ public class PoseFilterTest extends OpMode {
     public void init_loop() {
         if (gamepad1.dpadLeftWasPressed()) alliance = Alliance.BLUE;
         if (gamepad1.dpadRightWasPressed()) alliance = Alliance.RED;
-        telemetry.addData("Alliance", alliance + " (dpad left/right to change)");
+        pickPoint();
+        telemetry.addData("Alliance", alliance + " (dpad left / right)");
+        telemetry.addData("Starting on", POINTS[point].name + " (dpad up / down)");
         telemetry.addLine("Point the shooter forward before pressing start");
         telemetry.update();
     }
@@ -87,7 +105,7 @@ public class PoseFilterTest extends OpMode {
         // made here instead of init() so the alliance picked during init sets the tag pipeline
         robot = new Robot(hardwareMap, alliance);
         robot.log.bool("DS:enabled", true); // the logger missed start, it didn't exist yet
-        robot.setPose(spot());
+        robot.setPose(POINTS[point].pose);
     }
 
     @Override
@@ -96,36 +114,31 @@ public class PoseFilterTest extends OpMode {
                 -gamepad1.left_stick_y, -gamepad1.left_stick_x, -gamepad1.right_stick_x,
                 robot.follower.pose().heading()));
 
-        if (measuring == null) controls();
+        if (!measuring) controls();
         robot.periodic();
-        if (measuring != null) measure();
 
-        robot.log.poseIfAny("Pose/Truth", measuring);
+        // the point is always on the field view, so you can see where to go. it only counts while measuring
+        robot.log.pose("Pose/Truth", POINTS[point].pose);
+        robot.log.bool("Truth/Measuring", measuring);
+        if (measuring) measure();
+
         showTelemetry();
     }
 
+    private void pickPoint() {
+        if (gamepad1.dpadUpWasPressed()) point = (point + 1) % POINTS.length;
+        if (gamepad1.dpadDownWasPressed()) point = (point + POINTS.length - 1) % POINTS.length;
+    }
+
     private void controls() {
-        if (gamepad1.dpadRightWasPressed()) column = Math.min(6, column + 1);
-        if (gamepad1.dpadLeftWasPressed()) column = Math.max(0, column - 1);
-        if (gamepad1.dpadUpWasPressed()) row = Math.min(6, row + 1);
-        if (gamepad1.dpadDownWasPressed()) row = Math.max(0, row - 1);
-        if (gamepad1.leftBumperWasPressed()) headingDegrees = (headingDegrees + 90) % 360;
-        if (gamepad1.rightBumperWasPressed()) headingDegrees = (headingDegrees + 270) % 360;
-
-        if (gamepad1.startWasPressed()) robot.setPose(spot());
+        pickPoint();
+        if (gamepad1.startWasPressed()) robot.setPose(POINTS[point].pose);
         if (gamepad1.yWasPressed()) toggleTurret();
-
         if (gamepad1.aWasPressed()) {
-            measuring = spot();
+            measuring = true;
             measureStart = getRuntime();
             for (Source s : sources) s.clear();
         }
-    }
-
-    // where the robot's center is when its back left corner is on the picked tile corner
-    private Pose spot() {
-        Pose corner = new Pose(column * tileSize, row * tileSize, Math.toRadians(headingDegrees));
-        return PoseMath.offset(corner, backToCenter, -leftToCenter);
     }
 
     private void toggleTurret() {
@@ -152,13 +165,14 @@ public class PoseFilterTest extends OpMode {
     }
 
     private void measure() {
-        odometry.add(robot.poses.getOdometry(), measuring);
-        fused.add(robot.poses.getFused(), measuring);
-        if (robot.poses.hasNewLimelight()) limelight.add(robot.poses.getLimelight(), measuring);
+        Pose truth = POINTS[point].pose;
+        odometry.add(robot.poses.getOdometry(), truth);
+        fused.add(robot.poses.getFused(), truth);
+        if (robot.poses.hasNewLimelight()) limelight.add(robot.poses.getLimelight(), truth);
 
         if (getRuntime() - measureStart < measureSeconds) return;
 
-        StringBuilder line = new StringBuilder(spotName());
+        StringBuilder line = new StringBuilder(POINTS[point].name);
         for (Source s : sources) {
             if (s.samples == 0) {
                 line.append(String.format(Locale.US, " | %s: no tags", s.name));
@@ -169,24 +183,21 @@ public class PoseFilterTest extends OpMode {
             s.spots++;
             s.totalInches += inches;
             s.worstInches = Math.max(s.worstInches, inches);
-            line.append(String.format(Locale.US, " | %s: x %+.1f y %+.1f (%.1f in) %+.1f deg",
-                    s.name, s.x / s.samples, s.y / s.samples, inches, degrees));
-            robot.log.number("PoseError/" + s.name + "In", inches);
-            robot.log.number("PoseError/" + s.name + "Deg", degrees);
+            line.append(String.format(Locale.US, " | %s: %.1f in, %+.1f deg", s.name, inches, degrees));
+            robot.log.number("Truth/" + s.name + "ErrorIn", inches);
+            robot.log.number("Truth/" + s.name + "ErrorDeg", degrees);
         }
-        robot.log.text("PoseError/Result", line.toString());
+        robot.log.text("Truth/Result", line.toString());
         results.addFirst(line.toString());
         if (results.size() > 6) results.removeLast();
-        measuring = null;
-    }
-
-    private String spotName() {
-        return String.format(Locale.US, "x %.1f y %.1f facing %d", column * tileSize, row * tileSize, headingDegrees);
+        measuring = false;
     }
 
     private void showTelemetry() {
-        telemetry.addData(measuring != null ? "MEASURING, hold still" : "Back left corner on", spotName());
-        telemetry.addData("Turret", (robot.turret.isTracking() ? "tracking" : "off") + " " + turretNote);
+        telemetry.addData(measuring ? "MEASURING, hold still" : "Point", POINTS[point].name);
+        telemetry.addLine("dpad up / down = pick point, a = I'm here, start = reset odometry to it");
+        telemetry.addData("Turret (y)", "%s, %.0f deg %s", robot.turret.isTracking() ? "tracking" : "off",
+                robot.turret.getAngle(), turretNote);
         telemetry.addLine();
 
         show("Odometry", robot.poses.getOdometry());
@@ -197,7 +208,7 @@ public class PoseFilterTest extends OpMode {
 
         for (Source s : sources) {
             if (s.spots > 0)
-                telemetry.addData(s.name + " error", "average %.1f in, worst %.1f in, %d spots",
+                telemetry.addData(s.name + " error", "average %.1f in, worst %.1f in, %d points",
                         s.totalInches / s.spots, s.worstInches, s.spots);
         }
         for (String result : results) telemetry.addLine(result);

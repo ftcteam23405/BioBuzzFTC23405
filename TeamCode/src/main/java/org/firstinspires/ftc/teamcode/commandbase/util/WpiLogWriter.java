@@ -84,6 +84,13 @@ public class WpiLogWriter {
         record(e.id, 8).putDouble(value);
     }
 
+    public synchronized void numbers(String name, double... values) {
+        Entry e = entry(name, "double[]");
+        if (e == null) return;
+        ByteBuffer buf = record(e.id, 8 * values.length);
+        for (double v : values) buf.putDouble(v);
+    }
+
     public synchronized void bool(String name, boolean value) {
         Entry e = entry(name, "boolean");
         long bits = value ? 1 : 0;

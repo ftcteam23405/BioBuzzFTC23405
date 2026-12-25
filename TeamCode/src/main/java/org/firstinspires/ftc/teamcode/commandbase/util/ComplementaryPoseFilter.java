@@ -19,6 +19,17 @@ public class ComplementaryPoseFilter implements PoseFilter {
     public static double maxJumpDegrees = 20;
     public static int maxRejects = 10; // ...until this many in a row disagree, then it snaps to the limelight
 
+    private final double[] weights; // {position, heading}, null = the settings above
+
+    public ComplementaryPoseFilter() {
+        weights = null;
+    }
+
+    // fixed weights, for comparing a few of them in PoseReplay
+    public ComplementaryPoseFilter(double positionWeight, double headingWeight) {
+        weights = new double[] {positionWeight, headingWeight};
+    }
+
     private Pose estimate = null;
     private Pose lastOdometry = null;
     private int rejects = 0;
@@ -45,10 +56,12 @@ public class ComplementaryPoseFilter implements PoseFilter {
         }
 
         rejects = 0;
+        double position = weights == null ? positionWeight : weights[0];
+        double heading = weights == null ? headingWeight : weights[1];
         estimate = new Pose(
-                estimate.x() + positionWeight * dx,
-                estimate.y() + positionWeight * dy,
-                PoseMath.wrap(estimate.heading() + headingWeight * dHeading));
+                estimate.x() + position * dx,
+                estimate.y() + position * dy,
+                PoseMath.wrap(estimate.heading() + heading * dHeading));
     }
 
     @Override

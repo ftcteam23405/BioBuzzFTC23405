@@ -3,12 +3,27 @@ package org.firstinspires.ftc.teamcode.commandbase.util;
 import com.pedropathing.math.Pose;
 
 public final class PoseMath {
+    public static final double METERS_PER_INCH = 0.0254;
+    private static final double FIELD_CENTER = 70.5; // in, same center teleop resets the pose to
+
     private PoseMath() {
     }
 
     // radians -> [-pi, pi]
     public static double wrap(double radians) {
         return Math.atan2(Math.sin(radians), Math.cos(radians));
+    }
+
+    // {x meters, y meters, heading radians} for AdvantageScope. takes a pose the way the rest of the code uses it
+    // (inches, blue in red's coordinates) and turns blue's back around, so it's on its real side of the field
+    public static double[] onField(Pose pose, Alliance alliance) {
+        double x = pose.x(), y = pose.y(), heading = pose.heading();
+        if (alliance == Alliance.BLUE) {
+            x = 2 * FIELD_CENTER - x;
+            y = 2 * FIELD_CENTER - y;
+            heading += Math.PI;
+        }
+        return new double[] {x * METERS_PER_INCH, y * METERS_PER_INCH, heading};
     }
 
     // the point forward / left inches from a pose, same heading
