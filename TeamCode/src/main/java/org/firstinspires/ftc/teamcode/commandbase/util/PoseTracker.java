@@ -24,11 +24,12 @@ import java.util.List;
 @Configurable
 @Config
 public class PoseTracker {
-    // MEASURE THESE TWO. an error in either shows up as the limelight robot being off by about that much
-    // how far out from the middle of the field the tags are (in). hang a string from the 4 tags under a raised cell and
-    // measure along the floor from there to under the hive's pivot. 16 is a guess from the hive's size
-    public static double fieldCenterToTagsInches = 16;
-    // how far the limelight's lens is in front of the point the turret spins around (in)
+    // an error in either of these shows up as the limelight robot being off by about that much
+    // how far out from the middle of the field the tags are along the floor (in), when their cell is up. worked out from
+    // the game manual (TU15, figures 9-8, 9-9, 9-10 and 9-15): the middle of the tags is 14.27 along the hive from the
+    // pivot and 1.36 below it, tilted 30 deg. the same math puts them 49.9 above the floor
+    public static double fieldCenterToTagsInches = 13.0;
+    // MEASURE THIS ONE. how far the limelight's lens is in front of the point the turret spins around (in)
     public static double turretCenterToLimelightInches = 0;
 
     // skip a tag if it's further than this (in) from where a raised cell's would be. a lowered cell's tags are. if
