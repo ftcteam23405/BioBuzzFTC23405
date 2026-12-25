@@ -28,8 +28,8 @@ import com.pedropathing.math.Pose;
 // 4. open the ..._replayed.wpilog it makes next to your log in AdvantageScope. it's the same log plus Replayed/<filter>
 //    poses, drag them onto the 2D field. if the log has "I'm here" points, each filter's error is printed too
 //
-// uses the PoseTracker settings from the code, not whatever they were on the robot (fieldCenterToTagsInches and so on), so you
-// can try different ones of those as well
+// uses the PoseTracker settings from the code, not whatever they were on the robot (fieldCenterToTagsInches and so
+// on), so you can try different ones of those as well
 public class PoseReplay {
     private static final File FOLDER = new File("replay"); // tests run in TeamCode/
 
@@ -101,14 +101,17 @@ public class PoseReplay {
         double[] frame = null, knownPoint = null;
         boolean measuring = false;
 
-        while (in.remaining() >= 4) {
+        while (in.hasRemaining()) {
             int start = in.position();
             int sizes = in.get();
-            int id = (int) number(in, (sizes & 3) + 1);
-            int size = (int) number(in, (sizes >> 2 & 3) + 1);
-            long time = number(in, (sizes >> 4 & 7) + 1);
+            int idBytes = (sizes & 3) + 1, sizeBytes = (sizes >> 2 & 3) + 1, timeBytes = (sizes >> 4 & 7) + 1;
+            // the robot can lose power in the middle of writing a record, that one is left out
+            if (in.remaining() < idBytes + sizeBytes + timeBytes) break;
+            int id = (int) number(in, idBytes);
+            int size = (int) number(in, sizeBytes);
+            long time = number(in, timeBytes);
             int end = in.position() + size;
-            if (end > log.length) break; // the robot lost power in the middle of writing this one
+            if (end > log.length) break;
 
             out.write(log, start, end - start);
             String name = names.get(id);

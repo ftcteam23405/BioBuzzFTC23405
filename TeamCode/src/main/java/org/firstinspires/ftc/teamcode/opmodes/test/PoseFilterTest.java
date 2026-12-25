@@ -48,8 +48,6 @@ public class PoseFilterTest extends OpMode {
             new Point("Park right start", 8, 80, 90),
     };
 
-    private static final double MAX_SAFE_TURRET_DEGREES = 200;
-
     private static class Source {
         final String name;
         int spots = 0;
@@ -82,7 +80,6 @@ public class PoseFilterTest extends OpMode {
     private int point = 0;
     private boolean measuring = false;
     private double measureStart = 0;
-    private String turretNote = "";
     private final ArrayDeque<String> results = new ArrayDeque<>();
 
     @Override
@@ -133,35 +130,15 @@ public class PoseFilterTest extends OpMode {
     private void controls() {
         pickPoint();
         if (gamepad1.startWasPressed()) robot.setPose(POINTS[point].pose);
-        if (gamepad1.yWasPressed()) toggleTurret();
+        if (gamepad1.yWasPressed()) {
+            if (robot.turret.isTracking()) robot.turret.stop();
+            else robot.turret.startTracking();
+        }
         if (gamepad1.aWasPressed()) {
             measuring = true;
             measureStart = getRuntime();
             for (Source s : sources) s.clear();
         }
-    }
-
-    private void toggleTurret() {
-        if (robot.turret.isTracking()) {
-            robot.turret.stop();
-            turretNote = "";
-        } else if (turretTravelDegrees() > MAX_SAFE_TURRET_DEGREES) {
-            turretNote = "won't track: its limits allow more than half a turn each way, which could pull the wires";
-        } else {
-            robot.turret.startTracking();
-            turretNote = "";
-        }
-    }
-
-    // furthest the turret's limits let it go from forward. asks for a target way past each end and reads back where
-    // it got cut off. doesn't move it: the motor only gets power in periodic(), and this stops it again before that
-    private double turretTravelDegrees() {
-        robot.turret.setTargetDegrees(1e6);
-        double left = robot.turret.getTargetDegrees();
-        robot.turret.setTargetDegrees(-1e6);
-        double right = robot.turret.getTargetDegrees();
-        robot.turret.stop();
-        return Math.max(left, -right);
     }
 
     private void measure() {
@@ -196,8 +173,8 @@ public class PoseFilterTest extends OpMode {
     private void showTelemetry() {
         telemetry.addData(measuring ? "MEASURING, hold still" : "Point", POINTS[point].name);
         telemetry.addLine("dpad up / down = pick point, a = I'm here, start = reset odometry to it");
-        telemetry.addData("Turret (y)", "%s, %.0f deg %s", robot.turret.isTracking() ? "tracking" : "off",
-                robot.turret.getAngle(), turretNote);
+        telemetry.addData("Turret (y)", "%s, %.0f deg", robot.turret.isTracking() ? "tracking" : "off",
+                robot.turret.getAngle());
         telemetry.addLine();
 
         show("Odometry", robot.poses.getOdometry());

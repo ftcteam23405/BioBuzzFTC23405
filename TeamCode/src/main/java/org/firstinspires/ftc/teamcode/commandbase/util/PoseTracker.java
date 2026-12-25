@@ -14,7 +14,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 // where odometry, the limelight and the filter each think the robot is, side by side, for checking the filter.
-// it's in every log, and live in AdvantageScope with LiveView on. NOTHING drives or aims off this yet: pedro still uses odometry and the turret still uses GoalAngleFilter
+// it's in every log, and live in AdvantageScope with LiveView on. NOTHING drives or aims off this yet: pedro still
+// uses odometry and the turret still uses GoalAngleFilter
 //
 // the limelight is on the turret, so it goes: tags -> where the camera is and which way it points -> take off the
 // turret angle -> robot. the turret angle is the one from when the image was taken. no odometry in it, so the two

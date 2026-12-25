@@ -15,6 +15,7 @@ import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
@@ -189,6 +190,22 @@ public class PoseTrackerTest {
             assertEquals(5, result.inches.get("Odometry").get(0), 1e-6);
             assertEquals(0, result.inches.get("Limelight").get(0), 1e-6);
             assertTrue(result.inches.get("Same").get(0) < 0.5);
+        }
+    }
+
+    // the robot can lose power at any byte
+    @Test
+    public void replaysALogThatWasCutOff() {
+        ByteArrayOutputStream file = new ByteArrayOutputStream();
+        WpiLogWriter writer = new WpiLogWriter(file);
+        for (int i = 0; i < 3; i++) writer.numbers("Raw/OdometryAndTurret", 1 + i * 0.02, 50, 12, 0, 0, 0, 0);
+        writer.close();
+        byte[] whole = file.toByteArray();
+        int lastRecord = 17 + 7 * 8;
+        for (int cut = 1; cut <= lastRecord; cut++) {
+            PoseReplay.Result result = PoseReplay.run(Arrays.copyOf(whole, whole.length - cut),
+                    Collections.singletonMap("Same", new ComplementaryPoseFilter()));
+            assertEquals("cut " + cut + " bytes", 2, result.loops);
         }
     }
 }
