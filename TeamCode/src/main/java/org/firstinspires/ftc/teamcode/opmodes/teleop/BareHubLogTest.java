@@ -26,4 +26,10 @@ public class BareHubLogTest extends Teleop {
         super.start();
         robot.shooter.setTargetVelocity(shooterVelocity);
     }
+
+    @Override
+    public void loop() {
+        gamepad1.left_trigger_pressed = getRuntime() % 4 > 2.5; // shoots for 1.5 s, every 4 s
+        super.loop();
+    }
 }
