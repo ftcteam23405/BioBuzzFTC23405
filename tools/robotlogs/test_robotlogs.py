@@ -129,6 +129,42 @@ class RobotLogsTest(unittest.TestCase):
         self.assertEqual((rl.LOGS / "2026-12-25_10-00-00_Teleop_BLUE.wpilog").read_bytes(), log_bytes())
         self.assertIn("new turret P \\| 2nd try", self.on_github("README.md"))
 
+    def test_blank_note_does_not_replace_a_typed_one(self):
+        name = "2026-12-24_15-00-00_Auto_RED"
+        self.robot[name + ".wpilog"] = (log_bytes(), 60)
+        self.computer("a")
+        self.computer("b")
+        self.computer("a")
+        rl.pull("adb")
+        path = rl.INFO / (name + ".json")
+        rl.write_json(path, {**rl.read_json(path, {}), "note": "new turret P"})
+        rl.upload()
+        self.computer("b")  # copies the same log before it hears about the note
+        rl.pull("adb")
+        rl.upload()
+        self.assertIn("new turret P", self.on_github(f"info/{name}.json"))
+        self.assertIn("new turret P", self.on_github("README.md"))
+
+    def test_deleted_on_one_computer_and_noted_on_another(self):
+        name = "2026-12-24_15-00-00_Auto_RED"
+        self.robot[name + ".wpilog"] = (log_bytes(), 60)
+        self.computer("a")
+        rl.pull("adb")
+        rl.upload()
+        self.computer("b")
+        self.computer("a")
+        (rl.LOGS / (name + ".wpilog")).unlink()
+        rl.upload()
+        self.computer("b")
+        path = rl.INFO / (name + ".json")
+        rl.write_json(path, {**rl.read_json(path, {}), "note": "bad run"})
+        self.robot = {"2026-12-25_10-00-00_Teleop_BLUE.wpilog": (log_bytes(), 60)}
+        rl.pull("adb")
+        rl.upload()
+        self.assertFalse(rl.pending())
+        self.assertIn("Teleop", self.on_github("README.md"))
+        self.assertNotIn("Auto", self.on_github("README.md"))
+
     def test_closed_in_the_middle_of_an_upload(self):
         self.computer("a")
         self.robot["2026-12-24_15-00-00_Auto_RED.wpilog"] = (log_bytes(), 60)
