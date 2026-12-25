@@ -87,6 +87,23 @@ public class PoseTrackerTest {
     }
 
     @Test
+    public void bothAlliancesOnAdvantageScopesField() {
+        // the goal at the audience end for red, and the same numbers for blue, which is blue's far cell
+        Pose goal = new Pose(Shooter.goalX, Shooter.audienceGoalY, 0);
+        double toAudience = 20.5 * 0.0254, toBlue = 13 * 0.0254;
+
+        double[] red = PoseMath.onField(goal, Alliance.RED);
+        assertEquals(toAudience, red[0], 1e-9);
+        assertEquals(-toBlue, red[1], 1e-9);
+        assertEquals(Math.PI / 2, red[2], 1e-9); // facing away from red's wall is toward blue
+
+        double[] blue = PoseMath.onField(goal, Alliance.BLUE);
+        assertEquals(-toAudience, blue[0], 1e-9);
+        assertEquals(toBlue, blue[1], 1e-9);
+        assertEquals(-1, Math.sin(blue[2]), 1e-9); // toward red
+    }
+
+    @Test
     public void rightAtEveryTurretAngle() {
         PoseTracker.turretCenterToLimelightInches = 5;
         for (Alliance alliance : Alliance.values()) {
