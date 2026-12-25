@@ -1,8 +1,7 @@
-"""Copies the robot's logs to this computer and on to GitHub by itself. See README.md.
+"""Copies the robot's logs to this computer and on to GitHub while its window is open. See README.md.
 
-    python robotlogs.py setup <repo url>    once per computer
-    python robotlogs.py                     see the latest logs and write notes on them
-    python robotlogs.py watch               the background part, setup makes Windows start it at login
+    python robotlogs.py setup <repo url>    once per computer, and after changing this file
+    python robotlogs.py                     start. Close the window to stop
 """
 import json
 import os
@@ -12,6 +11,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -19,7 +19,6 @@ from pathlib import Path
 REPO = Path(os.environ.get("ROBOTLOGS_DIR", Path.home() / "RobotLogs"))
 LOGS = REPO / "logs"  # one flat folder, so logs from different days can be picked together in AdvantageScope
 INFO = REPO / "info"  # one small .json per log: what it was, plus your note
-STATUS = REPO / ".git" / "robotlogs-status.txt"
 PULLED = REPO / ".git" / "robotlogs-pulled.json"  # name -> size, so a log you delete doesn't come back
 
 HUB = os.environ.get("ROBOTLOGS_HUB", "192.168.43.1:5555")
@@ -37,11 +36,10 @@ NAME = re.compile(r"[A-Za-z0-9_.-]+\.wpilog")
 
 def run(*args, timeout=120):
     """Runs a command and returns what it printed. Raises RuntimeError with its message if it fails."""
-    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_TERMINAL_PROMPT": "0"}
     try:
         done = subprocess.run([str(a) for a in args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=timeout, creationflags=flags, env=env)
+                              stderr=subprocess.PIPE, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"{Path(str(args[0])).name} took too long") from None
     out = done.stdout.decode("utf-8", "replace").strip()
@@ -63,9 +61,7 @@ def reachable(host, port):
 
 
 def status(text):
-    line = f"{datetime.now():%b %d %H:%M}  {text}"
-    print(line, flush=True) if sys.stdout else None  # pythonw has no stdout
-    STATUS.write_text(line, encoding="utf-8")
+    print(f"\n{datetime.now():%H:%M}  {text}", flush=True)
 
 
 def read_json(path, default):
@@ -284,13 +280,14 @@ def upload():
 
 # ---------- commands ----------
 
-def watch():
-    only_one = socket.socket()
-    try:
-        only_one.bind(("127.0.0.1", 47235))
-    except OSError:
-        sys.exit("Already running in the background.")
+def clear_locks():
+    """Closing the window can stop git halfway, and it leaves files behind that block it from then on."""
+    for lock in [*(REPO / ".git").glob("*.lock"), *(REPO / ".git" / "refs").rglob("*.lock")]:
+        lock.unlink()
 
+
+def sync():
+    """Runs next to the window's list of logs until the window is closed."""
     next_upload = 0
     problem = None
     while True:
@@ -300,10 +297,10 @@ def watch():
                 raise RuntimeError("can't find adb, install Android Studio")
             count = pull(adb)
             if count:
-                status(f"Copied {count} new log{'s' * (count > 1)} from the robot, waiting for internet to upload")
+                status(f"Copied {count} new log{'s' * (count > 1)} from the robot. Press Enter to see the list.")
                 next_upload = 0
             problem = None
-        except (RuntimeError, OSError, ValueError) as e:
+        except Exception as e:
             if str(e) != problem:  # once, not every 10 seconds
                 problem = str(e)
                 status(f"Couldn't get logs from the robot: {problem}")
@@ -316,32 +313,55 @@ def watch():
                 next_upload = time.time()
                 if new:
                     status("Everything is on GitHub")
-        except (RuntimeError, OSError) as e:
+        except Exception as e:
             status(f"Upload failed, trying again in {RETRY_UPLOAD_S // 60} minutes. Logs are safe on this computer. {e}")
         time.sleep(CHECK_ROBOT_S)
 
 
-def notes():
+def window():
+    only_one = socket.socket()
+    try:
+        only_one.bind(("127.0.0.1", 47235))
+    except OSError:
+        input("Robot logs is already running in another window. Press Enter to close this one.")
+        return
+    clear_locks()
+    threading.Thread(target=sync, daemon=True).start()
+
+    print("Copying logs from the robot and uploading them to GitHub while this window is open. Close it to stop.")
     while True:
-        print(f"\n{STATUS.read_text(encoding='utf-8') if STATUS.exists() else 'No logs copied yet'}")
-        print(f"Logs are in {LOGS}\n")
+        print(f"\nLogs are in {LOGS}\n")
         logs = all_logs()[:20]
         for i, (name, info) in enumerate(logs, 1):
             t = when(name)
             print(f"{i:3}  {f'{t:%a %b %d %H:%M}' if t else name:17} {info.get('opmode', '')[:24]:24} "
                   f"{info.get('alliance', ''):5} {ran_for(info):>9}  {info.get('note', '')}")
+        if not logs:
+            print("No logs yet. Connect to the robot's WiFi or plug it in.")
+        print("\nTo add a note, type a log's number and the note, like  1 new turret P   (Enter = refresh)")
         try:
-            typed = input("\nNumber and a note, like  1 new turret P   (Enter = refresh, q = quit): ").strip()
+            typed = input().strip()
         except (EOFError, KeyboardInterrupt):
-            return
-        if typed.lower() == "q":
             return
         number, _, note = typed.partition(" ")
         if number.isdigit() and 1 <= int(number) <= len(logs) and note:
             path = INFO / (logs[int(number) - 1][0] + ".json")
-            write_json(path, {**read_json(path, {}), "note": note.strip()})
+            try:
+                write_json(path, {**read_json(path, {}), "note": note.strip()})
+            except OSError as e:
+                print(f"Couldn't save the note, try again. {e}")
         elif typed:
             print("Didn't get that. Type the log's number, a space, then the note.")
+
+
+def remove_background_copy():
+    """The first version started with Windows and ran with no window. Stops it and takes it out of the startup list."""
+    script = ("Get-CimInstance Win32_Process | "
+              "Where-Object { $_.Name -like 'python*' -and $_.CommandLine -like '*robotlogs.py*watch*' } | "
+              "ForEach-Object { taskkill /T /F /PID $_.ProcessId | Out-Null }; "
+              "$link = Join-Path (New-Object -ComObject WScript.Shell).SpecialFolders.Item('Startup') 'Robot logs sync.lnk'; "
+              "if (Test-Path $link) { Remove-Item $link -ErrorAction Stop }")
+    subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True)
 
 
 def shortcut(folder, name, target, arguments):
@@ -361,7 +381,11 @@ def setup(url):
     if find_adb() is None:
         sys.exit("Can't find adb. Open Android Studio > SDK Manager > SDK Tools and install Platform-Tools.")
 
-    if not (REPO / ".git").exists():
+    if os.name == "nt":
+        remove_background_copy()
+    if (REPO / ".git").exists():
+        clear_locks()
+    else:
         # not run(), so git can ask you to sign in
         subprocess.run(["git", "clone", url, str(REPO)], check=True)
     git("lfs", "install", "--local")
@@ -391,11 +415,9 @@ def setup(url):
         if Path(__file__).resolve() != script.resolve():
             shutil.copyfile(__file__, script)
         python = Path(sys.executable).with_name("python.exe")
-        shortcut("Startup", "Robot logs sync", python.with_name("pythonw.exe"), f'"{script}" watch')
         shortcut("Desktop", "Robot logs", python, f'"{script}"')
-        subprocess.Popen([str(python.with_name("pythonw.exe")), str(script), "watch"])
-        print("Running in the background now, and every time you log in.")
-    print(f"Done. Logs will show up in {LOGS} and on GitHub.")
+        print('Done. Open "Robot logs" on your desktop to start, and close its window to stop. '
+              "Nothing runs in the background.")
 
 
 if __name__ == "__main__":
@@ -403,9 +425,7 @@ if __name__ == "__main__":
         setup(sys.argv[2])
     elif not (REPO / ".git").exists():
         sys.exit("Not set up on this computer yet: python robotlogs.py setup <repo url>")
-    elif sys.argv[1:] == ["watch"]:
-        watch()
     elif len(sys.argv) == 1:
-        notes()
+        window()
     else:
         sys.exit(__doc__)

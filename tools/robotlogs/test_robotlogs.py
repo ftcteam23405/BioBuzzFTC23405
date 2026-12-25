@@ -69,7 +69,7 @@ class RobotLogsTest(unittest.TestCase):
         """Switches to another computer, setting it up the first time."""
         rl.REPO = self.dir / name
         rl.LOGS, rl.INFO = rl.REPO / "logs", rl.REPO / "info"
-        rl.STATUS, rl.PULLED = rl.REPO / ".git" / "status.txt", rl.REPO / ".git" / "pulled.json"
+        rl.PULLED = rl.REPO / ".git" / "pulled.json"
         if not rl.REPO.exists():
             windows = os.name
             os.name = "posix" if windows == "nt" else windows  # no shortcuts or background process from a test
@@ -128,6 +128,18 @@ class RobotLogsTest(unittest.TestCase):
         self.assertEqual(len(rl.all_logs()), 2)
         self.assertEqual((rl.LOGS / "2026-12-25_10-00-00_Teleop_BLUE.wpilog").read_bytes(), log_bytes())
         self.assertIn("new turret P \\| 2nd try", self.on_github("README.md"))
+
+    def test_closed_in_the_middle_of_an_upload(self):
+        self.computer("a")
+        self.robot["2026-12-24_15-00-00_Auto_RED.wpilog"] = (log_bytes(), 60)
+        rl.pull("adb")
+        for lock in ("index.lock", "refs/remotes/origin/main.lock"):
+            (rl.REPO / ".git" / lock).touch()
+        with self.assertRaises(RuntimeError):
+            rl.upload()
+        rl.clear_locks()
+        rl.upload()
+        self.assertIn("Auto_RED", self.on_github("README.md"))
 
     def test_deleted_log_stays_deleted(self):
         self.computer("a")
