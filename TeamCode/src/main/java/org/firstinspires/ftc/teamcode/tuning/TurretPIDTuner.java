@@ -16,7 +16,7 @@ import java.util.Locale;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 
 // Steps the turret between two positions (motor encoder ticks) and scores each step. Gains live under Turret in
-// Panels/Dashboard and apply next loop. Graph Target and Position. ~2.02 ticks per turret deg (725.5 per turn).
+// Panels/Dashboard and apply next loop. Graph Target and Position. ~0.74 ticks per turret deg (265.6 per turn).
 // a = start/stop stepping   b = motor off   x = hold targetA   y = hold targetB
 // init: back = resync from the abs encoder (point the shooter forward first)
 //
@@ -26,19 +26,19 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 // 1. Set kS, kV to 0 and kD to 0.001 (NOT 0, the turret is heavy and with no kD every kP overshoots ~25 deg
 //    and the gear slop makes it oscillate). Raise kP until it reaches the target fast with a little overshoot.
 // 2. Raise kD until the overshoot is gone. Too much kD makes it buzz near the target.
-// 3. Set stepSize to 8 (~4 deg). Raise kS until small steps just reach the target. Too much and it hunts.
-//    Go back to stepSize 91 and repeat 1-3 once, the gains affect each other.
+// 3. Set stepSize to 3 (~4 deg). Raise kS until small steps just reach the target. Too much and it hunts.
+//    Go back to stepSize 33 and repeat 1-3 once, the gains affect each other.
 // kV is tuned in TurretTrackingTester (spin with y), the tuner never moves the target so it does nothing here.
-// 4. Set stepSize to 242 (~120 deg) and check it doesn't slam. Steps over wrapError (~90 deg) use wrapPower,
+// 4. Set stepSize to 88 (~120 deg) and check it doesn't slam. Steps over wrapError (~90 deg) use wrapPower,
 //    not maxPower, so lower wrapPower if it does.
-// Goal: SETTLE < 0.3 s on a 91 tick (45 deg) step, OVERSHOOT < ~4 ticks, STEADY ERROR inside tolerance.
+// Goal: SETTLE < 0.3 s on a 33 tick (45 deg) step, OVERSHOOT < ~4 ticks, STEADY ERROR inside tolerance.
 // Copy the final gains into Turret.java.
 @Configurable
 @Config
 @TeleOp
 public class TurretPIDTuner extends OpMode {
-    public static double center = -362;    // ticks, middle of the 0 to -360 deg range so both steps are reachable
-    public static double stepSize = 91;    // ticks, ~45 deg
+    public static double center = 0;       // ticks, forward, middle of the -180 to +180 deg range so both steps are reachable
+    public static double stepSize = 33;    // ticks, ~45 deg
     public static double holdTime = 1.5;  // s
 
     private Turret turret;
