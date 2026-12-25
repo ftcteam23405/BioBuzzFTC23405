@@ -15,7 +15,8 @@ public final class PoseMath {
     }
 
     // {x meters, y meters, heading radians} for AdvantageScope. takes a pose the way the rest of the code uses it
-    // (inches, blue in red's coordinates) and turns blue's back around, so it's on its real side of the field
+    // (inches, blue in red's coordinates) and turns blue's back around, so it's on its real side of the field.
+    // AdvantageScope's 2026-2027 field has 0, 0 in the middle, x toward the audience and y toward the blue alliance
     public static double[] onField(Pose pose, Alliance alliance) {
         double x = pose.x(), y = pose.y(), heading = pose.heading();
         if (alliance == Alliance.BLUE) {
@@ -23,7 +24,8 @@ public final class PoseMath {
             y = 2 * FIELD_CENTER - y;
             heading += Math.PI;
         }
-        return new double[] {x * METERS_PER_INCH, y * METERS_PER_INCH, heading};
+        return new double[] {(FIELD_CENTER - y) * METERS_PER_INCH, (x - FIELD_CENTER) * METERS_PER_INCH,
+                heading + Math.PI / 2};
     }
 
     // the point forward / left inches from a pose, same heading
