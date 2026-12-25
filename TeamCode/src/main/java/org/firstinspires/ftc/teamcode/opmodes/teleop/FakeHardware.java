@@ -34,6 +34,7 @@ public class FakeHardware {
         int n = 0;
         for (LynxModule hub : real.getAll(LynxModule.class)) map.put("hub" + n++, hub);
         for (VoltageSensor sensor : real.getAll(VoltageSensor.class)) map.put("voltage" + n++, sensor);
+        for (VoltageSensor sensor : real.voltageSensor) map.voltageSensor.put("voltage" + n++, sensor);
 
         for (String name : new String[]{"fl", "fr", "bl", "br", "intake", "transfer", "turret"})
             map.put(name, fake(DcMotorEx.class, new FakeMotor(500)));
