@@ -68,7 +68,11 @@ dependencies {
     implementation 'dev.frozenmilk.sinister:Sloth:0.3.2'
     // Sloth's build of FTC Dashboard. The regular one does not work under Sloth.
     implementation 'com.acmerobotics.slothboard:dashboard:0.3.2+0.6.0'
-    implementation 'com.bylazar:fullpanels:1.0.20'
+    // FTC Dashboard 0.6.0 already forwards the Limelight ports (5800, 5801, 5805, 5807).
+    // Panels opens the same ports, and the app crashes at startup if both do.
+    implementation('com.bylazar:fullpanels:1.0.20') {
+        exclude group: 'com.bylazar', module: 'limelightproxy'
+    }
     implementation 'com.pedropathing.ivy:pedro:1.1.1'
     implementation 'com.pedropathing:revhub:3.0.2'
     implementation 'com.pedropathing:tuning:1.0.3'
