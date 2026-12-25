@@ -17,8 +17,8 @@ import org.firstinspires.ftc.teamcode.commandbase.util.GoalAngleFilter;
 import java.util.function.LongSupplier;
 
 // every position, target, limit and PID number in here is in MOTOR ENCODER TICKS from forward
-// (0 = shooter facing forward, positive = left / ccw from above). 145.1 * 5 = 725.5 ticks per turret turn,
-// ~2.02 ticks per deg. degrees only show up in the aiming math and get turned into ticks with degreesToTicks()
+// (0 = shooter facing forward, positive = left / ccw from above). 145.1 * 97 / 53 = 265.6 ticks per turret turn,
+// ~0.74 ticks per deg. degrees only show up in the aiming math and get turned into ticks with degreesToTicks()
 //
 // the analog absolute encoder is ONLY used to find where the turret is when the code starts (resync()).
 // after that everything runs off the motor's own encoder, which the hub keeps counting between opmodes,
@@ -36,16 +36,16 @@ public class Turret {
     public static double minVoltage = 0, maxVoltage = 3.2; // lowest / highest voltage it reads over one of its turns
     public static boolean encoderReversed = false;
     public static double encoderOffset = 231.3;    // abs encoder reading (0-360 deg) when the shooter faces forward
-    public static double encoderGearRatio = 5; // abs encoder turns per turret turn (5 on the 5:1 input, 1 on the turret)
+    public static double encoderGearRatio = gearRatio; // abs encoder turns per turret turn (same as the motor, 1 = on the turret)
 
     // -180 to +180 deg (half a turret turn each way). when the goal goes behind the robot the turret holds at
     // +/-180 until the goal is wrapBuffer past it, then swings a full turn to the other side
-    public static double minTicks = -362.75, maxTicks = 362.75;
-    public static double wrapBuffer = 10; // ticks (~5 deg) the goal can go past a limit before the turret wraps
+    public static double minTicks = -132.8, maxTicks = 132.8;
+    public static double wrapBuffer = 3.7; // ticks (~5 deg) the goal can go past a limit before the turret wraps
     // deg, top of the window the abs encoder is trusted in at startup (see getAbsoluteAngle()). the window is
-    // 360 / encoderGearRatio wide (72 deg at 5:1), so by default -67 to +5 deg: start with the shooter forward
-    // or turned up to 67 deg right
-    public static double resyncWindowTop = 5;
+    // 360 / encoderGearRatio wide (~197 deg at 97/53), so by default -98 to +98 deg: start with the shooter
+    // forward or turned up to 98 deg either way
+    public static double resyncWindowTop = 98;
 
 
     public static double kP = 0.007;
@@ -54,13 +54,13 @@ public class Turret {
     public static double kV = 0.0003;      // power per tick/s of target motion, ~1 / turret top speed
     public static double maxPower = 0.8;
     public static double wrapPower = 1;    // max power while error > wrapError, so wrapping around is fast
-    public static double wrapError = 181;  // ~90 deg
-    public static double tolerance = 2;    // ~1 deg
+    public static double wrapError = 66;   // ~90 deg
+    public static double tolerance = 0.74; // ~1 deg
 
     // aiming
     public static double pivotForward = -1.5, pivotLeft = 0;
     public static double cameraYawOffset = 0; // deg
-    public static double maxCorrectionSpeed = 121; // ticks/s (~60 deg/s), limelight ignored above this
+    public static double maxCorrectionSpeed = 44; // ticks/s (~60 deg/s), limelight ignored above this
 
     static LongSupplier clock = System::nanoTime;
 
@@ -152,8 +152,8 @@ public class Turret {
     }
 
     // turret deg from forward according to the abs encoder alone. it repeats every 360 / encoderGearRatio deg
-    // (72 at 5:1), so it's put in the one repeat that ends at resyncWindowTop: -67 to +5 deg by default.
-    // a reading of +20 is taken as -52. only right inside that window
+    // (~197 at 97/53), so it's put in the one repeat that ends at resyncWindowTop: -98 to +98 deg by default.
+    // only right inside that window
     public double getAbsoluteAngle() {
         double angle = GoalAngleFilter.wrap(encoderDegrees - encoderOffset) / encoderGearRatio;
         double period = 360 / encoderGearRatio, top = absoluteWindowTop();
@@ -174,7 +174,7 @@ public class Turret {
     }
 
     // sets the motor encoder zero from the abs encoder, assuming the turret is in getAbsoluteAngle()'s window
-    // (forward to 67 deg clockwise at 5:1 by default). anywhere outside it reads 72 deg off
+    // (-98 to +98 deg at 97/53 by default). anywhere outside it reads ~197 deg off
     public void resync() {
         readAbsolute();
         zeroTicks = rawMotorTicks() - direction() * degreesToTicks(getAbsoluteAngle());
