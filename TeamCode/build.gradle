@@ -1,16 +1,3 @@
-buildscript {
-    repositories {
-        mavenCentral()
-        google()
-        maven {
-            url = "https://repo.dairy.foundation/releases"
-        }
-    }
-    dependencies {
-        classpath "dev.frozenmilk:Load:0.3.2"
-    }
-}
-
 apply plugin: 'com.android.application'
 
 //
@@ -28,9 +15,6 @@ apply plugin: 'com.android.application'
 // Include common definitions from above.
 apply from: '../build.common.gradle'
 apply from: '../build.dependencies.gradle'
-
-// Sloth hot reload: adds the deploySloth and removeSlothRemote tasks
-apply plugin: 'dev.frozenmilk.sinister.sloth.load'
 
 android {
     namespace = 'org.firstinspires.ftc.teamcode'
@@ -55,19 +39,12 @@ repositories {
     }
 }
 
-// Keep other libraries from pulling the regular dashboard back in next to slothboard.
-configurations.configureEach {
-    exclude group: 'com.acmerobotics.dashboard'
-}
-
 dependencies {
     implementation project(':FtcRobotController')
 
     implementation 'org.ftclib.ftclib:core:2.1.1'
     implementation 'org.ftclib.ftclib:vision:2.1.0'
-    implementation 'dev.frozenmilk.sinister:Sloth:0.3.2'
-    // Sloth's build of FTC Dashboard. The regular one does not work under Sloth.
-    implementation 'com.acmerobotics.slothboard:dashboard:0.3.2+0.6.0'
+    implementation "com.acmerobotics.dashboard:dashboard:0.4.16"
     implementation 'com.bylazar:fullpanels:1.0.20'
     implementation 'com.pedropathing.ivy:pedro:1.1.1'
     implementation 'com.pedropathing:revhub:3.0.2'
