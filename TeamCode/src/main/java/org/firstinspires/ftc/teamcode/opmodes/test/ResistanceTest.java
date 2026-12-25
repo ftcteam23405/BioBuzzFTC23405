@@ -52,7 +52,8 @@ import java.util.Locale;
 @TeleOp(name = "Resistance Test")
 public class ResistanceTest extends LinearOpMode {
 
-    // only used to turn amps into torque, change it if a motor gets swapped for another kind. numbers are the 12 V datasheet ones: torque per amp = stall torque / (stall amps - no load amps)
+    // only used to turn amps into torque, change it if a motor gets swapped for another kind. numbers are the 12 V
+    // datasheet ones: torque per amp = stall torque / (stall amps - no load amps)
     public enum MotorModel {
         UNKNOWN(0, 0),
         GOBILDA_YELLOW_JACKET(0.1442 / (9.2 - 0.25), 0.25), // every ratio is the same motor inside
@@ -80,6 +81,7 @@ public class ResistanceTest extends LinearOpMode {
     public static double jamSeconds = 0.4;
 
     private static final String TAG = "ResistanceTest";
+    private static final double MIN_AMPS = 0.1; // even a bare motor draws more, so less = no power is getting to it
     private static final double TICKS_PER_MOTOR_REV = 28; // both motor models above, before the gearbox
     private static final File HISTORY = new File(AppUtil.FIRST_FOLDER, "resistance-history.csv");
     private static final String HISTORY_HEADER =
@@ -99,7 +101,7 @@ public class ResistanceTest extends LinearOpMode {
     // everything for one motor. NaN = couldn't be measured
     private static class Result {
         final String name;
-        boolean encoder = false, jammed = false, lowBattery = false;
+        boolean encoder = false, jammed = false, notRunning = false, lowBattery = false;
         double amps = Double.NaN;       // at topVolts, average of the repeats
         double ampsSpread = Double.NaN; // biggest repeat - smallest. a change smaller than this means nothing
         double ticksPerSecond = Double.NaN, coastSeconds = Double.NaN, coastShape = Double.NaN;
@@ -226,6 +228,9 @@ public class ResistanceTest extends LinearOpMode {
 
         log.bool(path + "Jammed", result.jammed);
         if (result.jammed || amps.isEmpty()) return result;
+        result.notRunning = mean(amps) < MIN_AMPS;
+        log.bool(path + "NotRunning", result.notRunning);
+        if (result.notRunning) return result;
 
         result.amps = mean(amps);
         result.ampsSpread = Collections.max(amps) - Collections.min(amps);
@@ -355,6 +360,10 @@ public class ResistanceTest extends LinearOpMode {
             joinedTelemetry.addLine("JAMMED: drew over " + jamAmps + " A, so it was stopped. Check for a ball or a bind");
             return;
         }
+        if (r.notRunning) {
+            joinedTelemetry.addLine("NOT RUNNING: it drew no current. Check its power cable and port");
+            return;
+        }
 
         joinedTelemetry.addLine(String.format(Locale.US, "Drag: %.2f A (repeats within %.2f A)", r.amps, r.ampsSpread));
         joinedTelemetry.addLine(compare(history, column, "%.2f A", r.ampsSpread));
@@ -398,16 +407,17 @@ public class ResistanceTest extends LinearOpMode {
         return String.format(Locale.US, format, before) + " (" + percent + ")";
     }
 
-    // every run so far, 20 ms apart, so it graphs as a line in AdvantageScope with nothing else to open
+    // every run so far, 20 ms apart, so it graphs as a line in AdvantageScope with nothing else to open.
+    // NaN = not measured, it has to be logged or that run would show the value of the one before
     private void logHistory(List<double[]> history) {
         for (int i = 0; i < history.size(); i++) {
             double[] run = history.get(i);
             log.number("ResistanceHistory/Run", i + 1);
-            logIfMeasured("ResistanceHistory/TopVolts", run[0]);
-            logIfMeasured("ResistanceHistory/IntakeAmps", run[1]);
-            logIfMeasured("ResistanceHistory/IntakeCoastSeconds", run[2]);
-            logIfMeasured("ResistanceHistory/TransferAmps", run[3]);
-            logIfMeasured("ResistanceHistory/TransferCoastSeconds", run[4]);
+            log.number("ResistanceHistory/TopVolts", run[0]);
+            log.number("ResistanceHistory/IntakeAmps", run[1]);
+            log.number("ResistanceHistory/IntakeCoastSeconds", run[2]);
+            log.number("ResistanceHistory/TransferAmps", run[3]);
+            log.number("ResistanceHistory/TransferCoastSeconds", run[4]);
             sleep(20);
         }
     }
