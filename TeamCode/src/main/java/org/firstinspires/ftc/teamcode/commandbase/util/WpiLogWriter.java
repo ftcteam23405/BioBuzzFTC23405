@@ -6,6 +6,7 @@ import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -21,6 +22,13 @@ public class WpiLogWriter {
     private static final int FLUSH_MS = 250;           // most data lost if the robot loses power
     private static final int MAX_BUFFER = 4 * 1024 * 1024; // stop buffering past this if the disk is stuck
     private static final int HEADER_BYTES = 17;        // biggest record header
+
+    // gets a copy of everything written to the file, on the background thread
+    public interface Listener {
+        int periodMs(); // how often it wants data. the file is written at least every FLUSH_MS either way
+
+        void onWrite(byte[] bytes, int length); // whole records only. the array is reused, don't keep it
+    }
 
     private static class Entry {
         final int id;
@@ -44,6 +52,7 @@ public class WpiLogWriter {
     private ByteBuffer filling = newBuffer(64 * 1024);
     private ByteBuffer spare = newBuffer(64 * 1024);
     private boolean closed = false;
+    private Listener listener = null;
 
     public WpiLogWriter(OutputStream out) {
         this.out = out;
@@ -61,6 +70,11 @@ public class WpiLogWriter {
         thread.start();
     }
 
+    // set it right after making the writer, it misses anything already written to the file
+    public synchronized void setListener(Listener listener) {
+        this.listener = listener;
+    }
+
     public synchronized void number(String name, double value) {
         Entry e = entry(name, "double");
         long bits = Double.doubleToLongBits(value);
@@ -68,6 +82,13 @@ public class WpiLogWriter {
         e.a = bits;
         e.written = true;
         record(e.id, 8).putDouble(value);
+    }
+
+    public synchronized void numbers(String name, double... values) {
+        Entry e = entry(name, "double[]");
+        if (e == null) return;
+        ByteBuffer buf = record(e.id, 8 * values.length);
+        for (double v : values) buf.putDouble(v);
     }
 
     public synchronized void bool(String name, boolean value) {
@@ -101,6 +122,19 @@ public class WpiLogWriter {
         e.c = c;
         e.written = true;
         record(e.id, 24).putDouble(xMeters).putDouble(yMeters).putDouble(radians);
+    }
+
+    // same, but the value can be missing (null), which shows nothing on the field. an array of 0 or 1 poses, because
+    // a plain pose stays at its last value
+    public synchronized void poseIfAny(String name, double[] metersAndRadians) {
+        Entry e = entry(name, "struct:Pose2d[]");
+        String text = Arrays.toString(metersAndRadians);
+        if (e == null || (e.written && text.equals(e.text))) return;
+        e.text = text;
+        e.written = true;
+        ByteBuffer buf = record(e.id, metersAndRadians == null ? 0 : 24);
+        if (metersAndRadians == null) return;
+        for (double v : metersAndRadians) buf.putDouble(v);
     }
 
     // writes everything left and closes the file. safe to call twice
@@ -163,14 +197,17 @@ public class WpiLogWriter {
             boolean last = false;
             while (!last) {
                 ByteBuffer full;
+                Listener listening;
                 synchronized (this) {
-                    if (!closed) wait(FLUSH_MS);
+                    if (!closed) wait(listener == null ? FLUSH_MS : Math.min(FLUSH_MS, listener.periodMs()));
                     last = closed;
                     full = filling;
                     filling = spare;
+                    listening = listener;
                 }
                 out.write(full.array(), 0, full.position());
                 out.flush();
+                if (listening != null) listening.onWrite(full.array(), full.position());
                 ((Buffer) full).clear();
                 synchronized (this) {
                     spare = full;
