@@ -4,11 +4,13 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import cv2
 import numpy as np
 
-from phone import Phone, PhoneError, pick_phone
+from phone import Phone, PhoneError, adb_env, pick_phone
 
 HUB = "192.168.43.1:5555 device product:ControlHub model:Control_Hub_v1_0"
 HUB_USB = "DQ12345 device usb:1-2 product:ControlHub model:Control_Hub_v1_0"
@@ -133,6 +135,13 @@ class WirelessAdb:
 
 
 class PairingTest(unittest.TestCase):
+    def test_own_server_only_when_adb_cannot_find_phones(self):
+        for text, port in ((b"ERROR: mdns daemon unavailable", "5038"), (b"mdns daemon version [adb discovery]", None)):
+            adb_env.cache_clear()
+            with mock.patch("phone.subprocess.run", return_value=SimpleNamespace(stdout=text)):
+                self.assertEqual((adb_env("adb") or {}).get("ANDROID_ADB_SERVER_PORT"), port)
+        adb_env.cache_clear()
+
     def test_scan_then_connect_by_itself(self):
         adb = WirelessAdb()
         p = Phone(adb)

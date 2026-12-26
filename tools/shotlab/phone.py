@@ -2,6 +2,7 @@
 
 Other apps often can't use 240 fps on Samsung phones, so this presses record in the real camera app and copies the video.
 """
+import functools
 import os
 import re
 import secrets
@@ -38,12 +39,33 @@ def find_adb():
     return shutil.which("adb")
 
 
+@functools.lru_cache(maxsize=None)
+def adb_env(adb):
+    """Older adb (34 and before) can't find phones on the WiFi unless its server was started with a setting, and Android
+    Studio usually has one running without it. Then Shot Lab gets its own server, so Android Studio's is left alone."""
+    own = {**os.environ, "ANDROID_ADB_SERVER_PORT": "5038", "ADB_MDNS_OPENSCREEN": "1"}
+    try:
+        start_server(adb, None)
+        out = subprocess.run([adb, "mdns", "check"], capture_output=True, timeout=20).stdout
+        if b"unavailable" not in out:
+            return None
+        start_server(adb, own)
+        return own
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def start_server(adb, env):
+    # no pipes: the server keeps running and could hold them open, which would look like adb hanging
+    subprocess.run([adb, "start-server"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, env=env)
+
+
 def run_adb(args, timeout=10):
     adb = find_adb()
     if not adb:
         raise PhoneError("Couldn't find adb. It comes with Android Studio.")
     try:
-        r = subprocess.run([adb, *args], capture_output=True, timeout=timeout)
+        r = subprocess.run([adb, *args], capture_output=True, timeout=timeout, env=adb_env(adb))
     except (OSError, subprocess.TimeoutExpired):
         raise PhoneError("The phone stopped answering. Check that it's still on this WiFi.")
     if r.returncode:

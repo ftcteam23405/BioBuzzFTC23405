@@ -39,7 +39,8 @@ Every time:
 4. Press Stop on the driver station. The video copies over by itself, and the flywheel numbers get added after that.
 
 Keep clips short. The video goes over the same WiFi as the driver station, so don't drive while it copies.
-A USB cable works too, with USB debugging turned on. It's faster.
+A USB cable works too, with USB debugging turned on. It's faster. If it isn't found, update Platform-Tools in
+Android Studio's SDK Manager.
 
 ## Reading it
 - **± %** is the shot-to-shot spread in exit speed (one standard deviation). Lower is better.
