@@ -9,6 +9,7 @@ import json
 import queue
 import re
 import socket
+import subprocess
 import threading
 import time
 import traceback
@@ -21,7 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 
-from analyze import Settings, ShotError, analyze, read_log, to_csv
+from analyze import Settings, ShotError, analyze, frame_count, read_log, to_csv
 from phone import Phone, PhoneError
 
 HERE = Path(__file__).parent
@@ -110,8 +111,34 @@ def worker():
             job.update(status="error", error="Something broke. The details are in the terminal on the computer.")
 
 
+def make_playable(job):
+    """Phones film in HEVC, which some browsers can't play. This makes an H.264 copy just for watching."""
+    source = Path(job["path"])
+    copy, part = source.with_name("play.mp4"), source.with_name("part.mp4")
+    try:
+        import imageio_ffmpeg  # only needed here, so Shot Lab still runs without it
+        total = max(frame_count(source), 1)
+        run = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-y", "-i", str(source), "-an",
+                                "-vf", "scale='min(1280,iw)':-2", "-c:v", "libx264", "-preset", "superfast",
+                                "-crf", "23", "-pix_fmt", "yuv420p", "-g", "15", "-movflags", "+faststart",
+                                "-progress", "pipe:1", str(part)],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+        for line in run.stdout:
+            if line.startswith("frame="):
+                job["copy_progress"] = min(int(line[6:]) / total, 1)
+        if run.wait():
+            raise OSError("ffmpeg failed")
+        part.replace(copy)
+        job["copy"] = "ready"
+    except ImportError:
+        job["copy"] = "missing"
+    except (OSError, ValueError, ShotError):
+        traceback.print_exc()
+        job["copy"] = "failed"
+
+
 def queue_job(job):
-    job.update(status="waiting", progress=0)
+    job.update(status="waiting", progress=0, video=True)
     work.put(job["id"])
 
 
@@ -149,6 +176,42 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_video(self, file):
+        """Browsers ask for a video in pieces, and can't skip around in it without that."""
+        size = file.stat().st_size
+        start, end = 0, size - 1
+        asked = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        if asked and any(asked.groups()):
+            if asked[1]:
+                start, end = int(asked[1]), min(int(asked[2] or end), end)
+            else:
+                start = max(size - int(asked[2]), 0)
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+        left = end - start + 1
+        try:
+            with open(file, "rb") as f:
+                f.seek(start)
+                while left:
+                    chunk = f.read(min(1 << 18, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except OSError:
+            pass  # the browser hangs up whenever it has enough
+
     def at_computer(self):
         """The phone's camera is only for whoever sits at this computer, not everyone on the WiFi."""
         return self.client_address[0] == "127.0.0.1"
@@ -174,6 +237,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(qr(self.server.phone_url), "image/png")
         if path == "/pair.png" and self.at_computer():
             return self.reply(qr(phone.pair_code()), "image/png")
+        m = re.fullmatch(r"/result/(\d+)/(video|play)\.mp4", path)
+        if m and m[1] in jobs and jobs[m[1]].get("video"):
+            file = Path(jobs[m[1]]["path"]).with_name(m[2] + ".mp4")
+            if file.exists():
+                return self.send_video(file)
         m = re.fullmatch(r"/result/(\d+)/(paths\.jpg|shots\.csv)", path)
         if m and m[1] in jobs:
             file = Path(jobs[m[1]]["path"]).parent / m[2]
@@ -194,6 +262,17 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(size)
         if url.path in ("/api/camera", "/api/record", "/api/finish", "/api/pair"):
             return self.use_phone(url.path, body)
+        if url.path == "/api/playable":
+            job = jobs.get(body.decode(errors="replace"))
+            if not job or not job.get("video"):
+                return self.reply({"error": "not found"}, code=404)
+            with lock:
+                begin = job.get("copy") in (None, "failed", "missing")
+                if begin:
+                    job.update(copy="making", copy_progress=0)
+            if begin:
+                threading.Thread(target=make_playable, args=(job,), daemon=True).start()
+            return self.reply({"ok": True})
         try:
             if url.path == "/api/log":
                 text = body.decode()

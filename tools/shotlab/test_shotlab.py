@@ -2,12 +2,16 @@
 import json
 import math
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+import shotlab
 from analyze import G, Settings, Track, analyze, find_dips, landing, measure, read_log, sync
 
 PX = 14          # px per inch
@@ -151,6 +155,65 @@ class HandheldTest(unittest.TestCase):
         for shot, true in zip(result["shots"], SPEEDS):
             self.assertAlmostEqual(shot["speed"] / true, 1, delta=0.03)
             self.assertAlmostEqual(shot["angle"], ANGLE, delta=1.5)
+
+
+class BounceTest(unittest.TestCase):
+    @staticmethod
+    def ball(first_frame, x, y, vx, vy, frames):
+        """A 42 px ball at 240 fps played back at 30. x, y in inches, y up."""
+        around = [(21 * math.cos(a), 21 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 40, endpoint=False)]
+        t = Track("yellow", diam=42)
+        for i in range(frames):
+            s = i / 240
+            c = (100 + (x + vx * s) * 15, 900 - (y + vy * s - G / 2 * s * s) * 15)
+            t.frames.append(first_frame + i)
+            t.pts.append(c)
+            t.hulls.append(np.array(around) + c)
+        return t
+
+    def count(self, *tracks):
+        shots, info = measure(list(tracks), np.arange(600) / 30, Settings(yellow_in=2.8))
+        self.assertEqual(info["fps"], 240)
+        return len(shots), info["bounces"]
+
+    def test_bounce_is_not_a_shot(self):
+        shot = self.ball(0, 0, 20, 68, 186, 250)                 # lands about 71 in away
+        self.assertEqual(self.count(shot), (1, 0))
+        self.assertEqual(self.count(shot, self.ball(262, 74, 2, 25, 82, 90)), (1, 1))
+
+    def test_quick_second_shot_still_counts(self):
+        shot = self.ball(0, 0, 20, 68, 186, 250)
+        self.assertEqual(self.count(shot, self.ball(262, 0, 20, 68, 186, 200)), (2, 0))
+        self.assertEqual(self.count(shot, self.ball(120, 0, 20, 68, 186, 200)), (2, 0))
+
+
+class VideoTest(unittest.TestCase):
+    def test_browser_can_skip_around_in_a_video(self):
+        video = bytes(range(256)) * 10
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "video.mp4"
+            file.write_bytes(video)
+            shotlab.jobs["1"] = dict(id="1", path=str(file), video=True)
+            server = shotlab.ThreadingHTTPServer(("127.0.0.1", 0), shotlab.Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(shotlab.jobs.clear)
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+
+            def get(asked=None):
+                r = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/result/1/video.mp4",
+                                           headers={"Range": asked} if asked else {})
+                with urllib.request.urlopen(r, timeout=5) as answer:
+                    return answer.status, answer.read()
+
+            self.assertEqual(get(), (200, video))
+            self.assertEqual(get("bytes=100-199"), (206, video[100:200]))
+            self.assertEqual(get("bytes=2000-"), (206, video[2000:]))
+            self.assertEqual(get("bytes=-50"), (206, video[-50:]))
+            with self.assertRaises(urllib.error.HTTPError) as past_the_end:
+                get("bytes=99999-")
+            self.assertEqual(past_the_end.exception.code, 416)
+            past_the_end.exception.close()
 
 
 class RealThrowsTest(unittest.TestCase):

@@ -35,6 +35,9 @@ label.field input, label.field select { display: block; width: 130px; font: inhe
   padding: 8px; border-radius: 8px } .pair > div { flex: 1; min-width: 260px } ol { padding-left: 20px; margin: 8px 0 }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
 label.wide input { width: 260px }
+.player video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; display: block; margin: 12px 0 8px }
+.player .row { gap: 8px; margin-bottom: 8px } .player select { font: inherit; font-size: 14px; padding: 7px; border: 1px solid var(--line);
+  border-radius: 8px; background: transparent; color: inherit }
 .error { color: light-dark(#b3261e, #ff8a80) }
 @media (max-width: 600px), (pointer: coarse) { .send img, .desktop { display: none } }
 </style>
@@ -106,6 +109,7 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 const num = (v, d) => v == null ? '–' : v.toFixed(d)
 const ft = v => v == null ? null : v / 12
 let filled = false, last = ''
+const cards = {}  // job id -> what it was drawn from, and the card
 
 async function post(url, body) {
   const r = await fetch(url, { method: 'POST', body }).catch(() => null)
@@ -136,12 +140,63 @@ function table(head, rows) {
   box.append(t); return box
 }
 
+// one player per video, kept while its card is redrawn so it doesn't jump back to the start
+const players = {}
+function player(job) {
+  const p = players[job.id] ??= makePlayer(job.id)
+  p.update(job); return p.box
+}
+function makePlayer(id) {
+  const box = el('div', null, 'player'), v = el('video'), note = el('p', null, 'soft'), row = el('div', null, 'row'), speed = el('select')
+  const original = `/result/${id}/video.mp4`, copy = `/result/${id}/play.mp4`
+  let fileFps = 30, realFps = 0, chips = '', needCopy = false
+  v.controls = v.playsInline = true; v.preload = 'metadata'; v.src = original
+  note.setAttribute('role', 'status'); speed.setAttribute('aria-label', 'Playback speed')
+  const setSpeed = () => { v.playbackRate = v.defaultPlaybackRate = Math.min(16, Math.max(.0625, (realFps ? realFps / fileFps : 1) * speed.value)) }
+  const button = (text, label, go) => { const b = el('button', text, 'button plain'); b.setAttribute('aria-label', label); b.onclick = go; return b }
+  const step = n => () => { v.pause(); v.currentTime = Math.max(0, v.currentTime + n / fileFps) }
+  const cantPlay = () => {
+    if (needCopy || v.src.endsWith('play.mp4')) { note.textContent = "This browser can't play this video."; return }
+    needCopy = true; note.textContent = "This browser can't play the phone's video, so Shot Lab is making a copy it can."
+    post('/api/playable', id)
+  }
+  v.onerror = () => { if (v.error.code >= 3) cantPlay() }
+  v.onloadedmetadata = () => { if (!v.videoWidth) cantPlay(); else note.textContent = '' }  // sound but no picture
+  speed.onchange = setSpeed
+  const jumps = el('span', null, 'row'); jumps.style.margin = 0
+  row.append(button('◀ Frame', 'Back one frame', step(-1)), button('Frame ▶', 'Forward one frame', step(1)), speed, jumps)
+  box.append(v, note, row)
+  function speeds(options, pick) {
+    speed.replaceChildren(...options.map(([value, text]) => { const o = el('option', text); o.value = value; return o }))
+    speed.value = pick; setSpeed()
+  }
+  speeds([[1, 'As filmed'], [.5, 'Half as fast'], [.25, 'Quarter as fast']], 1)
+  return { box, video: v, update(job) {
+    const info = job.result?.info
+    if (info && info.fps != realFps) {
+      realFps = info.fps; fileFps = info.file_fps
+      speeds([[1, 'Real speed'], [1 / 2, '1/2 speed'], [1 / 4, '1/4 speed'], [1 / 8, '1/8 speed'], [1 / 16, '1/16 speed']], 1 / 8)
+    }
+    const shots = job.result?.shots ?? [], now = JSON.stringify(shots.map(s => s.video_t))
+    if (now != chips) {
+      chips = now
+      jumps.replaceChildren(...shots.map(s => button('Shot ' + s.n, 'Play shot ' + s.n,
+        () => { v.currentTime = Math.max(0, s.video_t * realFps / fileFps - 2 / fileFps); v.play().catch(() => {}) })))
+    }
+    if (!needCopy) return
+    if (job.copy == 'making') note.textContent = `This browser can't play the phone's video, so Shot Lab is making a copy it can. ${Math.round(100 * job.copy_progress)}%`
+    if (job.copy == 'ready' && !v.src.endsWith('play.mp4')) v.src = copy
+    if (job.copy == 'missing') note.textContent = "This browser can't play the phone's video. Run pip install -r requirements.txt and restart Shot Lab, or open the page in Chrome."
+    if (job.copy == 'failed') note.textContent = "This browser can't play the phone's video, and making a copy didn't work. Try Chrome."
+  } }
+}
+
 function show(job) {
   const card = el('div', null, 'card'); card.append(el('h2', job.name))
-  if (job.status == 'error') { card.append(el('p', job.error, 'error')); return card }
+  if (job.status == 'error') { card.append(el('p', job.error, 'error')); if (job.video) card.append(player(job)); return card }
   if (job.status != 'done') {
     card.append(el('p', { uploading: 'Receiving video…', copying: 'Copying the video from the phone…', waiting: 'Waiting…', working: 'Finding shots…' }[job.status], 'soft'))
-    const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying') card.append(p); return card
+    const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying') card.append(p); if (job.video) card.append(player(job)); return card
   }
   const r = job.result
   if (r.groups.length == 1 && r.groups[0].speed_sd != null) {
@@ -151,6 +206,7 @@ function show(job) {
   }
   card.append(el('p', r.sync))
   if (r.notes.length) { const ul = el('ul'); r.notes.forEach(n => ul.append(el('li', n))); card.append(ul) }
+  card.append(player(job))
   card.append(table(['Flywheel target', 'Hood', 'Shots', 'Exit ft/s', '± ft/s', '± %', 'Angle°', '± °', 'Landing ± in', 'Noise ft/s'],
     r.groups.map(g => [g.target ?? 'Not matched', num(g.hood, 3), g.shots, num(ft(g.speed), 2), num(ft(g.speed_sd), 2), num(g.speed_pct, 1),
       num(g.angle, 1), num(g.angle_sd, 2), num(g.land_sd, 1), num(ft(g.noise), 2)])))
@@ -213,7 +269,21 @@ async function refresh() {
     : s.log.source ? 'Using a log file' : 'No robot log yet. It is fetched by itself when a video arrives.'
   if (!filled) { for (const [k, v] of Object.entries(s.settings)) $('settings').elements[k].value = v; filled = true }
   const now = JSON.stringify(s.jobs)
-  if (now != last) { last = now; $('jobs').replaceChildren(...s.jobs.map(show)) }
+  if (now == last) return
+  last = now
+  // only redraw the cards that changed
+  s.jobs.forEach((job, i) => {
+    const text = JSON.stringify(job), old = cards[job.id]
+    if (old?.text != text) {
+      const playing = players[job.id] && !players[job.id].video.paused, open = old?.node.querySelector('details')?.open
+      const node = show(job)
+      if (open && node.querySelector('details')) node.querySelector('details').open = true
+      if (old) old.node.replaceWith(node)
+      cards[job.id] = { text, node }
+      if (playing) players[job.id].video.play().catch(() => {})
+    }
+    if ($('jobs').children[i] != cards[job.id].node) $('jobs').insertBefore(cards[job.id].node, $('jobs').children[i] ?? null)
+  })
 }
 refresh(); setInterval(refresh, 1000)
 </script>

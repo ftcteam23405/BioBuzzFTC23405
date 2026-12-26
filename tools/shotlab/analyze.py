@@ -333,6 +333,25 @@ def free_flight(track, times):
     return s, e
 
 
+def is_bounce(first, second, times, inch):
+    """True if the second flight is the first ball coming back up off the floor, not a new shot."""
+    (a, s1, e1), (b, s2, e2) = first, second
+    if a.color != b.color:
+        return False
+    i, j = max(s1, e1 - 40), min(e2, s2 + 40)
+    ta, tb = times[a.frames[i:e1]], times[b.frames[s2:j]]
+    pa, pb = np.array(a.pts[i:e1]), np.array(b.pts[s2:j])
+    cx, cy = poly(ta - ta[-1], pa[:, 0])[0], poly(ta - ta[-1], pa[:, 1])[0]
+    up = -poly(tb - tb[0], pb[:, 1])[0][1]
+    gap = tb[0] - ta[-1]
+    real_gap = gap * math.sqrt(max(2 * cy[0] * inch, 0) / G)  # the video may be slowed down, gravity isn't
+    if not 0 <= real_gap < 0.5 or cy[1] <= 0:
+        return False  # too long ago, or the first ball wasn't on its way down
+    landed_near = abs(pb[0, 0] - pa[-1, 0]) < 1.5 * abs(cx[1]) * gap + 3 * a.diam
+    low = pb[0, 1] > pa[-1, 1] - 3 * a.diam
+    return landed_near and low and up < cy[1] + 2 * cy[0] * gap  # a bounce is never faster than the fall
+
+
 def ball_width(track, s, e):
     """Diameter in px measured across the direction of motion, so motion blur doesn't stretch it."""
     p, widths = np.array(track.pts), []
@@ -371,6 +390,9 @@ def measure(tracks, times, cfg):
     if not flights:
         raise ShotError("No shots found. The ball has to fly across the frame, be yellow or blue, and be well lit.")
     flights.sort(key=lambda f: times[f[0].frames[f[1]]])
+    bounced = [any(is_bounce(f[:3], g[:3], times, sizes[f[0].color] / f[3]) for f in flights[:i])
+               for i, g in enumerate(flights)]
+    flights = [f for f, b in zip(flights, bounced) if not b]
 
     # every shot is in the same plane, so share one scale per color instead of adding noise to each shot
     scale = {c: sizes[c] / np.median([f[3] for f in flights if f[0].color == c])
@@ -404,7 +426,7 @@ def measure(tracks, times, cfg):
             n=len(shots) + 1, color=t.color, video_t=float(real[t.frames[s]]), speed=speed, angle=angle,
             noise=noise, width_px=width, frames=int(e - s), land=landing(speed, angle, cfg.goal_height_in),
             path=[t.pts[i] for i in range(s, e)]))
-    return shots, dict(fps=fps, gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
+    return shots, dict(fps=fps, file_fps=float(stamped), bounces=sum(bounced), gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
 
 
 # ---------------------------------------------------------------- robot log
@@ -562,6 +584,8 @@ def notes(shots, groups, info, cfg):
                    "off. Check the ball size, and that the phone was level and square to the shot.")
     if info["shaky"]:
         out.append("The phone was moving. That was corrected, but a tripod or a stack of books is more accurate.")
+    if info["bounces"]:
+        out.append(f"Left out {info['bounces']} bounce{'s' * (info['bounces'] > 1)} off the floor.")
     if info["fps"] < 120:
         out.append(f"This looks like {info['fps']:.0f} fps video. Use 240 fps slow-mo for better numbers.")
     if any(g["shots"] < 5 for g in groups):
