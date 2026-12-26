@@ -29,7 +29,9 @@ import java.util.Locale;
 @Config
 public class RobotLogger implements OpModeManagerNotifier.Notifications {
     public static boolean enabled = true;
-    public static int maxLogs = 100; // the oldest logs past this are deleted when a new one starts
+    // the oldest logs past either of these are deleted when a new one starts, even if they were never copied
+    public static int maxLogs = 100;
+    public static int maxTotalMb = 2000;
 
     private static final String TAG = "RobotLogger";
     private static final File FOLDER = new File(AppUtil.FIRST_FOLDER, "robotlogs");
@@ -96,8 +98,12 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
         File[] logs = FOLDER.listFiles((dir, name) -> name.endsWith(".wpilog"));
         if (logs == null) return;
         Arrays.sort(logs); // names start with the date, so this is oldest first
-        for (int i = 0; i <= logs.length - Math.max(1, maxLogs); i++) {
-            logs[i].delete();
+        int count = 0;
+        long bytes = 0;
+        for (int i = logs.length - 1; i >= 0; i--) {
+            count++;
+            bytes += logs[i].length();
+            if (count >= Math.max(1, maxLogs) || bytes > maxTotalMb * 1_000_000L) logs[i].delete();
         }
     }
 
