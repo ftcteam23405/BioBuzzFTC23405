@@ -59,6 +59,7 @@ Set the exact ball diameters under Settings. A wrong size shifts every speed by 
   copy it can play.
 - **Bounces** off the floor aren't counted as shots. Neither is anything less than half as fast as the fastest shot,
   which is usually a ball carried by hand.
-- **Videos** are kept in `data/`. Delete that folder any time to free up space.
+- **Videos** are kept in `data/`. Press **Delete** on a video to remove it from the computer. The phone keeps its copy.
+  Videos from before a restart aren't on the page, so delete those from `data/`.
 
 Tests: `python -m unittest`

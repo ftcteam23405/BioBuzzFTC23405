@@ -8,6 +8,7 @@ import http.client
 import json
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -89,9 +90,13 @@ def copy_from_phone(job):
 
 def worker():
     while True:
-        job = jobs[work.get()]
-        try:
+        job_id = work.get()
+        with lock:
+            job = jobs.get(job_id)
+            if not job or job["status"] == "deleting":
+                continue
             job.update(status="working", progress=0, error=None)
+        try:
             fetch_log()
             with lock:
                 text, when, source, cfg = log["text"], log["when"], log["source"], Settings(**asdict(settings))
@@ -139,8 +144,35 @@ def make_playable(job):
 
 
 def queue_job(job):
-    job.update(status="waiting", progress=0, video=True)
+    with lock:
+        if job["status"] == "deleting":
+            return
+        job.update(status="waiting", progress=0, video=True)
     work.put(job["id"])
+
+
+def delete_job(job):
+    """Deletes a video and its results from this computer. The phone keeps its own copy."""
+    with lock:
+        before = job["status"]
+        if before not in ("done", "error", "waiting") or job.get("copy") == "making":
+            raise ShotError("Shot Lab is still working on that video. Try again when it's done.")
+        job["status"] = "deleting"
+    for wait in (0, 0.2, 0.5, 1, 2):  # Windows can't delete a file while the page is still loading it
+        time.sleep(wait)
+        try:
+            # the videos go first, so if one is stuck the results are still there
+            for file in sorted(Path(job["path"]).parent.glob("*"), key=lambda f: f.suffix != ".mp4"):
+                file.unlink()
+            Path(job["path"]).parent.rmdir()
+            break
+        except OSError:
+            continue
+    else:
+        job["status"] = before
+        raise ShotError("That video is open somewhere else. Close it and try again.")
+    with lock:
+        del jobs[job["id"]]
 
 
 def my_ip():
@@ -266,12 +298,20 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(size)
         if url.path in ("/api/camera", "/api/record", "/api/finish", "/api/pair"):
             return self.use_phone(url.path, body)
+        if url.path == "/api/delete":
+            job = jobs.get(body.decode(errors="replace"))
+            if job:  # if it's already gone, that's what was asked for
+                try:
+                    delete_job(job)
+                except ShotError as e:
+                    return self.reply({"error": str(e)}, code=409)
+            return self.reply({"ok": True})
         if url.path == "/api/playable":
             job = jobs.get(body.decode(errors="replace"))
             if not job or not job.get("video"):
                 return self.reply({"error": "not found"}, code=404)
             with lock:
-                begin = job.get("copy") in (None, "failed", "missing")
+                begin = job.get("copy") in (None, "failed", "missing") and job["status"] != "deleting"
                 if begin:
                     job.update(copy="making", copy_progress=0)
             if begin:

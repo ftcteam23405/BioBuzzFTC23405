@@ -8,6 +8,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import imageio_ffmpeg
@@ -167,6 +168,45 @@ class HandheldTest(unittest.TestCase):
                 dx, dy = shake(frame)
                 seen = np.reshape(overlay["moves"][frame], (2, 3)) @ [*point, 1]
                 self.assertLess(math.dist(seen, (200 + x * PX + dx, 545 - y * PX + dy)), 2)
+
+
+class DeleteTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.enterContext(mock.patch.object(shotlab, "DATA", Path(folder.name)))
+        self.addCleanup(shotlab.jobs.clear)
+        self.server = shotlab.ThreadingHTTPServer(("127.0.0.1", 0), shotlab.Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def video(self, status):
+        job = shotlab.new_job("clip.mp4", status)
+        for name in ("video.mp4", "play.mp4", "paths.jpg"):
+            Path(job["path"]).with_name(name).write_bytes(b"x")
+        return job
+
+    def delete(self, job):
+        url = f"http://127.0.0.1:{self.server.server_port}/api/delete"
+        with urllib.request.urlopen(url, job["id"].encode(), timeout=10) as answer:
+            return answer.status
+
+    def test_delete_removes_only_that_video(self):
+        gone, kept = self.video("done"), self.video("done")
+        self.assertEqual(self.delete(gone), 200)
+        self.assertEqual(list(shotlab.jobs), [kept["id"]])
+        self.assertEqual([f.name for f in shotlab.DATA.iterdir()], [kept["id"]])
+        self.assertEqual(self.delete(gone), 200)  # pressing it twice is fine
+
+    def test_a_video_being_measured_is_kept(self):
+        job = self.video("working")
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            self.delete(job)
+        self.assertEqual(refused.exception.code, 409)
+        refused.exception.close()
+        self.assertTrue(Path(job["path"]).exists())
+        self.assertEqual(job["status"], "working")
 
 
 class FrameTimesTest(unittest.TestCase):

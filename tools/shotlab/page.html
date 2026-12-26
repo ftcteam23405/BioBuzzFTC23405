@@ -42,6 +42,7 @@ label.wide input { width: 260px }
 .plain[aria-pressed=true] { border-color: var(--pink); color: var(--pink) }
 .player .row { gap: 8px; margin-bottom: 8px } .player select { font: inherit; font-size: 14px; padding: 7px; border: 1px solid var(--line);
   border-radius: 8px; background: transparent; color: inherit }
+.delete { float: right; margin-left: 12px }
 .error { color: light-dark(#b3261e, #ff8a80) }
 @media (max-width: 600px), (pointer: coarse) { .send img, .desktop { display: none } }
 </style>
@@ -250,11 +251,28 @@ function makePlayer(id) {
   } }
 }
 
+function deleteButton(job) {
+  const b = el('button', 'Delete', 'button plain delete')
+  b.onclick = () => {
+    if (!b.dataset.sure) {
+      b.dataset.sure = 1; b.textContent = 'Delete from this computer?'
+      setTimeout(() => { delete b.dataset.sure; b.textContent = 'Delete' }, 4000); return
+    }
+    b.disabled = true
+    const v = players[job.id]?.video
+    if (v) { v.pause(); v.removeAttribute('src'); v.load() }  // Windows can't delete a file that's playing
+    delete players[job.id]; cards[job.id].text = last = ''    // if it can't be deleted, it's drawn again
+    post('/api/delete', job.id)
+  }
+  return b
+}
+
 function show(job) {
   const card = el('div', null, 'card'); card.append(el('h2', job.name))
+  if (['done', 'error', 'waiting'].includes(job.status) && job.copy != 'making') card.prepend(deleteButton(job))
   if (job.status == 'error') { card.append(el('p', job.error, 'error')); if (job.video) card.append(player(job)); return card }
   if (job.status != 'done') {
-    card.append(el('p', { uploading: 'Receiving video…', copying: 'Copying the video from the phone…', waiting: 'Waiting…', working: 'Finding shots…' }[job.status], 'soft'))
+    card.append(el('p', { uploading: 'Receiving video…', copying: 'Copying the video from the phone…', waiting: 'Waiting…', deleting: 'Deleting…', working: 'Finding shots…' }[job.status], 'soft'))
     const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying') card.append(p); if (job.video) card.append(player(job)); return card
   }
   const r = job.result
@@ -330,6 +348,9 @@ async function refresh() {
   const now = JSON.stringify(s.jobs)
   if (now == last) return
   last = now
+  for (const id in cards) {
+    if (!s.jobs.some(job => job.id == id)) { cards[id].node.remove(); delete cards[id]; delete players[id] }
+  }
   // only redraw the cards that changed
   s.jobs.forEach((job, i) => {
     const text = JSON.stringify(job), old = cards[job.id]
