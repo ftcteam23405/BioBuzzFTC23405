@@ -1,0 +1,728 @@
+"""Slow-mo video of shots + the robot's shot log -> how consistent the shooter is.
+
+The camera must be level and square to the ball's path. Small hand shake is cancelled out, a tripod is better.
+"""
+import csv
+import io
+import math
+import struct
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+
+G = 386.1  # in/s^2
+# holey balls have a lot of drag, which pulls down on the way up and makes gravity look a bit bigger
+EXPECTED_G = G * 1.1
+DRAG = 0.0013  # 1/in, slowdown = DRAG * speed^2. estimate for a 2.8 in holey ball
+REAL_FPS = [30, 60, 120, 240, 480, 960]
+FIT_SECONDS = 0.2  # only fit the start of the flight, drag bends the path after that (0.4% error at 0.2 s)
+MAX_SIDE = 1280
+SHORT_FLIGHT = 0.12  # seconds. less than this is too little of the path to trust the speed
+MIN_BALL_PX = 10
+CLOCKS_AGREE = 30  # s, how far apart the phone's, computer's and robot's idea of when the shots were can be
+EDGE = 5  # px. balls this close to the edge are probably cut off
+
+# HSV ranges (hue is 0-180 in opencv)
+COLORS = {
+    "yellow": ((17, 80, 80), (40, 255, 255)),
+    "blue": ((98, 90, 50), (130, 255, 255)),
+}
+
+
+class ShotError(Exception):
+    """Something the person can fix. The message is shown on the page."""
+
+
+@dataclass
+class Settings:
+    yellow_in: float = 2.8      # ball diameters, inches
+    blue_in: float = 3.0
+    goal_height_in: float = 35  # goal opening above the shooter's exit
+    real_fps: float = 0         # 0 = work it out from gravity
+
+
+@dataclass
+class Track:
+    color: str
+    frames: list = field(default_factory=list)
+    pts: list = field(default_factory=list)    # (x, y) px
+    hulls: list = field(default_factory=list)
+    diam: float = 0
+    vel: tuple = None
+    missed: int = 0
+
+
+# ---------------------------------------------------------------- video
+
+def open_video(path):
+    cap = cv2.VideoCapture(str(path))
+    if not cap.isOpened():
+        raise ShotError("Couldn't open that video. Send the original file from the phone's gallery.")
+    return cap
+
+
+def frame_count(path):
+    cap = open_video(path)
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    cap.release()
+    return n
+
+
+def shrink(frame):
+    s = MAX_SIDE / max(frame.shape[:2])
+    return frame if s >= 1 else cv2.resize(frame, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+
+
+class Steady:
+    """Follows the still parts of the scene to undo hand shake. Everything is lined up with the first frame."""
+
+    def __init__(self, frame):
+        self.ref = self.small(frame)
+        self.pts = cv2.goodFeaturesToTrack(self.ref, 300, 0.01, 8)
+        self.move = np.eye(2, 3)  # first frame -> this frame
+        self.lost = 0
+
+    @staticmethod
+    def small(frame):
+        return cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+
+    def update(self, frame):
+        if self.pts is None or len(self.pts) < 12:
+            return self.move  # nothing to hold on to, trust the tripod
+        half = self.move.copy()
+        half[:, 2] /= 2
+        guess = cv2.transform(self.pts, half).astype(np.float32)
+        now, ok, _ = cv2.calcOpticalFlowPyrLK(self.ref, self.small(frame), self.pts, guess, winSize=(15, 15),
+                                              maxLevel=2, flags=cv2.OPTFLOW_USE_INITIAL_FLOW)
+        ok = ok.ravel() > 0
+        found, used = (None, None)
+        if ok.sum() >= 12:
+            found, used = cv2.estimateAffinePartial2D(self.pts[ok], now[ok], ransacReprojThreshold=1.0)
+        # people and balls move too, so only believe it if a good part of the scene agrees
+        if found is None or used.sum() < max(12, 0.25 * len(self.pts)):
+            self.lost += 1
+        else:
+            found[:, 2] *= 2
+            self.move = found
+        return self.move
+
+
+def background(path):
+    """Median of frames across the clip = the scene without the flying balls.
+
+    Returns it with how the camera moved in every frame (None if it was still).
+    """
+    cap = open_video(path)
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    picks = set(np.linspace(0, max(n - 1, 0), 25).astype(int).tolist())
+    frames, moves, steady = [], [], None
+    while True:
+        ok, f = cap.read()
+        if not ok:
+            break
+        f = shrink(f)
+        steady = steady or Steady(f)
+        moves.append(steady.update(f).copy())
+        if len(moves) - 1 in picks:
+            frames.append(f)
+    cap.release()
+    if len(moves) < 10:
+        raise ShotError("That video is too short or couldn't be read.")
+    shake = max(np.abs(m[:, 2]).max() for m in moves)
+    if steady.lost > 0.3 * len(moves):
+        # couldn't follow the scene. that's fine if it never moved, like a plain wall from a tripod
+        still = np.median(np.stack(frames), axis=0).astype(np.uint8)
+        if np.median([(cv2.absdiff(f, still).max(axis=2) > 40).mean() for f in frames]) > 0.05:
+            raise ShotError("The camera moved too much. Prop the phone up so it can't shift, then film again.")
+        shake = 0
+    if shake < 0.7:
+        moves = None
+    else:
+        where = sorted(p for p in picks if p < len(moves))
+        frames = [level(f, moves[p]) for f, p in zip(frames, where)]
+    return np.median(np.stack(frames), axis=0).astype(np.uint8), moves
+
+
+def level(frame, move):
+    """Shift a frame back so it lines up with the first one."""
+    return cv2.warpAffine(frame, move, (frame.shape[1], frame.shape[0]), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+
+
+def sharpen(contour, diff):
+    """Move the ball's edge to where the picture is halfway to the background.
+
+    Video stores color at half resolution, so the color mask bleeds past the real edge and the ball looks
+    too big, which would make every speed read low.
+    """
+    x, y, w, h = cv2.boundingRect(contour)
+    inside = np.zeros((h, w), np.uint8)
+    cv2.drawContours(inside, [contour - [x, y]], -1, 255, -1)
+    patch = diff[y:y + h, x:x + w]
+    level = np.percentile(patch[inside > 0], 70) / 2
+    if level < 10:  # ball looks like what's behind it, color is all there is
+        return contour
+    pts = cv2.findNonZero(((patch > level) & (inside > 0)).astype(np.uint8))
+    return contour if pts is None else pts + [x, y]
+
+
+def find_balls(frame, bg, move=None):
+    diff = cv2.absdiff(frame, bg)
+    # the strongest of the 3 channels. yellow on a white wall is just as bright, but its blue is way off
+    diff = cv2.max(cv2.max(diff[..., 0], diff[..., 1]), diff[..., 2])
+    moving = cv2.threshold(diff, 30, 255, cv2.THRESH_BINARY)[1]
+    if cv2.countNonZero(moving) < 30:
+        return []
+    h, w = moving.shape
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    found = []
+    for color, (lo, hi) in COLORS.items():
+        mask = cv2.bitwise_and(cv2.inRange(hsv, lo, hi), moving)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+        for c in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]:
+            hull = cv2.convexHull(sharpen(c, diff))
+            area = cv2.contourArea(hull)
+            if area < MIN_BALL_PX ** 2 * 0.7 or cv2.contourArea(c) < 0.6 * area or area < 0.3 * cv2.contourArea(c):
+                continue
+            edge = hull if move is None else cv2.transform(hull.astype(np.float64), move).astype(np.float32)
+            x, y, bw, bh = cv2.boundingRect(edge)
+            if x <= EDGE or y <= EDGE or x + bw >= w - EDGE or y + bh >= h - EDGE:
+                continue  # cut off by the edge, its center would be wrong
+            (_, (a, b), _) = cv2.minAreaRect(hull)
+            if max(a, b) > 2.5 * max(min(a, b), 1):
+                continue
+            m = cv2.moments(hull)
+            found.append((color, m["m10"] / m["m00"], m["m01"] / m["m00"], min(a, b) + 1,
+                          hull.reshape(-1, 2).astype(float)))
+    return found
+
+
+def track_balls(path, bg, moves, total, progress):
+    cap = open_video(path)
+    active, done, times = [], [], []
+    i = 0
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        times.append(cap.get(cv2.CAP_PROP_POS_MSEC) / 1000)  # only right after the read, before it's the last frame's
+        frame, move = shrink(frame), None
+        if moves:
+            move = moves[min(i, len(moves) - 1)]
+            frame = level(frame, move)
+        balls = find_balls(frame, bg, move)
+
+        pairs = []
+        for ti, t in enumerate(active):
+            gap = i - t.frames[-1]
+            px, py = t.pts[-1]
+            if t.vel:
+                px, py = px + t.vel[0] * gap, py + t.vel[1] * gap
+                gate = 0.6 * t.diam + 0.4 * math.hypot(*t.vel) * gap
+            else:
+                gate = 3 * t.diam
+            for bi, b in enumerate(balls):
+                d = math.hypot(b[1] - px, b[2] - py)
+                if b[0] == t.color and d < gate and 0.5 < b[3] / t.diam < 2:
+                    pairs.append((d, ti, bi))
+        used_t, used_b = set(), set()
+        for d, ti, bi in sorted(pairs):
+            if ti in used_t or bi in used_b:
+                continue
+            used_t.add(ti)
+            used_b.add(bi)
+            t, b = active[ti], balls[bi]
+            gap = i - t.frames[-1]
+            t.vel = ((b[1] - t.pts[-1][0]) / gap, (b[2] - t.pts[-1][1]) / gap)
+            t.frames.append(i)
+            t.pts.append((b[1], b[2]))
+            t.hulls.append(b[4])
+            t.diam = 0.8 * t.diam + 0.2 * b[3]
+            t.missed = 0
+        keep = []
+        for ti, t in enumerate(active):
+            if ti not in used_t:
+                t.missed += 1
+            (keep if t.missed <= 3 else done).append(t)
+        for bi, b in enumerate(balls):
+            if bi not in used_b:
+                keep.append(Track(b[0], [i], [(b[1], b[2])], [b[4]], b[3]))
+        active = keep
+        i += 1
+        if i % 50 == 0:
+            progress(min(0.95, i / max(total, 1)))
+    cap.release()
+
+    times = np.array(times)
+    if len(times) < 2 or np.any(np.diff(times) <= 0):  # no usable timestamps, assume even spacing
+        times = np.arange(len(times)) / 30.0
+    return done + active, times
+
+
+# ---------------------------------------------------------------- physics
+
+def poly(t, v):
+    """Quadratic fit. Returns coefficients (a, b, c), rms residual, covariance."""
+    A = np.column_stack([t * t, t, np.ones_like(t)])
+    c, *_ = np.linalg.lstsq(A, v, rcond=None)
+    res = v - A @ c
+    var = (res @ res) / max(len(t) - 3, 1)
+    return c, math.sqrt(np.mean(res ** 2)), var * np.linalg.pinv(A.T @ A)
+
+
+def free_flight(track, times, stop=None):
+    """The part of the track (before index stop) where the ball is flying free, as indexes (start, end).
+    None if it isn't a shot.
+
+    Finds a piece that is clearly a parabola, then grows it both ways until the ball stops following it. Going
+    backwards that is the hand or shooter letting go, going forwards it's the ball hitting something.
+    """
+    n = len(track.pts) if stop is None else stop
+    if n < 8 or track.diam < MIN_BALL_PX:
+        return None
+    p, t = np.array(track.pts[:n]), times[track.frames[:n]]
+    limit = max(0.05 * track.diam, 0.7)
+
+    def fit(s, e):
+        tt = t[s:e] - t[s]
+        cx, rx, _ = poly(tt, p[s:e, 0])
+        cy, ry, _ = poly(tt, p[s:e, 1])
+        return cx, cy, math.hypot(rx, ry)
+
+    def travelled(s, e):
+        return np.hypot(*(p[s:e] - p[s]).T).max()
+
+    def misses(s, e, i):
+        cx, cy, _ = fit(s, e)
+        at = t[i] - t[s]
+        return math.hypot(np.polyval(cx, at) - p[i, 0], np.polyval(cy, at) - p[i, 1])
+
+    # a ball waiting in a hand can be in the track for ages, so only look where it's moving at speed
+    size = min(max(8, n // 8), 24)
+    fast = [travelled(s, s + size) / (t[s + size - 1] - t[s]) for s in range(n - size + 1)]
+    best = None
+    for s in np.flatnonzero(np.array(fast) > 0.4 * max(fast)):
+        s = int(s)
+        cx, cy, off = fit(s, s + size)
+        if off < limit and cy[0] > 0 and travelled(s, s + size) > 0.5 * track.diam:
+            if best is None or off < best[0]:
+                best = (off, s)
+    if best is None:
+        return None
+
+    s, e = best[1], best[1] + size
+    # up to 2 bad frames in a row are noise, a 3rd means the flight ended there
+    for step in (1, -1):
+        bad = 0
+        while bad < 3:
+            i = e + bad if step == 1 else s - 1 - bad
+            if not 0 <= i < n:
+                break
+            near = (max(s, e - 40), e) if step == 1 else (s, min(e, s + 40))
+            if misses(*near, i) > 0.12 * track.diam:
+                bad += 1
+                continue
+            if step == 1:
+                e = i + 1
+            else:
+                s = i
+            bad = 0
+    cx, cy, off = fit(s, e)
+    path = travelled(s, e)
+    # a phone tilted up 20 degrees sees a long flight up to 0.9% of its length away from a plain parabola
+    if cy[1] >= 0 or cy[0] <= 0 or off > max(2 * limit, 0.01 * path) or path < 3 * track.diam:
+        return None  # not going up, not falling, or didn't go anywhere
+    return s, e
+
+
+def fell_first(track, s, e, times):
+    """True if the ball was falling right before this flight, so the flight is a bounce and not a shot."""
+    p, t = np.array(track.pts), times[track.frames]
+    j = min(e, s + 40)
+    out = poly(t[s:j] - t[s], p[s:j, 1])[0]
+    best = None
+    for end in range(s + 1, s - 6, -1):  # the frames where it touches the floor fit neither flight
+        i = end - 12
+        if i < 0:
+            break
+        tt = t[i:end] - t[end - 1]
+        cy, off, _ = poly(tt, p[i:end, 1])
+        off = math.hypot(off, poly(tt, p[i:end, 0])[1])
+        if best is None or off < best[0]:
+            best = (off, cy)
+    if best is None or best[0] > max(0.05 * track.diam, 0.7):
+        return False
+    down, up = best[1][1], -out[1]
+    # a hand swinging back before a throw also goes down first, but the throw is faster than the swing
+    return best[1][0] > 0 and down > up
+
+
+def is_bounce(first, second, times, inch):
+    """True if the second flight is the first ball coming back up off the floor, not a new shot."""
+    (a, s1, e1), (b, s2, e2) = first, second
+    if a.color != b.color:
+        return False
+    i, j = max(s1, e1 - 40), min(e2, s2 + 40)
+    ta, tb = times[a.frames[i:e1]], times[b.frames[s2:j]]
+    pa, pb = np.array(a.pts[i:e1]), np.array(b.pts[s2:j])
+    cx, cy = poly(ta - ta[-1], pa[:, 0])[0], poly(ta - ta[-1], pa[:, 1])[0]
+    up = -poly(tb - tb[0], pb[:, 1])[0][1]
+    gap = tb[0] - ta[-1]
+    real_gap = gap * math.sqrt(max(2 * cy[0] * inch, 0) / G)  # the video may be slowed down, gravity isn't
+    if not 0 <= real_gap < 0.5 or cy[1] <= 0:
+        return False  # too long ago, or the first ball wasn't on its way down
+    landed_near = abs(pb[0, 0] - pa[-1, 0]) < 1.5 * abs(cx[1]) * gap + 3 * a.diam
+    low = pb[0, 1] > pa[-1, 1] - 3 * a.diam
+    return landed_near and low and up < cy[1] + 2 * cy[0] * gap  # a bounce is never faster than the fall
+
+
+def start_speed(track, s, e, times):
+    """How fast the ball sets off, in px per second of the video."""
+    e = min(e, s + 40)
+    t, p = times[track.frames[s:e]], np.array(track.pts[s:e])
+    return math.hypot(*(poly(t - t[0], p[:, k])[0][1] for k in (0, 1)))
+
+
+def ball_width(track, s, e):
+    """Diameter in px measured across the direction of motion, so motion blur doesn't stretch it."""
+    p, widths = np.array(track.pts), []
+    for i in range(s, e):
+        d = p[min(i + 1, e - 1)] - p[max(i - 1, s)]
+        size = math.hypot(*d)
+        if size < 1e-6:
+            continue
+        across = track.hulls[i] @ np.array([-d[1], d[0]]) / size
+        # should be + 1 to count both edge pixels, but the half resolution color adds about 1 px back
+        widths.append(across.max() - across.min())
+    # a bright window behind the ball eats into its edge, so lean towards the bigger readings
+    return float(np.percentile(widths, 75))
+
+
+def landing(speed, angle_deg, height):
+    """How far out the ball comes back down through this height, inches. None if it never gets that high."""
+    vx, vy = speed * math.cos(math.radians(angle_deg)), speed * math.sin(math.radians(angle_deg))
+    x, y, dt = 0.0, 0.0, 0.001
+    while vy > 0 or y > height:
+        v = math.hypot(vx, vy)
+        vx, vy = vx - DRAG * v * vx * dt, vy - (G + DRAG * v * vy) * dt
+        if vy <= 0 and y < height:
+            return None
+        x, y = x + vx * dt, y + vy * dt
+    return x
+
+
+def measure(tracks, times, cfg):
+    sizes = {"yellow": cfg.yellow_in, "blue": cfg.blue_in}
+    flights = []
+    bounces = []
+    for t in tracks:
+        seg = free_flight(t, times)
+        while seg and fell_first(t, *seg, times):
+            bounces.append((t, *seg, ball_width(t, *seg)))
+            seg = free_flight(t, times, stop=seg[0])  # the shot itself may be earlier in the same track
+        if seg:
+            flights.append((t, *seg, ball_width(t, *seg)))
+    if not flights:
+        raise ShotError("No shots found. The ball has to fly across the frame, be yellow or blue, and be well lit.")
+    flights.sort(key=lambda f: times[f[0].frames[f[1]]])
+    bounced = [any(is_bounce(f[:3], g[:3], times, sizes[f[0].color] / f[3]) for f in flights[:i])
+               for i, g in enumerate(flights)]
+    bounces += [f for f, b in zip(flights, bounced) if b]
+    flights = [f for f, b in zip(flights, bounced) if not b]
+
+    # a ball carried in the hand can look like a slow shot
+    speeds = [start_speed(*f[:3], times) * sizes[f[0].color] / f[3] for f in flights]
+    slow = sum(v < max(speeds) / 2 for v in speeds)
+    flights = [f for f, v in zip(flights, speeds) if v >= max(speeds) / 2]
+
+    # every shot is in the same plane, so share one scale per color instead of adding noise to each shot
+    scale = {c: sizes[c] / np.median([f[3] for f in flights if f[0].color == c])
+             for c in {f[0].color for f in flights}}
+
+    # slow-mo files are often stamped with playback time. gravity tells us how much they were slowed down
+    stamped = 1 / np.median(np.diff(times))
+    # a bounce shows gravity just as well as a shot, and a long flight shows it much better than a short one
+    longest = max(e - s for _, s, e, _ in flights + bounces)
+    g_seen = []
+    for t, s, e, _ in flights + bounces:
+        if e - s < longest / 2 or t.color not in scale:
+            continue
+        tt = times[t.frames[s:e]]
+        c, _, _ = poly(tt - tt[0], np.array(t.pts)[s:e, 1])
+        g_seen.append(2 * c[0] * scale[t.color])
+    g_seen = float(np.median(g_seen))
+    guess = stamped * math.sqrt(EXPECTED_G / g_seen)
+    fps = cfg.real_fps or min(REAL_FPS, key=lambda f: abs(math.log(f / guess)))
+    real = times * stamped / fps
+
+    shots, g_all = [], []
+    for t, s, e, width in flights:
+        tt = real[t.frames[s:e]] - real[t.frames[s]]
+        m = max(8, int(np.sum(tt <= FIT_SECONDS)))
+        xy = np.array(t.pts)[s:s + m] * scale[t.color]
+        cx, _, covx = poly(tt[:m], xy[:, 0])
+        cy, _, covy = poly(tt[:m], xy[:, 1])
+        vx, vy = abs(cx[1]), -cy[1]
+        speed = math.hypot(vx, vy)
+        noise = math.sqrt((vx / speed) ** 2 * covx[1, 1] + (vy / speed) ** 2 * covy[1, 1])
+        angle = math.degrees(math.atan2(vy, vx))
+        g_all.append(2 * cy[0])
+        shots.append(dict(
+            n=len(shots) + 1, color=t.color, video_t=float(real[t.frames[s]]), speed=speed, angle=angle,
+            noise=noise, width_px=width, frames=int(e - s), land=landing(speed, angle, cfg.goal_height_in),
+            path=[t.pts[i] for i in range(s, e)], path_frames=t.frames[s:e]))
+    return shots, dict(fps=fps, file_fps=float(stamped), bounces=len(bounces), slow=slow,
+                       gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
+
+
+# ---------------------------------------------------------------- robot log
+
+def read_log(text):
+    meta, rows = {}, []
+    for line in text.splitlines():
+        if line.startswith("#"):
+            k, _, v = line[1:].strip().partition("=")
+            meta[k] = float(v)
+        elif line.strip():
+            rows.append(line)
+    try:
+        table = list(csv.DictReader(io.StringIO("\n".join(rows))))
+        log = {k: np.array([float(r[k]) for r in table]) for k in
+               ("t", "target", "velocity", "battery", "hood", "distance", "shooting")}
+    except (KeyError, TypeError, ValueError):
+        raise ShotError("That isn't a shot log from the robot.")
+    if len(log["t"]) < 10:
+        raise ShotError("The robot's shot log is empty. Run teleop, shoot, then press Stop.")
+    return log, meta
+
+
+def find_dips(log):
+    """Each ball steals speed from the flywheel. Returns the times when the velocity starts dropping."""
+    t, v, target, shooting = log["t"], log["velocity"], log["target"], log["shooting"]
+    dips, armed, top, top_i, low = [], True, -1.0, 0, 0.0
+    for i in range(len(t)):
+        if i and (t[i] - t[i - 1] > 0.5 or target[i] < target[i - 1] - 30):
+            armed, top = True, -1.0  # shooter was off or told to slow down, not a ball
+        need = max(25, 0.02 * target[i])
+        if armed:
+            if v[i] >= top - 0.4 * need:  # close to the top still counts, the ball comes where it falls off
+                top, top_i = max(top, v[i]), i
+            elif top - v[i] > need and top > 0.6 * target[i]:
+                if np.any(shooting[(t > t[i] - 0.4) & (t <= t[i])]):
+                    before = (t > t[top_i] - 0.15) & (t <= t[top_i])
+                    dips.append(dict(t=float(t[top_i]), velocity=float(v[before].mean()),
+                                     target=float(target[top_i]), hood=float(log["hood"][top_i]),
+                                     battery=float(log["battery"][top_i]),
+                                     distance=float(log["distance"][top_i])))
+                armed, low = False, v[i]
+        else:
+            low = min(low, v[i])
+            if v[i] > low + need / 2:
+                armed, top, top_i = True, v[i], i
+    return dips
+
+
+def video_clock(path):
+    """When the phone stamped the clip (unix seconds), None if it didn't."""
+    with open(path, "rb") as f:
+        size = f.seek(0, 2)
+        for start in (0, max(0, size - 8_000_000)):
+            f.seek(start)
+            chunk = f.read(8_000_000)
+            i = chunk.find(b"mvhd")
+            if i < 0 or len(chunk) < i + 16:
+                continue
+            made = struct.unpack(">Q" if chunk[i + 4] else ">I",
+                                 chunk[i + 8:i + (16 if chunk[i + 4] else 12)])[0]
+            return made - 2082844800 if made > 3_000_000_000 else None  # mp4 counts from 1904
+    return None
+
+
+def sync(shots, dips, clock_offset=None, tol=0.12):
+    """Slide the video along the log until the shots line up with the flywheel dips.
+
+    clock_offset: rough guess from the phone and hub clocks. Breaks ties and rules out other runs.
+    Returns (matches as {shot index: dip index}, message). No matches if it isn't sure.
+    """
+    if not dips:
+        return {}, "The robot log has no shots in it."
+    tv, tl = np.array([s["video_t"] for s in shots]), np.array([d["t"] for d in dips])
+
+    def match(offset):
+        pairs = {}
+        for i, x in enumerate(tv + offset):
+            j = int(np.argmin(abs(tl - x)))
+            if abs(tl[j] - x) < tol and j not in pairs.values():
+                pairs[i] = j
+        return pairs
+
+    options = []
+    for offset in (tl[:, None] - tv[None, :]).ravel():
+        pairs = match(offset)
+        offset = float(np.mean([tl[j] - tv[i] for i, j in pairs.items()]))  # center it, then match again
+        pairs = match(offset)
+        if pairs:
+            err = float(np.sqrt(np.mean([(tl[j] - tv[i] - offset) ** 2 for i, j in pairs.items()])))
+            options.append((len(pairs), err, offset, pairs))
+    if not options:
+        return {}, "Couldn't line the video up with the robot log."
+    most = max(o[0] for o in options)
+    if most < 0.6 * len(shots):
+        return {}, "The shots in the video don't match this robot log. It's probably from a different run."
+
+    # keep one of each distinct alignment that is about as good as the best
+    best_err = min(o[1] for o in options if o[0] == most)
+    ties = []
+    for o in sorted((o for o in options if o[0] == most and o[1] < best_err * 2 + 0.02), key=lambda o: o[1]):
+        if all(abs(o[2] - k[2]) > 0.15 for k in ties):
+            ties.append(o)
+    # a few shots can fit a run they aren't from by luck, like the last one, which the robot hands out until Stop
+    if clock_offset is None:
+        sure = most >= max(4, 0.8 * len(shots))
+    else:
+        ties = [o for o in ties if abs(o[2] - clock_offset) < CLOCKS_AGREE]
+        sure = most >= 3
+        if not ties:
+            return {}, ("The robot log is from a different time than the video. If you haven't pressed Stop yet, do "
+                        "that. If you have, check that the phone's and computer's clocks are right.")
+    if len(ties) == 1 and sure:
+        return ties[0][3], f"Matched {most} of {len(shots)} shots to the robot log."
+    if clock_offset is not None:
+        ties.sort(key=lambda o: abs(o[2] - clock_offset))
+        gaps = [abs(o[2] - clock_offset) for o in ties]
+        if gaps[0] < 4 and (len(gaps) == 1 or gaps[1] - gaps[0] > 3):
+            return ties[0][3], f"Matched {most} of {len(shots)} shots to the robot log using the clocks."
+    return {}, ("Couldn't tell which robot shots these are, so flywheel data is left out. "
+                "Film at least 3 shots with uneven gaps between them.")
+
+
+# ---------------------------------------------------------------- result
+
+def spread(values):
+    return float(np.std(values, ddof=1)) if len(values) >= 2 else None
+
+
+def summarize(shots):
+    """One row per flywheel target + hood position (or one row for everything if there's no robot data)."""
+    groups = {}
+    for s in shots:
+        r = s.get("robot")
+        groups.setdefault((round(r["target"]), round(r["hood"], 3)) if r else None, []).append(s)
+    out = []
+    for key, g in sorted(groups.items(), key=lambda kv: kv[0] or (1e9, 0)):
+        speed, angle = [s["speed"] for s in g], [s["angle"] for s in g]
+        land = [s["land"] for s in g if s["land"] is not None]
+        sd = spread(speed)
+        out.append(dict(
+            target=key[0] if key else None, hood=key[1] if key else None, shots=len(g),
+            speed=float(np.mean(speed)), speed_sd=sd, speed_pct=100 * sd / np.mean(speed) if sd is not None else None,
+            angle=float(np.mean(angle)), angle_sd=spread(angle),
+            land_sd=spread(land) if len(land) == len(g) else None,
+            noise=float(np.sqrt(np.mean([s["noise"] ** 2 for s in g])))))
+    return out
+
+
+def notes(shots, groups, info, cfg):
+    out = []
+    off = info["gravity"] / EXPECTED_G
+    if not 0.87 < off < 1.15:
+        out.append(f"Gravity came out {info['gravity']:.0f} in/s² instead of about {EXPECTED_G:.0f}, so speeds are "
+                   "off. Check the ball size, and that the phone was level and square to the shot.")
+    if info["shaky"]:
+        out.append("The phone was moving. That was corrected, but a tripod or a stack of books is more accurate.")
+    short = [str(s["n"]) for s in shots if s["frames"] / info["fps"] < SHORT_FLIGHT]
+    if short:
+        out.append(f"Shot{'s' * (len(short) > 1)} {', '.join(short)} left the picture too soon to measure well. "
+                   "Move the phone back or aim it higher.")
+    if info["bounces"]:
+        out.append(f"Left out {info['bounces']} bounce{'s' * (info['bounces'] > 1)} off the floor.")
+    if info["slow"]:
+        out.append(f"Left out {info['slow']} slow movement{'s' * (info['slow'] > 1)}, less than half as fast as the "
+                   "fastest shot. That's usually a ball carried by hand.")
+    if info["fps"] < 120:
+        out.append(f"This looks like {info['fps']:.0f} fps video. Use 240 fps slow-mo for better numbers.")
+    if any(g["shots"] < 5 for g in groups):
+        out.append("Some settings have fewer than 5 shots, so their spread is a rough guess.")
+    if any(g["speed_sd"] is not None and g["noise"] > 0.7 * g["speed_sd"] for g in groups):
+        out.append("The measurement noise is about as big as the spread for some settings. "
+                   "The shooter may be better than it looks here.")
+    paired = [s for s in shots if s.get("robot")]
+    if len(paired) >= 6:
+        fly, spd = np.array([s["robot"]["velocity"] for s in paired]), np.array([s["speed"] for s in paired])
+        same = len({round(s["robot"]["target"]) for s in paired}) == 1
+        if same and fly.std() > 0 and spd.std() > 0:
+            r = float(np.corrcoef(fly, spd)[0, 1])
+            if r > 0.7:
+                out.append("Faster flywheel shots left faster, so uneven flywheel speed explains much of the "
+                           "spread. Wait longer between shots or raise kP.")
+            elif r < 0.4:
+                out.append("Exit speed doesn't follow flywheel speed here, so look at compression, ball wear or "
+                           "feeding before tuning the PID.")
+    if any(s["land"] is None for s in shots):
+        out.append(f"Some shots wouldn't reach {cfg.goal_height_in:.0f} in up, so they have no landing estimate.")
+    return out
+
+
+def draw(bg, shots):
+    img = cv2.addWeighted(bg, 0.6, np.zeros_like(bg), 0.4, 0)
+    for s in shots:
+        color = tuple(int(c) for c in cv2.cvtColor(
+            np.uint8([[[(s["n"] * 47) % 180, 170, 255]]]), cv2.COLOR_HSV2BGR)[0, 0])
+        pts = np.array(s["path"]).round().astype(int)
+        cv2.polylines(img, [pts], False, color, 2, cv2.LINE_AA)
+        for p in pts[::3]:
+            cv2.circle(img, tuple(map(int, p)), 3, color, -1, cv2.LINE_AA)
+        cv2.putText(img, str(s["n"]), tuple(map(int, pts[-1] + [6, -6])), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2,
+                    cv2.LINE_AA)
+    return img
+
+
+def make_overlay(shots, times, moves, size):
+    """What the page needs to draw the paths over the video. The paths are lined up with the first frame, and
+    "moves" says where that is in every other frame. None if the phone was still."""
+    return dict(width=size[0], height=size[1], times=[round(float(t), 4) for t in times],
+                moves=moves and [[round(float(v), 5) for v in m.ravel()] for m in moves],
+                shots=[dict(n=s["n"], frames=[int(f) for f in s["path_frames"]],
+                            path=[[round(float(v), 1) for v in p] for p in s["path"]]) for s in shots])
+
+
+def analyze(video, log_text=None, cfg=None, now=None, progress=lambda p: None):
+    """now: this computer's clock (unix s) when the log was fetched."""
+    cfg = cfg or Settings()
+    bg, moves = background(video)
+    tracks, times = track_balls(video, bg, moves, frame_count(video), progress)
+    shots, info = measure(tracks, times, cfg)
+    info["shaky"] = moves is not None
+
+    message = "No robot log, so this is video only."
+    if log_text:
+        try:
+            log, meta = read_log(log_text)
+            clock, guess = video_clock(video), None
+            if clock and now and "hub_now_ms" in meta and "start_ms" in meta:
+                log_start = now - (meta["hub_now_ms"] - meta["start_ms"]) / 1000
+                guess = clock - info["duration"] - log_start  # android stamps the end of the clip
+            dips = find_dips(log)
+            matches, message = sync(shots, dips, guess)
+            for i, j in matches.items():
+                shots[i]["robot"] = dips[j]
+        except ShotError as e:
+            message = str(e)
+
+    groups = summarize(shots)
+    return dict(shots=shots, groups=groups, info=info, sync=message, notes=notes(shots, groups, info, cfg),
+                image=draw(bg, shots), overlay=make_overlay(shots, times, moves, bg.shape[1::-1]))
+
+
+def to_csv(result):
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["shot", "color", "video_s", "exit_ft_s", "angle_deg", "noise_ft_s", "target", "flywheel", "hood",
+                "battery_v", "goal_distance_in"])
+    for s in result["shots"]:
+        r = s.get("robot") or {}
+        w.writerow([s["n"], s["color"], f"{s['video_t']:.3f}", f"{s['speed'] / 12:.3f}", f"{s['angle']:.2f}",
+                    f"{s['noise'] / 12:.3f}"] +
+                   [r.get(k, "") for k in ("target", "velocity", "hood", "battery", "distance")])
+    return out.getvalue()

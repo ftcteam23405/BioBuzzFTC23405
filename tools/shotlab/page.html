@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shot Lab</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d9d9de, #3a3a40); --soft: light-dark(#5c5c66, #a5a5b0);
+  --card: light-dark(#fff, #1e1e22); --pink: light-dark(#b02a56, #f0709a); }
+* { box-sizing: border-box } [hidden] { display: none !important }
+body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 960px; padding: 20px 16px 60px;
+  background: light-dark(#f5f5f7, #131316); }
+h1 { font-size: 22px; margin: 0 0 16px } h2 { font-size: 17px; margin: 0; overflow-wrap: anywhere }
+p { margin: 6px 0 } .soft { color: var(--soft); font-size: 14px }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px }
+.send { display: flex; gap: 20px; align-items: center } .send img { width: 132px; border-radius: 8px; background: #fff; padding: 6px }
+.button { display: inline-block; background: #b02a56; color: #fff; border: 0; border-radius: 8px; padding: 12px 18px;
+  font: 600 16px system-ui; cursor: pointer }
+.plain { background: none; color: inherit; border: 1px solid var(--line); font-weight: 400; font-size: 14px; padding: 7px 12px }
+.button:disabled { opacity: .5; cursor: default }
+.button:focus-within, button:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px }
+input[type=file] { position: absolute; opacity: 0; width: 1px; height: 1px }
+progress { width: 100%; accent-color: var(--pink) }
+.scroll { overflow-x: auto } table { border-collapse: collapse; width: 100%; margin: 12px 0; font-variant-numeric: tabular-nums }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap }
+th { font-weight: 500; font-size: 13px; color: var(--soft) } th:first-child, td:first-child { text-align: left; padding-left: 0 }
+.big { font-size: 28px; font-weight: 700; margin: 8px 0 0 }
+ul { padding-left: 20px; margin: 8px 0 } .shot { width: 100%; border-radius: 8px; margin-top: 8px }
+label.field { display: inline-block; margin: 8px 16px 0 0; font-size: 14px }
+label.field input, label.field select { display: block; width: 130px; font: inherit; padding: 6px; border: 1px solid var(--line);
+  border-radius: 6px; background: transparent; color: inherit }
+.camera { display: grid; place-items: center; min-height: 180px; background: #000; color: #ddd; border-radius: 8px; margin: 12px 0;
+  padding: 0; overflow: hidden; text-align: center }
+.camera img { max-width: 100%; max-height: 60vh; display: block } .camera p { padding: 16px }
+.pair { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; margin-top: 16px } .pair img { width: 200px; background: #fff;
+  padding: 8px; border-radius: 8px } .pair > div { flex: 1; min-width: 260px } ol { padding-left: 20px; margin: 8px 0 }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
+label.wide input { width: 260px }
+.player video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; display: block }
+.screen { position: relative; margin: 12px 0 8px } .screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+.player:fullscreen { background: var(--card); padding: 8px; display: flex; flex-direction: column }
+.player:fullscreen .screen { flex: 1; min-height: 0; margin-top: 0 } .player:fullscreen video { height: 100%; max-height: none }
+.plain[aria-pressed=true] { border-color: var(--pink); color: var(--pink) }
+.player .row { gap: 8px; margin-bottom: 8px } .player select { font: inherit; font-size: 14px; padding: 7px; border: 1px solid var(--line);
+  border-radius: 8px; background: transparent; color: inherit }
+.delete { float: right; margin-left: 12px }
+.error { color: light-dark(#b3261e, #ff8a80) }
+@media (max-width: 600px), (pointer: coarse) { .send img, .desktop { display: none } }
+</style>
+<h1>Shot Lab</h1>
+
+<div class="card" id="phone" hidden>
+  <h2>Phone camera</h2>
+  <div class="camera"><img id="live" alt="What the phone's camera sees" hidden><p id="phonemsg" role="status">Looking for the phone…</p></div>
+  <div class="row">
+    <button class="button" id="record" disabled>Record</button>
+    <button class="button plain" id="camera">Open camera</button>
+    <button class="button plain" id="turn">Rotate view</button>
+    <button class="button plain" id="connect" aria-expanded="false" aria-controls="pairing">Connect phone</button>
+  </div>
+  <div id="pairing" hidden>
+    <div class="pair">
+      <img id="paircode" alt="Pairing code for the phone">
+      <div>
+        <p>Only needed once per computer. No cable.</p>
+        <ol><li>Put the phone on the same WiFi as this computer.</li>
+          <li>On the phone: Settings &gt; Developer options &gt; Wireless debugging. Turn it on.</li>
+          <li>Tap <b>Pair device with QR code</b> and scan this.</li></ol>
+        <p id="pairnote" role="status"></p>
+      </div>
+    </div>
+    <details><summary>Scanning doesn't work?</summary>
+      <form id="typed">
+        <p class="soft">Tap Pair device with pairing code on the phone and copy what it shows.</p>
+        <label class="field">Pairing code<input name="code" inputmode="numeric" required></label>
+        <label class="field wide">Address under the code<input name="address" placeholder="192.168.43.55:37123" required></label>
+        <label class="field wide">Address on the Wireless debugging screen<input name="connect" placeholder="192.168.43.55:41234"></label>
+        <p><button class="button plain">Pair</button></p>
+      </form>
+    </details>
+  </div>
+</div>
+
+<div class="card send">
+  <img src="/qr.png" alt="Code that opens this page on the phone">
+  <div>
+    <p class="desktop">Scan with the phone (same WiFi as this computer), then pick the slow-mo video there.</p>
+    <p><label class="button">Choose video<input type="file" id="video" accept="video/*"></label></p>
+    <p class="soft desktop" id="url"></p>
+    <progress id="sending" max="1" value="0" hidden></progress>
+    <p class="error" id="problem" role="alert"></p>
+  </div>
+</div>
+
+<details class="card">
+  <summary>Settings and robot log</summary>
+  <form id="settings">
+    <label class="field">Yellow ball (in)<input name="yellow_in" type="number" step="0.01" min="0.5"></label>
+    <label class="field">Blue ball (in)<input name="blue_in" type="number" step="0.01" min="0.5"></label>
+    <label class="field">Goal above shooter (in)<input name="goal_height_in" type="number" step="0.5"></label>
+    <label class="field">Real frame rate<select name="real_fps"><option value="0">Automatic</option><option>60</option>
+      <option>120</option><option>240</option><option>480</option><option>960</option></select></label>
+    <p><button class="button plain">Save and redo newest video</button></p>
+  </form>
+  <p class="soft" id="log"></p>
+  <button class="button plain" id="rerun">Get robot log again</button>
+  <label class="button plain">Use a log file<input type="file" id="logfile" accept=".csv,text/csv"></label>
+</details>
+
+<div id="jobs"></div>
+
+<script>
+const $ = id => document.getElementById(id)
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e }
+const num = (v, d) => v == null ? '–' : v.toFixed(d)
+const ft = v => v == null ? null : v / 12
+let filled = false, last = ''
+const cards = {}  // job id -> what it was drawn from, and the card
+
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', body }).catch(() => null)
+  $('problem').textContent = !r ? "Can't reach the computer." : r.ok ? '' : (await r.json()).error
+  refresh()
+}
+
+$('video').onchange = e => {
+  const file = e.target.files[0]; if (!file) return
+  const x = new XMLHttpRequest(), bar = $('sending')
+  x.open('POST', '/api/video?name=' + encodeURIComponent(file.name))
+  x.upload.onprogress = p => { bar.hidden = false; bar.value = p.loaded / p.total }
+  x.onload = x.onerror = () => {
+    bar.hidden = true; e.target.value = ''
+    $('problem').textContent = x.status == 200 ? '' : 'The upload failed. Check the WiFi and try again.'
+    refresh()
+  }
+  $('problem').textContent = ''; x.send(file)
+}
+$('logfile').onchange = e => { const f = e.target.files[0]; if (f) post('/api/log', f); e.target.value = '' }
+$('rerun').onclick = () => post('/api/rerun')
+$('settings').onsubmit = e => { e.preventDefault(); post('/api/settings', JSON.stringify(Object.fromEntries(new FormData(e.target)))) }
+
+function table(head, rows) {
+  const box = el('div', null, 'scroll'), t = el('table'), h = el('tr')
+  head.forEach(c => h.append(el('th', c))); t.append(h)
+  rows.forEach(r => { const tr = el('tr'); r.forEach(c => tr.append(el('td', c))); t.append(tr) })
+  box.append(t); return box
+}
+
+// one player per video, kept while its card is redrawn so it doesn't jump back to the start
+const players = {}
+function player(job) {
+  const p = players[job.id] ??= makePlayer(job.id)
+  p.update(job); return p.box
+}
+function makePlayer(id) {
+  const box = el('div', null, 'player'), v = el('video'), note = el('p', null, 'soft'), row = el('div', null, 'row'), speed = el('select')
+  const original = `/result/${id}/video.mp4`, copy = `/result/${id}/play.mp4`
+  let fileFps = 30, realFps = 0, chips = '', needCopy = false
+  v.controls = v.playsInline = true; v.preload = 'metadata'; v.src = original
+  note.setAttribute('role', 'status'); speed.setAttribute('aria-label', 'Playback speed')
+  const setSpeed = () => { v.playbackRate = v.defaultPlaybackRate = Math.min(16, Math.max(.0625, (realFps ? realFps / fileFps : 1) * speed.value)) }
+  const button = (text, label, go) => { const b = el('button', text, 'button plain'); b.setAttribute('aria-label', label); b.onclick = go; return b }
+  const step = n => () => { v.pause(); v.currentTime = Math.max(0, v.currentTime + n / fileFps) }
+  const cantPlay = () => {
+    if (needCopy || v.src.endsWith('play.mp4')) { note.textContent = "This browser can't play this video."; return }
+    needCopy = true; note.textContent = "This browser can't play the phone's video, so Shot Lab is making a copy it can."
+    post('/api/playable', id)
+  }
+  v.onerror = () => { if (v.error.code >= 3) cantPlay() }
+  v.onloadedmetadata = () => { start = null; if (!v.videoWidth) cantPlay(); else note.textContent = '' }  // sound but no picture
+  speed.onchange = setSpeed
+  const jumps = el('span', null, 'row'); jumps.style.margin = 0
+  row.append(button('◀ Frame', 'Back one frame', step(-1)), button('Frame ▶', 'Forward one frame', step(1)), speed, jumps)
+  const screen = el('div', null, 'screen'), canvas = el('canvas')
+  screen.append(v, canvas); box.append(screen, note, row)
+
+  // the ball's path, drawn over the video
+  let overlay = null, version = 0, showPath = false, seconds = 0
+  let start = null  // when the first frame shows. the sound can start before the picture
+  const pathButton = button('Show path', "Show the ball's path", async () => {
+    showPath = !showPath; pathButton.setAttribute('aria-pressed', showPath); await loadPath(); drawPath()
+  })
+  pathButton.setAttribute('aria-pressed', false); pathButton.hidden = true
+  async function loadPath() {
+    if (!showPath || overlay?.version == version) return
+    const wanted = version, r = await fetch(`/result/${id}/overlay.json?${wanted}`)
+    if (r.ok) overlay = { version: wanted, ...await r.json() }
+  }
+  function drawPath() {
+    const c = canvas.getContext('2d'), dpr = devicePixelRatio, w = canvas.clientWidth, h = canvas.clientHeight
+    canvas.width = w * dpr; canvas.height = h * dpr  // also clears it
+    if (!showPath || !overlay || !v.videoWidth) return
+    // the video is centered in its box with black bars around it
+    const scale = Math.min(w / v.videoWidth, h / v.videoHeight) * v.videoWidth / overlay.width * dpr
+    let frame = overlay.times.findIndex(t => t > seconds + .5 / fileFps) - 1
+    if (frame < 0) frame = seconds > overlay.times[0] ? overlay.times.length - 1 : 0
+    const [a, b, tx, d, e, ty] = overlay.moves?.[Math.min(frame, overlay.moves.length - 1)] ?? [1, 0, 0, 0, 1, 0]
+    const left = (canvas.width - overlay.width * scale) / 2, top = (canvas.height - overlay.height * scale) / 2
+    const place = ([x, y]) => [left + (a * x + b * y + tx) * scale, top + (d * x + e * y + ty) * scale]
+    const line = (points, color, width) => {
+      c.beginPath(); points.forEach(p => c.lineTo(...p)); c.strokeStyle = color; c.lineWidth = width * dpr; c.stroke()
+    }
+    c.lineJoin = c.lineCap = 'round'; c.font = `600 ${16 * dpr}px system-ui`
+    for (const s of overlay.shots) {
+      const points = s.path.map(place), color = `hsl(${s.n * 94 % 360} 100% 67%)`
+      const flown = points.slice(0, s.frames.filter(f => f <= frame).length)
+      c.globalAlpha = .45; line(points, '#000', 4); line(points, color, 2)  // the whole path
+      c.globalAlpha = 1; line(flown, '#000', 6); line(flown, color, 3.5)    // where the ball has been so far
+      const [x, y] = points.at(-1)
+      c.strokeStyle = '#000'; c.lineWidth = 4 * dpr; c.strokeText(s.n, x + 6 * dpr, y - 6 * dpr)
+      c.fillStyle = color; c.fillText(s.n, x + 6 * dpr, y - 6 * dpr)
+    }
+  }
+  // runs for every frame shown, so the path stays on the ball. older browsers only have the clock
+  const eachFrame = (now, shown) => {
+    if (start == null && shown) start = v.currentTime == 0 ? shown.mediaTime : 0
+    seconds = (shown?.mediaTime ?? v.currentTime) - (start ?? 0)
+    if (showPath) drawPath()
+    v.requestVideoFrameCallback ? v.requestVideoFrameCallback(eachFrame) : requestAnimationFrame(eachFrame)
+  }
+  eachFrame()
+  new ResizeObserver(drawPath).observe(canvas)
+  row.append(pathButton)
+  if (box.requestFullscreen) {  // the video's own full screen button would leave the path behind
+    v.setAttribute('controlslist', 'nofullscreen')
+    row.append(button('Full screen', 'Full screen', () => document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen()))
+  }
+  function speeds(options, pick) {
+    speed.replaceChildren(...options.map(([value, text]) => { const o = el('option', text); o.value = value; return o }))
+    speed.value = pick; setSpeed()
+  }
+  speeds([[1, 'As filmed'], [.5, 'Half as fast'], [.25, 'Quarter as fast']], 1)
+  return { box, video: v, update(job) {
+    const info = job.result?.info
+    if (info && info.fps != realFps) {
+      realFps = info.fps; fileFps = info.file_fps
+      speeds([[1, 'Real speed'], [1 / 2, '1/2 speed'], [1 / 4, '1/4 speed'], [1 / 8, '1/8 speed'], [1 / 16, '1/16 speed']], 1 / 8)
+    }
+    pathButton.hidden = !job.result?.shots?.length
+    if (job.version && job.version != version) { version = job.version; loadPath().then(drawPath) }
+    const shots = job.result?.shots ?? [], now = JSON.stringify(shots.map(s => s.video_t))
+    if (now != chips) {
+      chips = now
+      jumps.replaceChildren(...shots.map(s => button('Shot ' + s.n, 'Play shot ' + s.n,
+        () => { v.currentTime = Math.max(0, s.video_t * realFps / fileFps + (start ?? 0) - 2 / fileFps); v.play().catch(() => {}) })))
+    }
+    if (!needCopy) return
+    if (job.copy == 'making') note.textContent = `This browser can't play the phone's video, so Shot Lab is making a copy it can. ${Math.round(100 * job.copy_progress)}%`
+    if (job.copy == 'ready' && !v.src.endsWith('play.mp4')) v.src = copy
+    if (job.copy == 'missing') note.textContent = "This browser can't play the phone's video. Run pip install -r requirements.txt and restart Shot Lab, or open the page in Chrome."
+    if (job.copy == 'failed') note.textContent = "This browser can't play the phone's video, and making a copy didn't work. Try Chrome."
+  } }
+}
+
+function deleteButton(job) {
+  const b = el('button', 'Delete', 'button plain delete')
+  b.onclick = () => {
+    if (!b.dataset.sure) {
+      b.dataset.sure = 1; b.textContent = 'Delete from this computer?'
+      setTimeout(() => { delete b.dataset.sure; b.textContent = 'Delete' }, 4000); return
+    }
+    b.disabled = true
+    const v = players[job.id]?.video
+    if (v) { v.pause(); v.removeAttribute('src'); v.load() }  // Windows can't delete a file that's playing
+    delete players[job.id]; cards[job.id].text = last = ''    // if it can't be deleted, it's drawn again
+    post('/api/delete', job.id)
+  }
+  return b
+}
+
+function show(job) {
+  const card = el('div', null, 'card'); card.append(el('h2', job.name))
+  if (['done', 'error', 'waiting'].includes(job.status) && job.copy != 'making') card.prepend(deleteButton(job))
+  if (job.status == 'error') { card.append(el('p', job.error, 'error')); if (job.video) card.append(player(job)); return card }
+  if (job.status != 'done') {
+    card.append(el('p', { uploading: 'Receiving video…', copying: 'Copying the video from the phone…', waiting: 'Waiting…', deleting: 'Deleting…', working: 'Finding shots…' }[job.status], 'soft'))
+    const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying') card.append(p); if (job.video) card.append(player(job)); return card
+  }
+  const r = job.result
+  if (r.groups.length == 1 && r.groups[0].speed_sd != null) {
+    const g = r.groups[0]
+    card.append(el('p', `${num(ft(g.speed), 1)} ft/s ± ${num(ft(g.speed_sd), 2)} (${num(g.speed_pct, 1)}%)`, 'big'))
+    card.append(el('p', 'Exit speed and shot-to-shot spread. Lower is more consistent.', 'soft'))
+  }
+  card.append(el('p', r.sync))
+  if (r.notes.length) { const ul = el('ul'); r.notes.forEach(n => ul.append(el('li', n))); card.append(ul) }
+  card.append(player(job))
+  card.append(table(['Flywheel target', 'Hood', 'Shots', 'Exit ft/s', '± ft/s', '± %', 'Angle°', '± °', 'Landing ± in', 'Noise ft/s'],
+    r.groups.map(g => [g.target ?? 'Not matched', num(g.hood, 3), g.shots, num(ft(g.speed), 2), num(ft(g.speed_sd), 2), num(g.speed_pct, 1),
+      num(g.angle, 1), num(g.angle_sd, 2), num(g.land_sd, 1), num(ft(g.noise), 2)])))
+  card.append(el('p', '± is one standard deviation. Landing is an estimate of short/long spread at goal height. A side view can\'t see left/right misses.', 'soft'))
+  const img = el('img', null, 'shot'); img.src = `/result/${job.id}/paths.jpg?${job.version}`; img.alt = 'Tracked path of every shot'; card.append(img)
+  const d = el('details'); d.append(el('summary', 'Every shot'))
+  d.append(table(['Shot', 'Ball', 'Exit ft/s', 'Angle°', 'Flywheel', 'Target', 'Battery V'], r.shots.map(s => [s.n, s.color,
+    num(ft(s.speed), 2), num(s.angle, 1), num(s.robot?.velocity, 0), num(s.robot?.target, 0), num(s.robot?.battery, 2)])))
+  card.append(d)
+  const a = el('a', 'Download CSV'); a.href = `/result/${job.id}/shots.csv`; a.download = 'shots.csv'; card.append(a)
+  card.append(el('p', `${r.info.fps} fps, gravity check ${num(r.info.gravity, 0)} in/s² (about 425 is right)`, 'soft'))
+  return card
+}
+
+// the picture is one screenshot after another, enough to aim the camera with. slower on wifi to leave room for the robot
+let recording = false, wireless = false, turn = +(localStorage.turn ?? 3)
+const wait = ms => new Promise(r => setTimeout(r, ms))
+async function live() {
+  const r = await fetch('/phone.jpg?turn=' + turn).catch(() => null), img = $('live')
+  if (recording) return  // started while this picture was on its way
+  if (r?.ok) {
+    const old = img.src; img.src = URL.createObjectURL(await r.blob()); if (old) URL.revokeObjectURL(old)
+    img.hidden = false; $('phonemsg').textContent = ''
+  } else {
+    img.hidden = true; $('phonemsg').textContent = r ? (await r.json()).error : "Can't reach Shot Lab."
+  }
+  $('phonemsg').hidden = !$('phonemsg').textContent
+  if (r?.ok && !$('pairing').hidden && $('live').dataset.off) showPairing(false)  // it just connected
+  $('live').dataset.off = r?.ok ? '' : 1
+  $('record').disabled = !r?.ok
+}
+async function watchPhone() { for (;;) { if (recording || document.hidden) await wait(500); else { await live(); await wait($('live').hidden ? 1500 : wireless ? 1000 : 100) } } }
+function showRecording(on) {
+  recording = on; $('record').textContent = on ? 'Stop recording' : 'Record'
+  $('camera').disabled = $('turn').disabled = $('connect').disabled = on
+  if (on) { $('record').disabled = false; $('phonemsg').hidden = false; $('phonemsg').textContent = 'Recording. The picture is paused so the phone keeps up. Shoot now.' }
+}
+$('record').onclick = async () => { $('record').disabled = true; await post(recording ? '/api/finish' : '/api/record'); $('record').disabled = false }
+function showPairing(show) {
+  $('pairing').hidden = !show; $('connect').setAttribute('aria-expanded', show)
+  document.querySelector('.send').hidden = show  // so nobody scans the wrong code
+}
+$('connect').onclick = () => {
+  const show = $('pairing').hidden
+  showPairing(show)
+  if (show) $('paircode').src = '/pair.png?' + Date.now()  // a new code every time
+}
+$('typed').onsubmit = e => { e.preventDefault(); post('/api/pair', JSON.stringify(Object.fromEntries(new FormData(e.target)))) }
+$('camera').onclick = () => post('/api/camera')
+$('turn').onclick = () => { turn = (turn + 1) % 4; localStorage.turn = turn }
+if (['localhost', '127.0.0.1'].includes(location.hostname)) { $('phone').hidden = false; watchPhone() }
+
+async function refresh() {
+  const r = await fetch('/api/state').catch(() => null); if (!r) return
+  const s = await r.json()
+  if (s.recording != recording) showRecording(s.recording)
+  wireless = s.wireless; $('pairnote').textContent = s.pair
+  $('url').textContent = 'or open ' + s.url
+  $('log').textContent = s.log.when ? 'Robot log fetched ' + new Date(s.log.when * 1000).toLocaleTimeString()
+    : s.log.source ? 'Using a log file' : 'No robot log yet. It is fetched by itself when a video arrives.'
+  if (!filled) { for (const [k, v] of Object.entries(s.settings)) $('settings').elements[k].value = v; filled = true }
+  const now = JSON.stringify(s.jobs)
+  if (now == last) return
+  last = now
+  for (const id in cards) {
+    if (!s.jobs.some(job => job.id == id)) { cards[id].node.remove(); delete cards[id]; delete players[id] }
+  }
+  // only redraw the cards that changed
+  s.jobs.forEach((job, i) => {
+    const text = JSON.stringify(job), old = cards[job.id]
+    if (old?.text != text) {
+      const playing = players[job.id] && !players[job.id].video.paused, open = old?.node.querySelector('details')?.open
+      const node = show(job)
+      if (open && node.querySelector('details')) node.querySelector('details').open = true
+      if (old) old.node.replaceWith(node)
+      cards[job.id] = { text, node }
+      if (playing) players[job.id].video.play().catch(() => {})
+    }
+    if ($('jobs').children[i] != cards[job.id].node) $('jobs').insertBefore(cards[job.id].node, $('jobs').children[i] ?? null)
+  })
+}
+refresh(); setInterval(refresh, 1000)
+</script>
+</html>
