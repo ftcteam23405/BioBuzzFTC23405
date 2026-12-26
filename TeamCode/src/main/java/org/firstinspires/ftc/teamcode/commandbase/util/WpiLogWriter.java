@@ -6,6 +6,7 @@ import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -84,6 +85,13 @@ public class WpiLogWriter {
         record(e.id, 8).putDouble(value);
     }
 
+    public synchronized void numbers(String name, double... values) {
+        Entry e = entry(name, "double[]");
+        if (e == null) return;
+        ByteBuffer buf = record(e.id, 8 * values.length);
+        for (double v : values) buf.putDouble(v);
+    }
+
     public synchronized void bool(String name, boolean value) {
         Entry e = entry(name, "boolean");
         long bits = value ? 1 : 0;
@@ -115,6 +123,19 @@ public class WpiLogWriter {
         e.c = c;
         e.written = true;
         record(e.id, 24).putDouble(xMeters).putDouble(yMeters).putDouble(radians);
+    }
+
+    // same, but the value can be missing (null), which shows nothing on the field. an array of 0 or 1 poses, because
+    // a plain pose stays at its last value
+    public synchronized void poseIfAny(String name, double[] metersAndRadians) {
+        Entry e = entry(name, "struct:Pose2d[]");
+        String text = Arrays.toString(metersAndRadians);
+        if (e == null || (e.written && text.equals(e.text))) return;
+        e.text = text;
+        e.written = true;
+        ByteBuffer buf = record(e.id, metersAndRadians == null ? 0 : 24);
+        if (metersAndRadians == null) return;
+        for (double v : metersAndRadians) buf.putDouble(v);
     }
 
     // writes everything left and closes the file. safe to call twice
