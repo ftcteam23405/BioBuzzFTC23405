@@ -1,6 +1,7 @@
 """Fake slow-mo video + fake robot log with known answers. Run: python -m unittest (from this folder)"""
 import json
 import math
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -9,10 +10,11 @@ import urllib.request
 from pathlib import Path
 
 import cv2
+import imageio_ffmpeg
 import numpy as np
 
 import shotlab
-from analyze import G, Settings, Track, analyze, find_dips, landing, measure, read_log, sync
+from analyze import G, Settings, Track, analyze, find_dips, landing, measure, read_log, sync, track_balls
 
 PX = 14          # px per inch
 DRAG = 0.0014    # 1/in, about right for a holey ball
@@ -165,6 +167,20 @@ class HandheldTest(unittest.TestCase):
                 dx, dy = shake(frame)
                 seen = np.reshape(overlay["moves"][frame], (2, 3)) @ [*point, 1]
                 self.assertLess(math.dist(seen, (200 + x * PX + dx, 545 - y * PX + dy)), 2)
+
+
+class FrameTimesTest(unittest.TestCase):
+    def test_uneven_frame_times_are_read_from_the_video(self):
+        # phones don't space frames perfectly. here the first 20 frames are twice as long as the rest
+        true = [i / 15 if i < 20 else (i + 20) / 30 for i in range(60)]
+        with tempfile.TemporaryDirectory() as folder:
+            video, frame = Path(folder) / "uneven.mp4", np.full((90, 160, 3), 90, np.uint8)
+            subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
+                            "-s", "160x90", "-r", "30", "-i", "-", "-vf", "setpts='if(lt(N,20),N*2,N+20)/30/TB'",
+                            "-fps_mode", "vfr", "-c:v", "libx264", str(video)],
+                           input=frame.tobytes() * 60, check=True)
+            _, times = track_balls(video, frame, None, 60, lambda p: None)
+        np.testing.assert_allclose(times, true, atol=0.002)
 
 
 class BounceTest(unittest.TestCase):
