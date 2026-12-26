@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.commandbase.util;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.pedropathing.math.Pose;
@@ -24,6 +25,7 @@ import java.util.Random;
 // geometry, written separately from the robot code's shortcuts, so the two can't share a mistake
 public class PoseTrackerTest {
     private static final double CAMERA_PITCH = Math.toRadians(20), CAMERA_HEIGHT = 14;
+    private static final double TAG_HEIGHT = 35; // above the camera, cell up
     private static final double MS = 1e6;
 
     private final Random random = new Random(1);
@@ -39,6 +41,11 @@ public class PoseTrackerTest {
 
     // every tag on raised cells the camera sees, with the turret at turretDegrees
     static List<Limelight.TagReading> see(Pose robot, double turretDegrees, Alliance alliance) {
+        return see(robot, turretDegrees, alliance, Double.NaN);
+    }
+
+    // same, but the cell at loweredGoalY is down like on the real hive. NaN = both up
+    static List<Limelight.TagReading> see(Pose robot, double turretDegrees, Alliance alliance, double loweredGoalY) {
         List<Limelight.TagReading> seen = new ArrayList<>();
         double h = robot.heading(), a = h + Math.toRadians(turretDegrees + Turret.cameraYawOffset);
         double[] camera = {
@@ -52,17 +59,18 @@ public class PoseTrackerTest {
         double[] right = {Math.sin(a), -Math.cos(a), 0};
         double[] up = {-Math.cos(a) * sp, -Math.sin(a) * sp, cp};
 
-        double tilt = Math.toRadians(Limelight.cellTiltDegrees);
         for (double goalY : new double[] {Shooter.audienceGoalY, Shooter.farGoalY}) {
             double out = goalY < 70.5 ? -1 : 1;
+            boolean lowered = goalY == loweredGoalY;
+            double tilt = Math.toRadians(lowered ? -30 : 30);
             double[] tagRight = {-out, 0, 0};
             double[] tagUp = {0, out * Math.cos(tilt), Math.sin(tilt)};
             double[] tagFace = {0, out * Math.sin(tilt), -Math.cos(tilt)};
             for (int id : Robot.cellTags(new Pose(Shooter.goalX, goalY), alliance)) {
                 double[] toCamera = {
                         camera[0] - (Shooter.goalX + out * Limelight.goalOffset(id)),
-                        camera[1] - (70.5 + out * PoseTracker.fieldCenterToTagsInches),
-                        camera[2] - (CAMERA_HEIGHT + Limelight.tagHeightAboveCamera)};
+                        camera[1] - (70.5 + out * (lowered ? 11.7 : PoseTracker.fieldCenterToTagsInches)),
+                        camera[2] - (CAMERA_HEIGHT + TAG_HEIGHT - (lowered ? 14.3 : 0))};
                 double x = -dot(toCamera, right), y = -dot(toCamera, up), z = -dot(toCamera, ahead);
                 double off = dot(toCamera, tagFace);
                 if (off <= 0 || z <= 0 || Math.abs(x / z) > Math.tan(Math.toRadians(27))
@@ -111,6 +119,59 @@ public class PoseTrackerTest {
         assertEquals("[30, 31, 32, 33]", Arrays.toString(Robot.cellTags(high, Alliance.RED)));
         assertEquals("[42, 43, 44, 45]", Arrays.toString(Robot.cellTags(low, Alliance.BLUE)));
         assertEquals("[38, 39, 40, 41]", Arrays.toString(Robot.cellTags(high, Alliance.BLUE)));
+    }
+
+    @Test
+    public void picksTheRaisedCellWhenBothAreInView() {
+        double setting = Limelight.tagHeightAboveCamera;
+        int both = 0, wrong = 0, wrongWithRightSetting = 0;
+        try {
+            for (double heightOff : new double[] {-6, 0, 6}) { // the setting hasn't been measured, so it can be off
+                Limelight.tagHeightAboveCamera = TAG_HEIGHT + heightOff;
+                for (Alliance alliance : Alliance.values()) {
+                    for (double up : new double[] {Shooter.audienceGoalY, Shooter.farGoalY}) {
+                        double down = up == Shooter.farGoalY ? Shooter.audienceGoalY : Shooter.farGoalY;
+                        Pose upGoal = new Pose(Shooter.goalX, up);
+                        for (double x = 10; x <= 131; x += 11) {
+                            for (double y = 10; y <= 131; y += 11) {
+                                Pose robot = new Pose(x, y, 0);
+                                List<Limelight.TagReading> seen = new ArrayList<>();
+                                for (Limelight.TagReading t : see(robot, Turret.angleTo(robot, upGoal), alliance, down)) {
+                                    seen.add(new Limelight.TagReading(t.id, t.x + random.nextGaussian(),
+                                            t.y + 2 * random.nextGaussian(), t.z + 2 * random.nextGaussian(), t.tx, t.ty));
+                                }
+                                boolean upSeen = has(seen, Robot.cellTags(upGoal, alliance));
+                                boolean downSeen = has(seen, Robot.cellTags(new Pose(Shooter.goalX, down), alliance));
+                                Pose picked = Robot.visibleGoal(seen, alliance);
+                                if (!upSeen && !downSeen) assertNull(picked);
+                                else if (!upSeen || !downSeen) assertEquals(upSeen ? up : down, picked.y(), 0);
+                                else {
+                                    both++;
+                                    if (picked.y() != up) {
+                                        wrong++;
+                                        if (heightOff == 0) wrongWithRightSetting++;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            Limelight.tagHeightAboveCamera = setting;
+        }
+        System.out.println("both cells in view " + both + " times, wrong cell " + wrong);
+        assertTrue(both > 100);
+        assertEquals(0, wrongWithRightSetting);
+        // 6 in off only fools it from beside the hive, where the tags are nearly edge-on
+        assertTrue(wrong < 0.05 * both);
+    }
+
+    private static boolean has(List<Limelight.TagReading> tags, int[] cell) {
+        for (Limelight.TagReading tag : tags) {
+            for (int id : cell) if (tag.id == id) return true;
+        }
+        return false;
     }
 
     @Test
