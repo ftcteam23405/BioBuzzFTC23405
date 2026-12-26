@@ -7,16 +7,19 @@ import com.bylazar.telemetry.PanelsTelemetry;
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
+import org.firstinspires.ftc.teamcode.commandbase.util.ShotLog;
 
 
 // hold right bumper = spin the shooter at velocity, let go = stop
 // dpad up/down = velocity +/- step
 // dpad right/left = hood position +/- hoodStep (servo position 0-1, also editable in panels)
 // y = intake on   b = intake reverse   a = intake off (speeds are in Intake in panels)
+// every run is saved for shot lab (tools/shotlab) when you press stop
 // change velocity in panels while holding and it updates live. graph Target and Velocity in panels to watch it
 @Configurable
 @Config
@@ -32,6 +35,8 @@ public class ShooterTester extends OpMode {
     private Intake intake;
 
     private Transfer transfer;
+    private DcMotorEx turret; // only read, so shot lab can tell if it moved
+    private final ShotLog shotLog = new ShotLog();
 
     @Override
     public void init() {
@@ -41,7 +46,13 @@ public class ShooterTester extends OpMode {
         shooter = new Shooter(hardwareMap);
         intake = new Intake(hardwareMap);
         transfer = new Transfer(hardwareMap);
+        turret = hardwareMap.get(DcMotorEx.class, "turret");
         joinedTelemetry = new JoinedTelemetry(PanelsTelemetry.INSTANCE.getFtcTelemetry(), telemetry);
+    }
+
+    @Override
+    public void start() {
+        shotLog.start();
     }
 
     @Override
@@ -75,6 +86,12 @@ public class ShooterTester extends OpMode {
         }
 
         shooter.periodic();
+        if (shooter.getTargetVelocity() > 0) {
+            // no goal here, so no distance
+            shotLog.add(shooter.getTargetVelocity(), shooter.getVelocity(), shooter.getPower(),
+                    shooter.getBatteryVoltage(), shooter.getHoodPos(), Double.NaN, transfer.getPower() > 0,
+                    turret.getCurrentPosition());
+        }
         addTelemetry();
     }
 
@@ -99,5 +116,6 @@ public class ShooterTester extends OpMode {
     public void stop() {
         shooter.stop();
         intake.intakeOff();
+        shotLog.save();
     }
 }

@@ -22,8 +22,8 @@ import fi.iki.elonen.NanoHTTPD;
 // add() only fills an array, so it costs nothing in the loop. save() writes the file on its own thread after
 // the opmode stops, and the robot's web server hands it out at http://192.168.43.1:8080/shotlog
 public class ShotLog {
-    private static final String HEADER = "t,target,velocity,power,battery,hood,distance,shooting";
-    private static final int COLUMNS = 8;
+    private static final String HEADER = "t,target,velocity,power,battery,hood,distance,shooting,turret";
+    private static final int COLUMNS = 9;
     private static final int MAX_ROWS = 60000; // ~10 min at 100 hz, new rows are dropped after that
 
     private static final File FILE = new File(AppUtil.FIRST_FOLDER, "shotlog.csv");
@@ -41,9 +41,9 @@ public class ShotLog {
         startWallMs = System.currentTimeMillis();
     }
 
-    // call once per loop, right after the shooter was updated
+    // call once per loop, right after the shooter was updated. turret is in motor ticks, only used to see if it moved
     public void add(double target, double velocity, double power, double battery, double hood, double distance,
-                    boolean shooting) {
+                    boolean shooting, double turret) {
         if (rows >= MAX_ROWS) return;
         if ((rows + 1) * COLUMNS > data.length) data = Arrays.copyOf(data, data.length * 2);
 
@@ -56,6 +56,7 @@ public class ShotLog {
         data[i + 5] = hood;
         data[i + 6] = distance;
         data[i + 7] = shooting ? 1 : 0;
+        data[i + 8] = turret;
         rows++;
     }
 

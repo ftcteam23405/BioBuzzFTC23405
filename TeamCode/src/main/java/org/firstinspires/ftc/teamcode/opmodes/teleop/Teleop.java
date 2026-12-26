@@ -217,7 +217,8 @@ public class Teleop extends OpMode {
         // everything here is already cached, so this one stays on even with logShooter off
         double velocity = robot.shooter.getVelocity();
         shotLog.add(target, velocity, robot.shooter.getPower(), robot.shooter.getBatteryVoltage(),
-                robot.shooter.getHoodPos(), robot.shooter.getGoalDistance(), isShooting());
+                robot.shooter.getHoodPos(), robot.shooter.getGoalDistance(), isShooting(),
+                robot.turret.getPosition());
 
         if (!logShooter) return;
         double current = robot.shooter.getCurrent();
