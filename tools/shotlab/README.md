@@ -5,7 +5,7 @@ Film your shots in slow-mo, send the video from your phone, get how consistent t
 ## Set up once
 1. Install Python 3.9 or newer on the computer.
 2. In this folder: `pip install -r requirements.txt`
-3. Deploy the robot code (Teleop saves the shot log this reads).
+3. Deploy the robot code (Teleop and ShooterTester save the shot log this reads).
    The first time, use the normal Run button in Android Studio, not `deploySloth`: the robot only adds the page Shot
    Lab reads from when its app starts. After that, `deploySloth` is fine.
 
@@ -15,7 +15,7 @@ Film your shots in slow-mo, send the video from your phone, get how consistent t
 3. Prop the phone 6-8 ft to the side, level and square to the shot. Use 240 fps slow-mo and lots of light. A little
    hand shake gets corrected, but a tripod is better. Avoid bright windows behind the ball.
    Leave the ball's path clear, with nothing yellow or blue moving behind it.
-4. Run teleop and shoot 5 or more balls, with **uneven gaps** between them. That pattern is how the video gets
+4. Run Teleop or ShooterTester and shoot 5 or more balls, with **uneven gaps** between them. That pattern is how the video gets
    matched to the robot, so keep the robot still and film every shot in one clip.
 5. Press **Stop** on the driver station. That saves the log.
 6. Scan the code on the computer with the phone and pick the video. Results show up on both.
@@ -43,8 +43,14 @@ A USB cable works too, with USB debugging turned on. It's faster. If it isn't fo
 Android Studio's SDK Manager.
 
 ## Reading it
-- **± %** is the shot-to-shot spread in exit speed (one standard deviation). Lower is better.
-- **Landing ±** estimates how much shots spread short/long at goal height, with a rough guess for drag.
+- **Spread** is how much shots at the same setting differ (one standard deviation). Lower is better.
+- **Real spread is likely** is the range the true spread is 95% sure to be in. With 5 shots that's wide: 0.6 to 2.9
+  times what was measured. 10 shots narrow it to 0.7 to 1.8 times.
+- **Camera error** is how much of the spread comes from tracking the ball in the video, not from the shooter.
+- **What the spread goes with** compares shots with the flywheel speed, dip, battery, time since the last shot and
+  turret movement. "Could be luck" means there aren't enough shots to say. It shows what goes together, not the cause.
+- With 2 or more matched videos, a card at the top puts all their shots together. Keep the phone in the same place.
+- **Landing spread** estimates how much shots spread short/long at goal height, with a rough guess for drag.
 - A side view can't see left/right misses.
 - **Gravity check** should be near 425 in/s² (386 plus drag). If it's far off, check the ball size and phone angle.
 

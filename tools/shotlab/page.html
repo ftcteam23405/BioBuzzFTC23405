@@ -42,6 +42,7 @@ label.wide input { width: 260px }
 .plain[aria-pressed=true] { border-color: var(--pink); color: var(--pink) }
 .player .row { gap: 8px; margin-bottom: 8px } .player select { font: inherit; font-size: 14px; padding: 7px; border: 1px solid var(--line);
   border-radius: 8px; background: transparent; color: inherit }
+h3 { font-size: 16px; margin: 20px 0 -6px }
 .delete { float: right; margin-left: 12px }
 .error { color: light-dark(#b3261e, #ff8a80) }
 @media (max-width: 600px), (pointer: coarse) { .send img, .desktop { display: none } }
@@ -106,6 +107,7 @@ label.wide input { width: 260px }
   <label class="button plain">Use a log file<input type="file" id="logfile" accept=".csv,text/csv"></label>
 </details>
 
+<div id="all" class="card" hidden></div>
 <div id="jobs"></div>
 
 <script>
@@ -113,7 +115,7 @@ const $ = id => document.getElementById(id)
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e }
 const num = (v, d) => v == null ? '–' : v.toFixed(d)
 const ft = v => v == null ? null : v / 12
-let filled = false, last = ''
+let filled = false, last = '', lastAll = 'null'
 const cards = {}  // job id -> what it was drawn from, and the card
 
 async function post(url, body) {
@@ -267,6 +269,27 @@ function deleteButton(job) {
   return b
 }
 
+const unit = (value, digits, name) => value == null ? '–' : num(value, digits) + name
+const range = (s, scale, digits) => s?.sd == null ? '–' : `${num(s.sd_low / scale, digits)} to ${num(s.sd_high / scale, digits)}`
+function spreads(groups, causes) {
+  const box = el('div')
+  const name = g => g.target == null ? 'All shots' : `${g.target}, hood ${num(g.hood, 2)}`
+  const average = (s, scale, digits) => num(s.mean / scale, digits) + (s.mean_error == null ? '' : ` ± ${num(s.mean_error / scale, digits)}`)
+  const part = (title, head, rows) => box.append(el('h3', title), table(head, rows))
+  part('Exit speed, ft/s', ['Setting', 'Shots', 'Average', 'Spread', 'Spread %', 'Real spread is likely', 'Camera error'], groups.map(g => [name(g), g.shots,
+    average(g.speed, 12, 2), num(ft(g.speed.sd), 2), g.speed.sd == null ? '–' : num(100 * g.speed.sd / g.speed.mean, 1), range(g.speed, 12, 2), num(ft(g.speed_noise), 2)]))
+  part('Exit angle, degrees', ['Setting', 'Shots', 'Average', 'Spread', 'Real spread is likely', 'Camera error', 'Landing spread, in'], groups.map(g => [name(g), g.shots,
+    average(g.angle, 1, 1), num(g.angle.sd, 2), range(g.angle, 1, 2), num(g.angle_noise, 2), num(g.land_sd, 1)]))
+  if (groups.some(g => g.velocity)) part('Flywheel, ticks/s', ['Setting', 'Shots', 'Before the shot', 'Spread', 'Spread %', 'Dip', 'Battery'], groups.map(g => [name(g), g.shots,
+    num(g.velocity?.mean, 0), num(g.velocity?.sd, 0), g.velocity?.sd == null ? '–' : num(100 * g.velocity.sd / g.velocity.mean, 1), num(g.dip?.mean, 0), unit(g.battery?.mean, 2, ' V')]))
+  if (causes.length) {
+    const share = c => `${num(100 * c.share, 0)}%` + (c.clear ? '' : ', could be luck')
+    part('What the spread goes with', ['', 'Shots', 'Exit speed', 'Exit angle'], causes.map(c => [c.name, c.shots, share(c.speed), share(c.angle)]))
+  }
+  box.append(el('p', "Spread is one standard deviation between shots at the same setting. Fewer shots make it less certain, so the likely range is 95% sure. Camera error is the tracking error that's already inside the spread. It doesn't include a ball drifting toward or away from the phone.", 'soft'))
+  return box
+}
+
 function show(job) {
   const card = el('div', null, 'card'); card.append(el('h2', job.name))
   if (['done', 'error', 'waiting'].includes(job.status) && job.copy != 'making') card.prepend(deleteButton(job))
@@ -276,22 +299,21 @@ function show(job) {
     const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying') card.append(p); if (job.video) card.append(player(job)); return card
   }
   const r = job.result
-  if (r.groups.length == 1 && r.groups[0].speed_sd != null) {
-    const g = r.groups[0]
-    card.append(el('p', `${num(ft(g.speed), 1)} ft/s ± ${num(ft(g.speed_sd), 2)} (${num(g.speed_pct, 1)}%)`, 'big'))
+  if (r.groups.length == 1 && r.groups[0].speed.sd != null) {
+    const g = r.groups[0].speed
+    card.append(el('p', `${num(ft(g.mean), 1)} ft/s ± ${num(ft(g.sd), 2)} (${num(100 * g.sd / g.mean, 1)}%)`, 'big'))
     card.append(el('p', 'Exit speed and shot-to-shot spread. Lower is more consistent.', 'soft'))
   }
   card.append(el('p', r.sync))
   if (r.notes.length) { const ul = el('ul'); r.notes.forEach(n => ul.append(el('li', n))); card.append(ul) }
   card.append(player(job))
-  card.append(table(['Flywheel target', 'Hood', 'Shots', 'Exit ft/s', '± ft/s', '± %', 'Angle°', '± °', 'Landing ± in', 'Noise ft/s'],
-    r.groups.map(g => [g.target ?? 'Not matched', num(g.hood, 3), g.shots, num(ft(g.speed), 2), num(ft(g.speed_sd), 2), num(g.speed_pct, 1),
-      num(g.angle, 1), num(g.angle_sd, 2), num(g.land_sd, 1), num(ft(g.noise), 2)])))
-  card.append(el('p', '± is one standard deviation. Landing is an estimate of short/long spread at goal height. A side view can\'t see left/right misses.', 'soft'))
+  card.append(spreads(r.groups, r.causes))
+  card.append(el('p', "Landing spread is an estimate of short/long misses at goal height. A side view can't see left/right misses.", 'soft'))
   const img = el('img', null, 'shot'); img.src = `/result/${job.id}/paths.jpg?${job.version}`; img.alt = 'Tracked path of every shot'; card.append(img)
   const d = el('details'); d.append(el('summary', 'Every shot'))
-  d.append(table(['Shot', 'Ball', 'Exit ft/s', 'Angle°', 'Flywheel', 'Target', 'Battery V'], r.shots.map(s => [s.n, s.color,
-    num(ft(s.speed), 2), num(s.angle, 1), num(s.robot?.velocity, 0), num(s.robot?.target, 0), num(s.robot?.battery, 2)])))
+  d.append(table(['Shot', 'Ball', 'Exit ft/s', 'Angle°', 'Flywheel', 'Target', 'Dip', 'Since last', 'Battery', 'Turret moved'], r.shots.map(s => [s.n, s.color,
+    num(ft(s.speed), 2), num(s.angle, 1), num(s.robot?.velocity, 0), num(s.robot?.target, 0), num(s.robot?.dip, 0),
+    unit(s.robot?.since, 1, ' s'), unit(s.robot?.battery, 2, ' V'), unit(s.robot?.turret_moved, 1, '°')])))
   card.append(d)
   const a = el('a', 'Download CSV'); a.href = `/result/${job.id}/shots.csv`; a.download = 'shots.csv'; card.append(a)
   card.append(el('p', `${r.info.fps} fps, gravity check ${num(r.info.gravity, 0)} in/s² (about 425 is right)`, 'soft'))
@@ -345,6 +367,14 @@ async function refresh() {
   $('log').textContent = s.log.when ? 'Robot log fetched ' + new Date(s.log.when * 1000).toLocaleTimeString()
     : s.log.source ? 'Using a log file' : 'No robot log yet. It is fetched by itself when a video arrives.'
   if (!filled) { for (const [k, v] of Object.entries(s.settings)) $('settings').elements[k].value = v; filled = true }
+  const together = JSON.stringify(s.all)
+  if (together != lastAll) {
+    lastAll = together; $('all').hidden = !s.all
+    if (s.all) {
+      const a = el('a', 'Download CSV'); a.href = '/all.csv'; a.download = 'all-shots.csv'
+      $('all').replaceChildren(el('h2', `All ${s.all.videos} videos together`), spreads(s.all.groups, s.all.causes), a)
+    }
+  }
   const now = JSON.stringify(s.jobs)
   if (now == last) return
   last = now

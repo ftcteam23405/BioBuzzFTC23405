@@ -15,7 +15,8 @@ import imageio_ffmpeg
 import numpy as np
 
 import shotlab
-from analyze import G, Settings, Track, analyze, find_dips, landing, measure, read_log, sync, track_balls
+from analyze import G, Settings, Track, analyze, explain, find_dips, landing, measure, read_log, spread, summarize, \
+    sync, track_balls
 
 PX = 14          # px per inch
 DRAG = 0.0014    # 1/in, about right for a holey ball
@@ -112,7 +113,7 @@ class ShotLabTest(unittest.TestCase):
             self.assertAlmostEqual(shot["angle"], ANGLE, delta=1.5)
 
     def test_spread(self):
-        self.assertAlmostEqual(self.result["groups"][0]["speed_sd"], np.std(SPEEDS, ddof=1), delta=1)
+        self.assertAlmostEqual(self.result["groups"][0]["speed"]["sd"], np.std(SPEEDS, ddof=1), delta=1)
 
     def test_finds_slow_motion_rate(self):
         self.assertEqual(self.result["info"]["fps"], 240)
@@ -145,6 +146,75 @@ class ShotLabTest(unittest.TestCase):
             near += len(sync(shots, right, clock_offset=45)[0]) == 5
         self.assertEqual((near, far), (100, 0))
         self.assertLess(unknown, 10)  # no clock to go by, so luck can't be ruled out completely
+
+
+class SpreadTest(unittest.TestCase):
+    @staticmethod
+    def shots(rng, settings=(1300, 1450, 1600), each=5, follows=True):
+        """Shots whose exit speed follows the flywheel (or doesn't), at a few settings."""
+        out = []
+        for target in settings:
+            for v in rng.normal(target, 15, each):
+                speed = 0.14 * (v if follows else target) + rng.normal(0, 0.4 if follows else 2)
+                robot = dict(target=target, hood=0.8, velocity=v, dip=rng.normal(90, 5), battery=rng.normal(12.6, 0.05),
+                             since=rng.uniform(1, 3), turret_moved=0.0, distance=None)
+                out.append(dict(speed=speed, angle=60 + rng.normal(), noise=0.1, angle_noise=0.05, land=None,
+                                robot=robot))
+        return out
+
+    def test_five_shots_are_a_rough_guess(self):
+        s = spread([10, 11, 12, 13, 14])
+        self.assertAlmostEqual(s["sd"], 1.581, places=3)
+        # from the chi squared and t tables for 4 degrees of freedom
+        self.assertAlmostEqual(s["sd_low"], 1.581 * math.sqrt(4 / 11.143), delta=0.01)
+        self.assertAlmostEqual(s["sd_high"], 1.581 * math.sqrt(4 / 0.4844), delta=0.05)
+        self.assertAlmostEqual(s["mean_error"], 2.776 * 1.581 / math.sqrt(5), delta=0.02)
+
+    def test_settings_are_not_mixed(self):
+        groups = summarize(self.shots(np.random.default_rng(1)))
+        self.assertEqual([(g["target"], g["shots"]) for g in groups], [(1300, 5), (1450, 5), (1600, 5)])
+        for g in groups:
+            self.assertLess(g["speed"]["sd"], 5)  # 21 in/s apart, so mixing them would show
+
+    def test_finds_what_the_spread_goes_with(self):
+        found = lucky = 0
+        for seed in range(100):
+            rng = np.random.default_rng(seed)
+            causes = {c["name"]: c for c in explain(self.shots(rng))}
+            self.assertNotIn("Turret movement", causes)  # it never moved
+            found += causes["Flywheel speed before the shot"]["speed"]["clear"]
+            lucky += any(c["speed"]["clear"] for c in explain(self.shots(rng, follows=False)))
+        self.assertGreater(found, 95)
+        self.assertLess(lucky, 12)
+
+
+class ShotLogTest(unittest.TestCase):
+    def test_values_of_each_shot(self):
+        """A ShooterTester run: no goal distance, and the turret gets knocked by the second shot."""
+        rows = ["# start_ms=0", "t,target,velocity,power,battery,hood,distance,shooting,turret"]
+        for t in np.arange(0, 6, 0.02):
+            v = 1450 - sum(100 * (1 - (t - e) / 0.35) for e in (2, 4.5) if 0 < t - e < 0.35)
+            rows.append(f"{t:.4f},1450,{v:.0f},0.7,12.5,0.8,nan,1,{10 if t > 4.55 else 0}")
+        first, second = find_dips(read_log("\n".join(rows))[0])
+        self.assertEqual((first["since"], first["distance"], first["turret_moved"]), (None, None, 0))
+        self.assertAlmostEqual(second["since"], 2.5, delta=0.05)
+        self.assertAlmostEqual(first["dip"], 94, delta=6)
+        self.assertAlmostEqual(second["turret_moved"], 13.6, delta=0.1)
+        json.dumps([first, second], allow_nan=False)  # the page can't read nan
+
+
+    def test_wandering_flywheel(self):
+        """Overshoots, settles, wanders and reads in steps of 20 like the real one. Only the balls count."""
+        rng = np.random.default_rng(2)
+        shots = [3.0, 3.8, 5.1, 5.7, 7.2]
+        rows = ["# start_ms=0", "t,target,velocity,power,battery,hood,distance,shooting"]
+        for t in np.arange(0, 9, 0.015):
+            v = 1450 * (1 - math.exp(-t / 0.3)) + 45 * math.exp(-(t - 1.5) ** 2 / 0.3) + 14 * math.sin(2 * t)
+            v -= sum(100 * min((t - e) / 0.06, 1) * math.exp(-(t - e) / 0.25) for e in shots if t > e)
+            rows.append(f"{t:.4f},1450,{20 * round((v + rng.normal(0, 4)) / 20)},0.7,12.5,0.8,60,1")
+        dips = find_dips(read_log("\n".join(rows))[0])
+        self.assertEqual(len(dips), 5)
+        np.testing.assert_allclose([d["t"] for d in dips], shots, atol=0.06)
 
 
 class HandheldTest(unittest.TestCase):
@@ -239,7 +309,7 @@ class BounceTest(unittest.TestCase):
 
     @staticmethod
     def join(first, *rest):
-        """The same ball followed through several pieces of its path, with a little measuring noise, most in the first piece."""
+        """The same ball followed through several pieces of its path, with a little noise, most in the first piece."""
         noise = [0.3] * len(first.pts) + [0.1] * sum(len(t.pts) for t in rest)
         for t in rest:
             first.frames += t.frames

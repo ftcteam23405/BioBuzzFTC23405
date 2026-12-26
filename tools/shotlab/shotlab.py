@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 
-from analyze import Settings, ShotError, analyze, frame_count, read_log, to_csv
+from analyze import Settings, ShotError, analyze, explain, frame_count, read_log, summarize, to_csv
 from phone import Phone, PhoneError
 
 HERE = Path(__file__).parent
@@ -103,7 +103,8 @@ def worker():
             result = analyze(job["path"], text, cfg, when, lambda p: job.update(progress=p))
             folder = Path(job["path"]).parent
             cv2.imwrite(str(folder / "paths.jpg"), result.pop("image"))
-            (folder / "shots.csv").write_bytes(to_csv(result).encode())  # write_text doubles the line ends on Windows
+            # not write_text, it doubles the line ends on Windows
+            (folder / "shots.csv").write_bytes(to_csv([(job["name"], result["shots"])]).encode())
             (folder / "overlay.json").write_text(json.dumps(result.pop("overlay")))
             for s in result["shots"]:
                 del s["path"], s["path_frames"]
@@ -149,6 +150,23 @@ def queue_job(job):
             return
         job.update(status="waiting", progress=0, video=True)
     work.put(job["id"])
+
+
+def matched_videos():
+    """(name, shots) of every video on the page, with only the shots that were matched to the robot."""
+    with lock:
+        done = [(j["name"], j["result"]["shots"]) for j in jobs.values() if j["status"] == "done"]
+    videos = [(name, [s for s in shots if s.get("robot")]) for name, shots in done]
+    return [v for v in videos if v[1]]
+
+
+def all_together():
+    """Every matched shot from every video, so settings filmed in different videos can be compared."""
+    videos = matched_videos()
+    if len(videos) < 2:
+        return None
+    shots = [s for _, video in videos for s in video]
+    return dict(videos=len(videos), groups=summarize(shots), causes=explain(shots))
 
 
 def delete_job(job):
@@ -261,8 +279,10 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 info = dict(when=log["when"], source=log["source"])
             shown = [{k: v for k, v in j.items() if k != "path"} for j in reversed(list(jobs.values()))]
-            return self.reply(dict(jobs=shown, settings=asdict(settings), log=info, url=self.server.phone_url,
+            return self.reply(dict(jobs=shown, all=all_together(), settings=asdict(settings), log=info, url=self.server.phone_url,
                                    recording=phone.recording, wireless=phone.wireless, pair=phone.pair_note))
+        if path == "/all.csv":
+            return self.reply(to_csv(matched_videos()).encode(), "text/csv")
         if path == "/phone.jpg" and self.at_computer():
             try:
                 turn = int(parse_qs(url.query).get("turn", ["0"])[0])
