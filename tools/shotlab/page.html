@@ -165,7 +165,7 @@ function makePlayer(id) {
     post('/api/playable', id)
   }
   v.onerror = () => { if (v.error.code >= 3) cantPlay() }
-  v.onloadedmetadata = () => { if (!v.videoWidth) cantPlay(); else note.textContent = '' }  // sound but no picture
+  v.onloadedmetadata = () => { start = null; if (!v.videoWidth) cantPlay(); else note.textContent = '' }  // sound but no picture
   speed.onchange = setSpeed
   const jumps = el('span', null, 'row'); jumps.style.margin = 0
   row.append(button('◀ Frame', 'Back one frame', step(-1)), button('Frame ▶', 'Forward one frame', step(1)), speed, jumps)
@@ -174,6 +174,7 @@ function makePlayer(id) {
 
   // the ball's path, drawn over the video
   let overlay = null, version = 0, showPath = false, seconds = 0
+  let start = null  // when the first frame shows. the sound can start before the picture
   const pathButton = button('Show path', "Show the ball's path", async () => {
     showPath = !showPath; pathButton.setAttribute('aria-pressed', showPath); await loadPath(); drawPath()
   })
@@ -210,7 +211,8 @@ function makePlayer(id) {
   }
   // runs for every frame shown, so the path stays on the ball. older browsers only have the clock
   const eachFrame = (now, shown) => {
-    seconds = shown?.mediaTime ?? v.currentTime
+    if (start == null && shown) start = v.currentTime == 0 ? shown.mediaTime : 0
+    seconds = (shown?.mediaTime ?? v.currentTime) - (start ?? 0)
     if (showPath) drawPath()
     v.requestVideoFrameCallback ? v.requestVideoFrameCallback(eachFrame) : requestAnimationFrame(eachFrame)
   }
@@ -238,7 +240,7 @@ function makePlayer(id) {
     if (now != chips) {
       chips = now
       jumps.replaceChildren(...shots.map(s => button('Shot ' + s.n, 'Play shot ' + s.n,
-        () => { v.currentTime = Math.max(0, s.video_t * realFps / fileFps - 2 / fileFps); v.play().catch(() => {}) })))
+        () => { v.currentTime = Math.max(0, s.video_t * realFps / fileFps + (start ?? 0) - 2 / fileFps); v.play().catch(() => {}) })))
     }
     if (!needCopy) return
     if (job.copy == 'making') note.textContent = `This browser can't play the phone's video, so Shot Lab is making a copy it can. ${Math.round(100 * job.copy_progress)}%`

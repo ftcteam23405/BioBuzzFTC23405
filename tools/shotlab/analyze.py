@@ -203,11 +203,10 @@ def track_balls(path, bg, moves, total, progress):
     active, done, times = [], [], []
     i = 0
     while True:
-        stamp = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
         ok, frame = cap.read()
         if not ok:
             break
-        times.append(stamp)
+        times.append(cap.get(cv2.CAP_PROP_POS_MSEC) / 1000)  # only right after the read, before it's the last frame's
         frame, move = shrink(frame), None
         if moves:
             move = moves[min(i, len(moves) - 1)]
