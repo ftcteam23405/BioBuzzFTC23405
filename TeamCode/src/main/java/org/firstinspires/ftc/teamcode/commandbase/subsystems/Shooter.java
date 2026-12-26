@@ -231,6 +231,11 @@ public class Shooter {
         return velocityTable.interpolate(d);
     }
 
+    // false = the tables are clamped at this distance, so the shot would be short or long
+    public static boolean tableCovers(double distance) {
+        return distance >= DISTANCES[0] && distance <= DISTANCES[DISTANCES.length - 1];
+    }
+
     // helper for hood lookup, clamped to the ends of the table
     public static double hoodFor(double distance) {
         double d = Range.clip(distance, DISTANCES[0], DISTANCES[DISTANCES.length - 1]);
