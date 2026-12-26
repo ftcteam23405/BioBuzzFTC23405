@@ -147,7 +147,7 @@ public class Robot {
         t = t2;
 
         // one goal, picked once per loop so the shooter and turret always agree. only that goal's tags go to
-        // the filters. the limelight picks it when one of our cells is in view (only one can be at a time), so
+        // the filters. the limelight picks it when one of our cells is in view (the raised one if both are), so
         // a wrong pedro pose can't make the filters ignore the tags. pedro's pick is only the fallback with no
         // tag in view. ODOMETRY (pedro-only testing) always uses pedro's pick
         Pose pose = follower.pose();
@@ -312,14 +312,35 @@ public class Robot {
         return goal != null ? goal : Shooter.closestGoal(follower.pose());
     }
 
-    // whichever of our 2 cells has a tag in view, null if none of our tags are. both cells can't be in
-    // frame at once, so there's nothing to choose between
+    // whichever of our 2 cells has a tag in view, null if none of our tags are. from the raised cell's side the
+    // lowered cell's tags can be in view too, and then it's the raised one
     private Pose visibleGoal() {
+        return visibleGoal(limelight.tagReadings(), alliance);
+    }
+
+    // same thing without a Robot, for tuners that build their own subsystems
+    public static Pose visibleGoal(List<Limelight.TagReading> tags, Alliance alliance) {
         Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY);
-        if (anyVisible(cellTags(audience))) return audience;
         Pose far = new Pose(Shooter.goalX, Shooter.farGoalY);
-        if (anyVisible(cellTags(far))) return far;
-        return null;
+        double audienceError = raisedCellError(tags, cellTags(audience, alliance));
+        double farError = raisedCellError(tags, cellTags(far, alliance));
+
+        if (Double.isNaN(audienceError)) return Double.isNaN(farError) ? null : far;
+        return farError < audienceError ? far : audience; // false if farError is NaN
+    }
+
+    // in, how far a cell's tags are on average from where they'd be if it was up. NaN if none are in view
+    private static double raisedCellError(List<Limelight.TagReading> tags, int[] cell) {
+        double sum = 0;
+        int n = 0;
+        for (Limelight.TagReading tag : tags) {
+            for (int id : cell) {
+                if (tag.id != id) continue;
+                sum += Limelight.sight(tag).tagPositionError;
+                n++;
+            }
+        }
+        return n > 0 ? sum / n : Double.NaN;
     }
 
     private boolean anyVisible(int[] cell) {
