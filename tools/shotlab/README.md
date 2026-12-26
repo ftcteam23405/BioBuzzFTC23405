@@ -56,7 +56,8 @@ Set the exact ball diameters under Settings. A wrong size shifts every speed by 
   save it, and use "Use a log file".
 - **Watch the video** on the results card: step through frames, change the speed, or jump to a shot. If your browser
   can't play the phone's video, Shot Lab makes a copy it can play.
-- **Bounces** off the floor aren't counted as shots.
+- **Bounces** off the floor aren't counted as shots. Neither is anything less than half as fast as the fastest shot,
+  which is usually a ball carried by hand.
 - **Videos** are kept in `data/`. Delete that folder any time to free up space.
 
 Tests: `python -m unittest`

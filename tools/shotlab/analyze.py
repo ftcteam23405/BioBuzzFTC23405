@@ -330,7 +330,9 @@ def free_flight(track, times, stop=None):
                 s = i
             bad = 0
     cx, cy, off = fit(s, e)
-    if cy[1] >= 0 or cy[0] <= 0 or off > 2 * limit or travelled(s, e) < 3 * track.diam:
+    path = travelled(s, e)
+    # a phone tilted up 20 degrees sees a long flight up to 0.9% of its length away from a plain parabola
+    if cy[1] >= 0 or cy[0] <= 0 or off > max(2 * limit, 0.01 * path) or path < 3 * track.diam:
         return None  # not going up, not falling, or didn't go anywhere
     return s, e
 
@@ -374,6 +376,13 @@ def is_bounce(first, second, times, inch):
     landed_near = abs(pb[0, 0] - pa[-1, 0]) < 1.5 * abs(cx[1]) * gap + 3 * a.diam
     low = pb[0, 1] > pa[-1, 1] - 3 * a.diam
     return landed_near and low and up < cy[1] + 2 * cy[0] * gap  # a bounce is never faster than the fall
+
+
+def start_speed(track, s, e, times):
+    """How fast the ball sets off, in px per second of the video."""
+    e = min(e, s + 40)
+    t, p = times[track.frames[s:e]], np.array(track.pts[s:e])
+    return math.hypot(*(poly(t - t[0], p[:, k])[0][1] for k in (0, 1)))
 
 
 def ball_width(track, s, e):
@@ -423,6 +432,11 @@ def measure(tracks, times, cfg):
     bounces += [f for f, b in zip(flights, bounced) if b]
     flights = [f for f, b in zip(flights, bounced) if not b]
 
+    # a ball carried in the hand can look like a slow shot
+    speeds = [start_speed(*f[:3], times) * sizes[f[0].color] / f[3] for f in flights]
+    slow = sum(v < max(speeds) / 2 for v in speeds)
+    flights = [f for f, v in zip(flights, speeds) if v >= max(speeds) / 2]
+
     # every shot is in the same plane, so share one scale per color instead of adding noise to each shot
     scale = {c: sizes[c] / np.median([f[3] for f in flights if f[0].color == c])
              for c in {f[0].color for f in flights}}
@@ -459,7 +473,7 @@ def measure(tracks, times, cfg):
             n=len(shots) + 1, color=t.color, video_t=float(real[t.frames[s]]), speed=speed, angle=angle,
             noise=noise, width_px=width, frames=int(e - s), land=landing(speed, angle, cfg.goal_height_in),
             path=[t.pts[i] for i in range(s, e)]))
-    return shots, dict(fps=fps, file_fps=float(stamped), bounces=len(bounces),
+    return shots, dict(fps=fps, file_fps=float(stamped), bounces=len(bounces), slow=slow,
                        gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
 
 
@@ -624,6 +638,9 @@ def notes(shots, groups, info, cfg):
                    "Move the phone back or aim it higher.")
     if info["bounces"]:
         out.append(f"Left out {info['bounces']} bounce{'s' * (info['bounces'] > 1)} off the floor.")
+    if info["slow"]:
+        out.append(f"Left out {info['slow']} slow movement{'s' * (info['slow'] > 1)}, less than half as fast as the "
+                   "fastest shot. That's usually a ball carried by hand.")
     if info["fps"] < 120:
         out.append(f"This looks like {info['fps']:.0f} fps video. Use 240 fps slow-mo for better numbers.")
     if any(g["shots"] < 5 for g in groups):
