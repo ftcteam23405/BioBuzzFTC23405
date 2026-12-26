@@ -29,10 +29,11 @@ public class PoseTrackerTest {
     private static final double MS = 1e6;
 
     private final Random random = new Random(1);
+    private final double turretCenterToLimelight = PoseTracker.turretCenterToLimelightInches;
 
     @After
     public void restore() {
-        PoseTracker.turretCenterToLimelightInches = 0;
+        PoseTracker.turretCenterToLimelightInches = turretCenterToLimelight;
     }
 
     private static double dot(double[] a, double[] b) {
