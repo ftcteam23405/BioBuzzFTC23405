@@ -28,6 +28,7 @@ STILL_WRITING_S = 5  # a log changed more recently than this means an opmode is 
 CHECK_ROBOT_S = 10
 CHECK_GITHUB_S = 600  # for logs from other computers, new logs here upload right away
 RETRY_UPLOAD_S = 120
+RETRY_COPY_S = 600  # for a log that wouldn't copy. new logs don't wait for it
 
 NAME = re.compile(r"[A-Za-z0-9_.-]+\.wpilog")
 
@@ -105,8 +106,11 @@ def find_robot(adb):
     return None
 
 
+retry_copy = {}  # name of a log that wouldn't copy -> when to try it again
+
+
 def pull(adb):
-    """Copies logs this computer doesn't have yet. Returns how many."""
+    """Copies logs this computer doesn't have yet. Returns how many. A log that fails doesn't stop the others."""
     device = find_robot(adb)
     if device is None:
         return 0
@@ -124,16 +128,28 @@ def pull(adb):
 
     pulled = read_json(PULLED, {})
     count = 0
-    for name, size in sorted(logs, reverse=True):  # newest first, in case the robot gets turned off
-        if pulled.get(name) == size:
+    logs.sort(reverse=True)  # newest first, in case the robot gets turned off
+    logs.sort(key=lambda log: log[0] in retry_copy)  # and the ones that failed before last
+    for name, size in logs:
+        if pulled.get(name) == size or time.time() < retry_copy.get(name, 0):
             continue
         status(f"Copying {name} from the robot")
         part = REPO / ".git" / "robotlogs-pull.part"
-        run(adb, "-s", device, "pull", f"{HUB_FOLDER}/{name}", part, timeout=600)
-        if part.stat().st_size != size:
-            continue  # it changed while copying, next time
-        part.replace(LOGS / name)
-        describe(name)
+        try:
+            run(adb, "-s", device, "pull", f"{HUB_FOLDER}/{name}", part, timeout=600)
+            if part.stat().st_size != size:
+                continue  # it changed while copying, next time
+            part.replace(LOGS / name)
+            describe(name)
+        except (RuntimeError, OSError) as e:
+            if find_robot(adb) != device:
+                return count  # disconnected, so it isn't this log's fault
+            if "yes" not in run(adb, "-s", device, "shell", f"[ -e {HUB_FOLDER}/{name} ] && echo yes || echo no"):
+                continue  # the robot deletes its oldest logs to make room
+            retry_copy[name] = time.time() + RETRY_COPY_S
+            status(f"Couldn't copy {name}, trying again in {RETRY_COPY_S // 60} minutes. {e}")
+            continue
+        retry_copy.pop(name, None)
         pulled[name] = size
         write_json(PULLED, pulled)
         count += 1
@@ -178,22 +194,25 @@ def describe(name):
         return  # not downloaded from GitHub yet
     texts, battery, match = {}, [], None
     enabled_at, last, ran = None, 0, 0
-    for seconds, key, kind, value in read_log(LOGS / name):
-        last = seconds
-        if kind == "string" and key.startswith("Info/"):
-            texts[key[5:]] = value.decode("utf-8", "replace")
-        elif key == "Info/Match":
-            match = int(struct.unpack("<d", value)[0])
-        elif key == "Robot/BatteryVolts":
-            volts = struct.unpack("<d", value)[0]
-            if volts > 1:  # 0 until the first reading
-                battery.append(volts)
-        elif key == "DS:enabled":
-            if value[0]:
-                enabled_at = seconds
-            elif enabled_at is not None:
-                ran += seconds - enabled_at
-                enabled_at = None
+    try:
+        for seconds, key, kind, value in read_log(LOGS / name):
+            last = seconds
+            if kind == "string" and key.startswith("Info/"):
+                texts[key[5:]] = value.decode("utf-8", "replace")
+            elif key == "Info/Match":
+                match = int(struct.unpack("<d", value)[0])
+            elif key == "Robot/BatteryVolts":
+                volts = struct.unpack("<d", value)[0]
+                if volts > 1:  # 0 until the first reading
+                    battery.append(volts)
+            elif key == "DS:enabled":
+                if value[0]:
+                    enabled_at = seconds
+                elif enabled_at is not None:
+                    ran += seconds - enabled_at
+                    enabled_at = None
+    except (ValueError, IndexError, struct.error, MemoryError):
+        pass  # damaged log. list it with whatever was readable
     if enabled_at is not None:
         ran += last - enabled_at
     write_json(path, {
@@ -225,12 +244,14 @@ def ran_for(info):
     return f"{seconds // 60}:{seconds % 60:02}" if seconds else "init only"
 
 
-def write_index():
-    """README.md of the log repo: every log, newest first, one table per day."""
+def write_index(skip=()):
+    """README.md of the log repo: every log, newest first, one table per day. skip = names without .wpilog."""
     lines = ["# Robot logs", "", "Written by `tools/robotlogs` in the robot code repo, so edits here get replaced.",
              "To add a note, open **Robot logs** on your desktop."]
     day = None
     for name, info in all_logs():
+        if name in skip:
+            continue
         t = when(name)
         this_day = f"{t:%A, %B} {t.day}, {t.year}" if t else "Unknown date"
         if this_day != day:
@@ -252,7 +273,7 @@ def merging():
 
 
 def commit(message):
-    git("add", "-A")
+    git("add", "-A", timeout=1800)  # reads every new log, which can be gigabytes the first time
     if git("status", "--porcelain") or merging():
         git("commit", "-m", message)
 
@@ -275,8 +296,33 @@ def keep_notes():
             write_json(REPO / name, {**ours, "note": note})
 
 
+def send_logs():
+    """Sends the staged logs' data to GitHub. Returns {name without .wpilog: why} for the ones it wouldn't take."""
+    paths = git("diff", "--cached", "--name-only", "--diff-filter=AM", "@{u}", "--", "logs").splitlines()
+    # what git itself stores for a log is a few lines of text, with the LFS id in it
+    ids = {path: re.search(r"sha256:(\w+)", git("show", f":{path}"))[1] for path in paths}
+
+    def send(some):
+        git("lfs", "push", "--object-id", "origin", *(ids[path] for path in some), timeout=3600)
+
+    refused = {}
+    for i in range(0, len(paths), 100):  # Windows limits how long a command can be
+        group = paths[i:i + 100]
+        try:
+            send(group)
+        except RuntimeError:  # find out which. the ones that made it aren't sent twice
+            for path in group:
+                try:
+                    send([path])
+                except RuntimeError as e:
+                    if not github_reachable():
+                        raise
+                    refused[Path(path).stem] = str(e)
+    return refused
+
+
 def upload():
-    """Sends everything new to GitHub, and gets what other computers sent."""
+    """Sends everything new to GitHub, and gets what other computers sent. Returns the logs GitHub refused, and why."""
     commit("Add robot logs")
     git("fetch", timeout=300)
     try:
@@ -292,9 +338,20 @@ def upload():
     for info in INFO.glob("*.json"):
         if not (LOGS / (info.stem + ".wpilog")).exists():
             info.unlink()  # you deleted the log
-    write_index()
     commit("Update the list of logs")
-    git("push", timeout=3600)
+
+    # GitHub turns down a whole push if one log in it is missing. so undo the commits (the files stay as they are),
+    # send the logs first, and commit only the ones that made it. the rest get another try next time
+    git("reset", "--soft", "@{u}")
+    refused = send_logs()
+    for name in refused:
+        git("reset", "-q", "--", f"logs/{name}.wpilog", f"info/{name}.json")
+    write_index(skip=refused)
+    git("add", "README.md")
+    if git("diff", "--cached", "--name-only"):
+        git("commit", "-m", "Add robot logs")
+        git("push", timeout=3600)
+    return refused
 
 
 # ---------- commands ----------
@@ -309,6 +366,7 @@ def sync():
     """Runs next to the window's list of logs until the window is closed."""
     next_upload = 0
     problem = None
+    refused = {}
     while True:
         try:
             adb = find_adb()
@@ -318,6 +376,7 @@ def sync():
             if count:
                 status(f"Copied {count} new log{'s' * (count > 1)} from the robot. Press Enter to see the list.")
                 next_upload = 0
+                refused = {}  # so it says again how the upload went
             problem = None
         except Exception as e:
             if str(e) != problem:  # once, not every 10 seconds
@@ -328,10 +387,16 @@ def sync():
             new = pending()
             if (new and time.time() >= next_upload or time.time() >= next_upload + CHECK_GITHUB_S) and github_reachable():
                 next_upload = time.time() + RETRY_UPLOAD_S  # only matters if this one fails
-                upload()
-                next_upload = time.time()
-                if new:
-                    status("Everything is on GitHub")
+                before, refused = refused, upload()
+                if not refused:
+                    next_upload = time.time()
+                    if new:
+                        status("Everything is on GitHub")
+                elif refused.keys() != before.keys():  # once, not every 2 minutes
+                    status("GitHub didn't take these logs. They're safe on this computer, and it keeps trying. "
+                           "Everything else is on GitHub.")
+                    for name, why in refused.items():
+                        print(f"  {name}: {why}")
         except Exception as e:
             status(f"Upload failed, trying again in {RETRY_UPLOAD_S // 60} minutes. Logs are safe on this computer. {e}")
         time.sleep(CHECK_ROBOT_S)

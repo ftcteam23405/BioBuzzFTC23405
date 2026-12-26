@@ -35,6 +35,7 @@ menu item is **Open Multiple...** and takes up to 10.
 
 ## Problems
 - **What is it doing?** The window says when it copies or uploads something, and shows any errors.
+- **One log won't copy or upload?** The others still go through, and it keeps trying that one.
 - **Closed it too early?** Nothing is lost. It picks up where it stopped the next time you open it.
 - **Deleting a log** from `RobotLogs/logs` also takes it off the list on GitHub. This computer won't copy it
   from the robot again, but another one that never had it still can.

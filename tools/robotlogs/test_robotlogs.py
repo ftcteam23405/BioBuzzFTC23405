@@ -1,4 +1,5 @@
 """Runs the whole path with a fake robot and a real git + LFS repository in a temp folder.  python -m unittest"""
+import hashlib
 import os
 import shutil
 import struct
@@ -36,6 +37,10 @@ class RobotLogsTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.robot = {}  # name -> (bytes, seconds since it changed)
         self.connected = True
+        self.bad = set()  # logs that won't copy
+        self.refused = set()  # LFS ids GitHub won't take
+        self.copied = []  # every copy tried, in order
+        rl.retry_copy.clear()
         self.real_run = rl.run
         rl.run = self.run_with_fake_adb
         self.addCleanup(setattr, rl, "run", self.real_run)
@@ -54,12 +59,27 @@ class RobotLogsTest(unittest.TestCase):
 
     def run_with_fake_adb(self, *args, **options):
         if args[0] != "adb":
+            if "--object-id" in args and self.refused.intersection(args):
+                # like the real thing: the rest of the group still goes up
+                rest = [a for a in args if a not in self.refused]
+                if rest[-1] != "origin":
+                    self.real_run(*rest, **options)
+                raise RuntimeError("simulated: too big")
+            if "push" in args and "lfs" not in args and self.refused:
+                staged = self.real_run("git", "-C", rl.REPO, "lfs", "ls-files", "--long")
+                assert not any(i in staged for i in self.refused), "pushed a commit with a refused log in it"
             return self.real_run(*args, **options)
         if args[1] == "devices":
             return "List of devices attached\n" + ("hub\tdevice\nphone\tunauthorized" if self.connected else "")
         if args[3] == "pull":
-            Path(args[5]).write_bytes(self.robot[args[4].rsplit("/", 1)[1]][0])
+            name = args[4].rsplit("/", 1)[1]
+            self.copied.append(name)
+            if name in self.bad or name not in self.robot:
+                raise RuntimeError("simulated: adb took too long")
+            Path(args[5]).write_bytes(self.robot[name][0])
             return ""
+        if "[ -e" in args[4]:
+            return "yes" if any(f"/{name} " in args[4] for name in self.robot) else "no"
         if "echo yes" in args[4]:
             return "yes"
         now = 1_000_000
@@ -203,6 +223,84 @@ class RobotLogsTest(unittest.TestCase):
         moved.rename(self.remote)
         rl.upload()
         self.assertIn("Auto_RED", self.on_github("README.md"))
+
+    def test_one_log_that_wont_copy(self):
+        self.computer("a")
+        old, bad, new = ("2026-12-24_15-00-00_Old_RED.wpilog", "2026-12-24_16-00-00_Bad_RED.wpilog",
+                         "2026-12-24_17-00-00_New_RED.wpilog")
+        self.robot = {name: (log_bytes(), 60) for name in (old, bad)}
+        self.bad = {bad}
+        self.assertEqual(rl.pull("adb"), 1)
+        self.robot[new] = (log_bytes(), 60)
+        self.assertEqual(rl.pull("adb"), 1)
+        self.assertEqual(self.copied, [bad, old, new])  # not tried again right away
+
+        rl.retry_copy[bad] = 0
+        self.bad = set()
+        self.assertEqual(rl.pull("adb"), 1)
+        self.assertEqual({p.name for p in rl.LOGS.iterdir()}, {old, bad, new})
+
+    def test_robot_deletes_a_log_during_the_copy(self):
+        self.computer("a")
+        gone, kept = "2026-12-24_16-00-00_Gone_RED.wpilog", "2026-12-24_15-00-00_Kept_RED.wpilog"
+        self.robot = {name: (log_bytes(), 60) for name in (gone, kept)}
+        fake = rl.run
+
+        def run(*args, **options):
+            if args[0] == "adb" and args[3:4] == ("pull",):
+                self.robot.pop(gone, None)
+            return fake(*args, **options)
+        rl.run = run
+        self.assertEqual(rl.pull("adb"), 1)
+        self.assertEqual(rl.retry_copy, {})
+
+    def test_unplugged_during_a_copy_blames_no_log(self):
+        self.computer("a")
+        names = ["2026-12-24_16-00-00_A_RED.wpilog", "2026-12-24_15-00-00_B_RED.wpilog"]
+        self.robot = {name: (log_bytes(), 60) for name in names}
+        self.bad = set(names)
+        fake = rl.run
+
+        def run(*args, **options):
+            if args[0] == "adb" and args[3:4] == ("pull",):
+                self.connected = False
+            return fake(*args, **options)
+        rl.run = run
+        self.assertEqual(rl.pull("adb"), 0)
+        self.assertEqual((len(self.copied), rl.retry_copy), (1, {}))
+
+    def test_one_log_github_wont_take(self):
+        self.computer("a")
+        big, small, later = ("2026-12-24_15-00-00_Big_RED.wpilog", "2026-12-24_16-00-00_Small_RED.wpilog",
+                             "2026-12-24_17-00-00_Later_RED.wpilog")
+        data = {big: log_bytes((12.0, 11.0)), small: log_bytes(), later: log_bytes((12.5, 12.0))}
+        self.refused = {hashlib.sha256(data[big]).hexdigest()}
+        self.robot = {name: (data[name], 60) for name in (big, small)}
+        rl.pull("adb")
+        # an older version of this tool left a commit with the bad log in it
+        rl.commit("Add robot logs")
+        self.assertEqual(set(rl.upload()), {big[:-7]})
+        self.robot[later] = (data[later], 60)
+        rl.pull("adb")
+        self.assertEqual(set(rl.upload()), {big[:-7]})
+        index = self.on_github("README.md")
+        self.assertIn(small, index)
+        self.assertIn(later, index)
+        self.assertNotIn(big, index)
+        self.assertTrue((rl.LOGS / big).exists())
+        self.assertTrue(rl.pending())
+
+        self.refused = set()
+        self.assertEqual(rl.upload(), {})
+        self.assertIn(big, self.on_github("README.md"))
+        self.assertFalse(rl.pending())
+
+    def test_damaged_log_is_still_listed(self):
+        self.computer("a")
+        name = "2026-12-24_15-00-00_Teleop_RED.wpilog"
+        self.robot[name] = (log_bytes() + record(0, 0, b"\0\1"), 60)
+        self.assertEqual(rl.pull("adb"), 1)
+        self.assertEqual(rl.read_json(rl.INFO / (name[:-7] + ".json"), {})["opmode"], "Teleop")
 
     def test_log_cut_off_by_power_loss(self):
         self.computer("a")
