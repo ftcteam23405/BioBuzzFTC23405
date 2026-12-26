@@ -21,6 +21,7 @@ public class WpiLogWriter {
     private static final int FLUSH_MS = 250;           // most data lost if the robot loses power
     private static final int MAX_BUFFER = 4 * 1024 * 1024; // stop buffering past this if the disk is stuck
     private static final int HEADER_BYTES = 17;        // biggest record header
+    static long maxBytes = 500_000_000;                // the file ends here, so a forgotten opmode can't fill the hub
 
     private static class Entry {
         final int id;
@@ -161,7 +162,8 @@ public class WpiLogWriter {
     private void writeLoop() {
         try {
             boolean last = false;
-            while (!last) {
+            long written = 0;
+            while (!last && written < maxBytes) {
                 ByteBuffer full;
                 synchronized (this) {
                     if (!closed) wait(FLUSH_MS);
@@ -169,6 +171,7 @@ public class WpiLogWriter {
                     full = filling;
                     filling = spare;
                 }
+                written += full.position();
                 out.write(full.array(), 0, full.position());
                 out.flush();
                 ((Buffer) full).clear();
