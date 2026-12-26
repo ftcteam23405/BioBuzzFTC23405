@@ -8,7 +8,9 @@ import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.robotcore.external.navigation.VoltageUnit;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
@@ -38,6 +40,11 @@ public class ShooterTester extends OpMode {
     private DcMotorEx turret; // only read, so shot lab can tell if it moved
     private final ShotLog shotLog = new ShotLog();
 
+    // each hub's own voltage. the shooter motor is on the control hub, the intake and transfer on the expansion hub
+    private final ElapsedTime voltageTimer = new ElapsedTime();
+    private double controlHubVolts = Double.NaN;
+    private double expansionHubVolts = Double.NaN;
+
     @Override
     public void init() {
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
@@ -52,6 +59,7 @@ public class ShooterTester extends OpMode {
 
     @Override
     public void start() {
+        readHubVoltages();
         shotLog.start();
     }
 
@@ -87,12 +95,23 @@ public class ShooterTester extends OpMode {
 
         shooter.periodic();
         if (shooter.getTargetVelocity() > 0) {
+            if (voltageTimer.seconds() > 0.1) readHubVoltages();
             // no goal here, so no distance
             shotLog.add(shooter.getTargetVelocity(), shooter.getVelocity(), shooter.getPower(),
                     shooter.getBatteryVoltage(), shooter.getHoodPos(), Double.NaN, transfer.getPower() > 0,
-                    turret.getCurrentPosition());
+                    turret.getCurrentPosition(), transfer.isFull(), shooter.getPosition(), shooter.getCurrent(),
+                    controlHubVolts, expansionHubVolts);
         }
         addTelemetry();
+    }
+
+    private void readHubVoltages() {
+        voltageTimer.reset();
+        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
+            double volts = hub.getInputVoltage(VoltageUnit.VOLTS);
+            if (hub.isParent()) controlHubVolts = volts;
+            else expansionHubVolts = volts;
+        }
     }
 
     private void addTelemetry() {
@@ -103,6 +122,8 @@ public class ShooterTester extends OpMode {
         joinedTelemetry.addData("At Target", shooter.atTarget());
         joinedTelemetry.addData("Power", shooter.getPower());
         joinedTelemetry.addData("Battery", String.format("%.2f V", shooter.getBatteryVoltage()));
+        joinedTelemetry.addData("Hub voltages", String.format("control %.2f V, expansion %.2f V",
+                controlHubVolts, expansionHubVolts));
         joinedTelemetry.addData("Hood Pos", String.format("%.3f", hoodPos));
         joinedTelemetry.addLine();
         //joinedTelemetry.addData("Intake Full", intake.isFull());

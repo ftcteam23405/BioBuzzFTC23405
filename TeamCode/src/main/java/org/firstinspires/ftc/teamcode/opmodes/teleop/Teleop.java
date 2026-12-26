@@ -218,7 +218,8 @@ public class Teleop extends OpMode {
         double velocity = robot.shooter.getVelocity();
         shotLog.add(target, velocity, robot.shooter.getPower(), robot.shooter.getBatteryVoltage(),
                 robot.shooter.getHoodPos(), robot.shooter.getGoalDistance(), isShooting(),
-                robot.turret.getPosition());
+                robot.turret.getPosition(), robot.transfer.isFull(), robot.shooter.getPosition(),
+                Double.NaN, Double.NaN, Double.NaN); // current and hub voltages are extra hub commands
 
         if (!logShooter) return;
         double current = robot.shooter.getCurrent();

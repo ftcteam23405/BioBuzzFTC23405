@@ -22,8 +22,9 @@ import fi.iki.elonen.NanoHTTPD;
 // add() only fills an array, so it costs nothing in the loop. save() writes the file on its own thread after
 // the opmode stops, and the robot's web server hands it out at http://192.168.43.1:8080/shotlog
 public class ShotLog {
-    private static final String HEADER = "t,target,velocity,power,battery,hood,distance,shooting,turret";
-    private static final int COLUMNS = 9;
+    private static final String HEADER = "t,target,velocity,power,battery,hood,distance,shooting,turret,"
+            + "laser,position,current,control_hub_volts,expansion_hub_volts";
+    private static final int COLUMNS = 14;
     private static final int MAX_ROWS = 60000; // ~10 min at 100 hz, new rows are dropped after that
 
     private static final File FILE = new File(AppUtil.FIRST_FOLDER, "shotlog.csv");
@@ -41,9 +42,11 @@ public class ShotLog {
         startWallMs = System.currentTimeMillis();
     }
 
-    // call once per loop, right after the shooter was updated. turret is in motor ticks, only used to see if it moved
+    // call once per loop, right after the shooter was updated. turret and position (the flywheel's encoder) are in
+    // motor ticks. use NaN for anything that wasn't read
     public void add(double target, double velocity, double power, double battery, double hood, double distance,
-                    boolean shooting, double turret) {
+                    boolean shooting, double turret, boolean laser, double position, double current,
+                    double controlHubVolts, double expansionHubVolts) {
         if (rows >= MAX_ROWS) return;
         if ((rows + 1) * COLUMNS > data.length) data = Arrays.copyOf(data, data.length * 2);
 
@@ -57,6 +60,11 @@ public class ShotLog {
         data[i + 6] = distance;
         data[i + 7] = shooting ? 1 : 0;
         data[i + 8] = turret;
+        data[i + 9] = laser ? 1 : 0;
+        data[i + 10] = position;
+        data[i + 11] = current;
+        data[i + 12] = controlHubVolts;
+        data[i + 13] = expansionHubVolts;
         rows++;
     }
 

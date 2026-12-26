@@ -132,6 +132,11 @@ public class Shooter {
         return shooterMotor.getVelocity();
     }
 
+    // encoder ticks. getVelocity() comes in steps of 20 ticks/s, so shot lab uses this to see small slowdowns
+    public double getPosition() {
+        return shooterMotor.getCurrentPosition();
+    }
+
     public boolean atTarget() {
         return (targetVelocity > 0) && Math.abs(targetVelocity - getVelocity()) < tolerance;
     }
