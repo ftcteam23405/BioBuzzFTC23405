@@ -171,8 +171,20 @@ class BounceTest(unittest.TestCase):
             t.hulls.append(np.array(around) + c)
         return t
 
+    @staticmethod
+    def join(first, *rest):
+        """The same ball followed through several pieces of its path, with a little measuring noise, most in the first piece."""
+        noise = [0.3] * len(first.pts) + [0.1] * sum(len(t.pts) for t in rest)
+        for t in rest:
+            first.frames += t.frames
+            first.pts += t.pts
+            first.hulls += t.hulls
+        jitter = np.random.default_rng(1).normal(0, 1, (len(first.pts), 2))
+        first.pts = [tuple(p + n * j) for p, n, j in zip(first.pts, noise, jitter)]
+        return first
+
     def count(self, *tracks):
-        shots, info = measure(list(tracks), np.arange(600) / 30, Settings(yellow_in=2.8))
+        shots, info = measure(list(tracks), np.arange(1600) / 30, Settings(yellow_in=2.8))
         self.assertEqual(info["fps"], 240)
         return len(shots), info["bounces"]
 
@@ -180,6 +192,25 @@ class BounceTest(unittest.TestCase):
         shot = self.ball(0, 0, 20, 68, 186, 250)                 # lands about 71 in away
         self.assertEqual(self.count(shot), (1, 0))
         self.assertEqual(self.count(shot, self.ball(262, 74, 2, 25, 82, 90)), (1, 1))
+
+    def test_ball_that_left_the_picture_before_bouncing(self):
+        # goes out of the top still rising, comes back almost a second later, lands and bounces
+        up = self.ball(0, 0, 40, 40, 190, 25)
+        back = self.join(self.ball(213, 36, 40, 40, -100, 48), self.ball(261, 44, 12, 10, 85, 120))
+        self.assertEqual(self.count(up, back), (1, 1))
+
+    def test_shot_and_bounces_followed_as_one_ball(self):
+        whole = self.join(self.ball(0, 0, 20, 68, 186, 250), self.ball(250, 71, 2, 25, 120, 148),
+                          self.ball(398, 86, 2, 15, 70, 86))
+        self.assertEqual(self.count(whole)[0], 1)
+        shots, _ = measure([whole], np.arange(1600) / 30, Settings(yellow_in=2.8))
+        self.assertAlmostEqual(shots[0]["speed"], math.hypot(68, 186), delta=3)
+
+    def test_swinging_the_arm_back_is_not_a_bounce(self):
+        swing = self.ball(0, 0, 0, 0, 0, 40)
+        swing.pts = [(100, 700 + 100 * math.sin(math.pi * i / 40)) for i in range(40)]
+        throw = self.ball(40, 0, 13, 68, 186, 200)
+        self.assertEqual(self.count(self.join(swing, throw)), (1, 0))
 
     def test_quick_second_shot_still_counts(self):
         shot = self.ball(0, 0, 20, 68, 186, 250)

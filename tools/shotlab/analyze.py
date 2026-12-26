@@ -18,6 +18,7 @@ DRAG = 0.0013  # 1/in, slowdown = DRAG * speed^2. estimate for a 2.8 in holey ba
 REAL_FPS = [30, 60, 120, 240, 480, 960]
 FIT_SECONDS = 0.2  # only fit the start of the flight, drag bends the path after that (0.4% error at 0.2 s)
 MAX_SIDE = 1280
+SHORT_FLIGHT = 0.12  # seconds. less than this is too little of the path to trust the speed
 MIN_BALL_PX = 10
 CLOCKS_AGREE = 30  # s, how far apart the phone's, computer's and robot's idea of when the shots were can be
 EDGE = 5  # px. balls this close to the edge are probably cut off
@@ -271,16 +272,17 @@ def poly(t, v):
     return c, math.sqrt(np.mean(res ** 2)), var * np.linalg.pinv(A.T @ A)
 
 
-def free_flight(track, times):
-    """The part of the track where the ball is flying free, as indexes (start, end). None if it isn't a shot.
+def free_flight(track, times, stop=None):
+    """The part of the track (before index stop) where the ball is flying free, as indexes (start, end).
+    None if it isn't a shot.
 
     Finds a piece that is clearly a parabola, then grows it both ways until the ball stops following it. Going
     backwards that is the hand or shooter letting go, going forwards it's the ball hitting something.
     """
-    n = len(track.pts)
+    n = len(track.pts) if stop is None else stop
     if n < 8 or track.diam < MIN_BALL_PX:
         return None
-    p, t = np.array(track.pts), times[track.frames]
+    p, t = np.array(track.pts[:n]), times[track.frames[:n]]
     limit = max(0.05 * track.diam, 0.7)
 
     def fit(s, e):
@@ -333,6 +335,28 @@ def free_flight(track, times):
     return s, e
 
 
+def fell_first(track, s, e, times):
+    """True if the ball was falling right before this flight, so the flight is a bounce and not a shot."""
+    p, t = np.array(track.pts), times[track.frames]
+    j = min(e, s + 40)
+    out = poly(t[s:j] - t[s], p[s:j, 1])[0]
+    best = None
+    for end in range(s + 1, s - 6, -1):  # the frames where it touches the floor fit neither flight
+        i = end - 12
+        if i < 0:
+            break
+        tt = t[i:end] - t[end - 1]
+        cy, off, _ = poly(tt, p[i:end, 1])
+        off = math.hypot(off, poly(tt, p[i:end, 0])[1])
+        if best is None or off < best[0]:
+            best = (off, cy)
+    if best is None or best[0] > max(0.05 * track.diam, 0.7):
+        return False
+    down, up = best[1][1], -out[1]
+    # a hand swinging back before a throw also goes down first, but the throw is faster than the swing
+    return best[1][0] > 0 and down > up
+
+
 def is_bounce(first, second, times, inch):
     """True if the second flight is the first ball coming back up off the floor, not a new shot."""
     (a, s1, e1), (b, s2, e2) = first, second
@@ -383,8 +407,12 @@ def landing(speed, angle_deg, height):
 def measure(tracks, times, cfg):
     sizes = {"yellow": cfg.yellow_in, "blue": cfg.blue_in}
     flights = []
+    bounces = []
     for t in tracks:
         seg = free_flight(t, times)
+        while seg and fell_first(t, *seg, times):
+            bounces.append((t, *seg, ball_width(t, *seg)))
+            seg = free_flight(t, times, stop=seg[0])  # the shot itself may be earlier in the same track
         if seg:
             flights.append((t, *seg, ball_width(t, *seg)))
     if not flights:
@@ -392,6 +420,7 @@ def measure(tracks, times, cfg):
     flights.sort(key=lambda f: times[f[0].frames[f[1]]])
     bounced = [any(is_bounce(f[:3], g[:3], times, sizes[f[0].color] / f[3]) for f in flights[:i])
                for i, g in enumerate(flights)]
+    bounces += [f for f, b in zip(flights, bounced) if b]
     flights = [f for f, b in zip(flights, bounced) if not b]
 
     # every shot is in the same plane, so share one scale per color instead of adding noise to each shot
@@ -400,8 +429,12 @@ def measure(tracks, times, cfg):
 
     # slow-mo files are often stamped with playback time. gravity tells us how much they were slowed down
     stamped = 1 / np.median(np.diff(times))
+    # a bounce shows gravity just as well as a shot, and a long flight shows it much better than a short one
+    longest = max(e - s for _, s, e, _ in flights + bounces)
     g_seen = []
-    for t, s, e, _ in flights:
+    for t, s, e, _ in flights + bounces:
+        if e - s < longest / 2 or t.color not in scale:
+            continue
         tt = times[t.frames[s:e]]
         c, _, _ = poly(tt - tt[0], np.array(t.pts)[s:e, 1])
         g_seen.append(2 * c[0] * scale[t.color])
@@ -426,7 +459,8 @@ def measure(tracks, times, cfg):
             n=len(shots) + 1, color=t.color, video_t=float(real[t.frames[s]]), speed=speed, angle=angle,
             noise=noise, width_px=width, frames=int(e - s), land=landing(speed, angle, cfg.goal_height_in),
             path=[t.pts[i] for i in range(s, e)]))
-    return shots, dict(fps=fps, file_fps=float(stamped), bounces=sum(bounced), gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
+    return shots, dict(fps=fps, file_fps=float(stamped), bounces=len(bounces),
+                       gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
 
 
 # ---------------------------------------------------------------- robot log
@@ -584,6 +618,10 @@ def notes(shots, groups, info, cfg):
                    "off. Check the ball size, and that the phone was level and square to the shot.")
     if info["shaky"]:
         out.append("The phone was moving. That was corrected, but a tripod or a stack of books is more accurate.")
+    short = [str(s["n"]) for s in shots if s["frames"] / info["fps"] < SHORT_FLIGHT]
+    if short:
+        out.append(f"Shot{'s' * (len(short) > 1)} {', '.join(short)} left the picture too soon to measure well. "
+                   "Move the phone back or aim it higher.")
     if info["bounces"]:
         out.append(f"Left out {info['bounces']} bounce{'s' * (info['bounces'] > 1)} off the floor.")
     if info["fps"] < 120:
