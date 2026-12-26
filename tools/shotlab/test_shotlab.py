@@ -156,6 +156,16 @@ class HandheldTest(unittest.TestCase):
             self.assertAlmostEqual(shot["speed"] / true, 1, delta=0.03)
             self.assertAlmostEqual(shot["angle"], ANGLE, delta=1.5)
 
+        # drawn over the video, the path has to be on the ball in every frame, shake included
+        overlay = result["overlay"]
+        for shot, speed, start in zip(overlay["shots"], SPEEDS, TIMES):
+            ball = flight(speed, 1 / 240)
+            for frame, point in zip(shot["frames"], shot["path"]):
+                x, y = ball[frame - round(start * 240)]
+                dx, dy = shake(frame)
+                seen = np.reshape(overlay["moves"][frame], (2, 3)) @ [*point, 1]
+                self.assertLess(math.dist(seen, (200 + x * PX + dx, 545 - y * PX + dy)), 2)
+
 
 class BounceTest(unittest.TestCase):
     @staticmethod

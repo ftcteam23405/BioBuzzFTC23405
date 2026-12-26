@@ -472,7 +472,7 @@ def measure(tracks, times, cfg):
         shots.append(dict(
             n=len(shots) + 1, color=t.color, video_t=float(real[t.frames[s]]), speed=speed, angle=angle,
             noise=noise, width_px=width, frames=int(e - s), land=landing(speed, angle, cfg.goal_height_in),
-            path=[t.pts[i] for i in range(s, e)]))
+            path=[t.pts[i] for i in range(s, e)], path_frames=t.frames[s:e]))
     return shots, dict(fps=fps, file_fps=float(stamped), bounces=len(bounces), slow=slow,
                        gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
 
@@ -679,6 +679,15 @@ def draw(bg, shots):
     return img
 
 
+def make_overlay(shots, times, moves, size):
+    """What the page needs to draw the paths over the video. The paths are lined up with the first frame, and
+    "moves" says where that is in every other frame. None if the phone was still."""
+    return dict(width=size[0], height=size[1], times=[round(float(t), 4) for t in times],
+                moves=moves and [[round(float(v), 5) for v in m.ravel()] for m in moves],
+                shots=[dict(n=s["n"], frames=[int(f) for f in s["path_frames"]],
+                            path=[[round(float(v), 1) for v in p] for p in s["path"]]) for s in shots])
+
+
 def analyze(video, log_text=None, cfg=None, now=None, progress=lambda p: None):
     """now: this computer's clock (unix s) when the log was fetched."""
     cfg = cfg or Settings()
@@ -704,7 +713,7 @@ def analyze(video, log_text=None, cfg=None, now=None, progress=lambda p: None):
 
     groups = summarize(shots)
     return dict(shots=shots, groups=groups, info=info, sync=message, notes=notes(shots, groups, info, cfg),
-                image=draw(bg, shots))
+                image=draw(bg, shots), overlay=make_overlay(shots, times, moves, bg.shape[1::-1]))
 
 
 def to_csv(result):

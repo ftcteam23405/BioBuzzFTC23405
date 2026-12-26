@@ -99,8 +99,9 @@ def worker():
             folder = Path(job["path"]).parent
             cv2.imwrite(str(folder / "paths.jpg"), result.pop("image"))
             (folder / "shots.csv").write_bytes(to_csv(result).encode())  # write_text doubles the line ends on Windows
+            (folder / "overlay.json").write_text(json.dumps(result.pop("overlay")))
             for s in result["shots"]:
-                s.pop("path")
+                del s["path"], s["path_frames"]
             if source and source != "robot":
                 result["sync"] += f" (log: {source})"
             job.update(status="done", result=result, version=time.time())
@@ -160,6 +161,9 @@ def my_ip():
 def qr(text):
     big = cv2.resize(cv2.QRCodeEncoder.create().encode(text), None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
     return cv2.imencode(".png", big)[1].tobytes()
+
+
+FILE_TYPES = {".jpg": "image/jpeg", ".csv": "text/csv", ".json": "application/json"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -242,11 +246,11 @@ class Handler(BaseHTTPRequestHandler):
             file = Path(jobs[m[1]]["path"]).with_name(m[2] + ".mp4")
             if file.exists():
                 return self.send_video(file)
-        m = re.fullmatch(r"/result/(\d+)/(paths\.jpg|shots\.csv)", path)
+        m = re.fullmatch(r"/result/(\d+)/(paths\.jpg|shots\.csv|overlay\.json)", path)
         if m and m[1] in jobs:
             file = Path(jobs[m[1]]["path"]).parent / m[2]
             if file.exists():
-                return self.reply(file.read_bytes(), "image/jpeg" if m[2].endswith("jpg") else "text/csv")
+                return self.reply(file.read_bytes(), FILE_TYPES[Path(m[2]).suffix])
         self.reply({"error": "not found"}, code=404)
 
     def do_POST(self):

@@ -54,8 +54,9 @@ Set the exact ball diameters under Settings. A wrong size shifts every speed by 
 - **Page won't open on the phone:** both need the robot's WiFi. Turn off mobile data if the phone keeps leaving it.
 - **Robot not found:** `python shotlab.py --robot <address>`, or open `http://192.168.43.1:8080/shotlog` in a browser,
   save it, and use "Use a log file".
-- **Watch the video** on the results card: step through frames, change the speed, or jump to a shot. If your browser
-  can't play the phone's video, Shot Lab makes a copy it can play.
+- **Watch the video** on the results card: step through frames, change the speed, jump to a shot, or press
+  **Show path** to draw the ball's path over it. If your browser can't play the phone's video, Shot Lab makes a
+  copy it can play.
 - **Bounces** off the floor aren't counted as shots. Neither is anything less than half as fast as the fastest shot,
   which is usually a ball carried by hand.
 - **Videos** are kept in `data/`. Delete that folder any time to free up space.

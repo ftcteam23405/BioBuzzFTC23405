@@ -35,7 +35,11 @@ label.field input, label.field select { display: block; width: 130px; font: inhe
   padding: 8px; border-radius: 8px } .pair > div { flex: 1; min-width: 260px } ol { padding-left: 20px; margin: 8px 0 }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
 label.wide input { width: 260px }
-.player video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; display: block; margin: 12px 0 8px }
+.player video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; display: block }
+.screen { position: relative; margin: 12px 0 8px } .screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+.player:fullscreen { background: var(--card); padding: 8px; display: flex; flex-direction: column }
+.player:fullscreen .screen { flex: 1; min-height: 0; margin-top: 0 } .player:fullscreen video { height: 100%; max-height: none }
+.plain[aria-pressed=true] { border-color: var(--pink); color: var(--pink) }
 .player .row { gap: 8px; margin-bottom: 8px } .player select { font: inherit; font-size: 14px; padding: 7px; border: 1px solid var(--line);
   border-radius: 8px; background: transparent; color: inherit }
 .error { color: light-dark(#b3261e, #ff8a80) }
@@ -165,7 +169,58 @@ function makePlayer(id) {
   speed.onchange = setSpeed
   const jumps = el('span', null, 'row'); jumps.style.margin = 0
   row.append(button('◀ Frame', 'Back one frame', step(-1)), button('Frame ▶', 'Forward one frame', step(1)), speed, jumps)
-  box.append(v, note, row)
+  const screen = el('div', null, 'screen'), canvas = el('canvas')
+  screen.append(v, canvas); box.append(screen, note, row)
+
+  // the ball's path, drawn over the video
+  let overlay = null, version = 0, showPath = false, seconds = 0
+  const pathButton = button('Show path', "Show the ball's path", async () => {
+    showPath = !showPath; pathButton.setAttribute('aria-pressed', showPath); await loadPath(); drawPath()
+  })
+  pathButton.setAttribute('aria-pressed', false); pathButton.hidden = true
+  async function loadPath() {
+    if (!showPath || overlay?.version == version) return
+    const wanted = version, r = await fetch(`/result/${id}/overlay.json?${wanted}`)
+    if (r.ok) overlay = { version: wanted, ...await r.json() }
+  }
+  function drawPath() {
+    const c = canvas.getContext('2d'), dpr = devicePixelRatio, w = canvas.clientWidth, h = canvas.clientHeight
+    canvas.width = w * dpr; canvas.height = h * dpr  // also clears it
+    if (!showPath || !overlay || !v.videoWidth) return
+    // the video is centered in its box with black bars around it
+    const scale = Math.min(w / v.videoWidth, h / v.videoHeight) * v.videoWidth / overlay.width * dpr
+    let frame = overlay.times.findIndex(t => t > seconds + .5 / fileFps) - 1
+    if (frame < 0) frame = seconds > overlay.times[0] ? overlay.times.length - 1 : 0
+    const [a, b, tx, d, e, ty] = overlay.moves?.[Math.min(frame, overlay.moves.length - 1)] ?? [1, 0, 0, 0, 1, 0]
+    const left = (canvas.width - overlay.width * scale) / 2, top = (canvas.height - overlay.height * scale) / 2
+    const place = ([x, y]) => [left + (a * x + b * y + tx) * scale, top + (d * x + e * y + ty) * scale]
+    const line = (points, color, width) => {
+      c.beginPath(); points.forEach(p => c.lineTo(...p)); c.strokeStyle = color; c.lineWidth = width * dpr; c.stroke()
+    }
+    c.lineJoin = c.lineCap = 'round'; c.font = `600 ${16 * dpr}px system-ui`
+    for (const s of overlay.shots) {
+      const points = s.path.map(place), color = `hsl(${s.n * 94 % 360} 100% 67%)`
+      const flown = points.slice(0, s.frames.filter(f => f <= frame).length)
+      c.globalAlpha = .45; line(points, '#000', 4); line(points, color, 2)  // the whole path
+      c.globalAlpha = 1; line(flown, '#000', 6); line(flown, color, 3.5)    // where the ball has been so far
+      const [x, y] = points.at(-1)
+      c.strokeStyle = '#000'; c.lineWidth = 4 * dpr; c.strokeText(s.n, x + 6 * dpr, y - 6 * dpr)
+      c.fillStyle = color; c.fillText(s.n, x + 6 * dpr, y - 6 * dpr)
+    }
+  }
+  // runs for every frame shown, so the path stays on the ball. older browsers only have the clock
+  const eachFrame = (now, shown) => {
+    seconds = shown?.mediaTime ?? v.currentTime
+    if (showPath) drawPath()
+    v.requestVideoFrameCallback ? v.requestVideoFrameCallback(eachFrame) : requestAnimationFrame(eachFrame)
+  }
+  eachFrame()
+  new ResizeObserver(drawPath).observe(canvas)
+  row.append(pathButton)
+  if (box.requestFullscreen) {  // the video's own full screen button would leave the path behind
+    v.setAttribute('controlslist', 'nofullscreen')
+    row.append(button('Full screen', 'Full screen', () => document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen()))
+  }
   function speeds(options, pick) {
     speed.replaceChildren(...options.map(([value, text]) => { const o = el('option', text); o.value = value; return o }))
     speed.value = pick; setSpeed()
@@ -177,6 +232,8 @@ function makePlayer(id) {
       realFps = info.fps; fileFps = info.file_fps
       speeds([[1, 'Real speed'], [1 / 2, '1/2 speed'], [1 / 4, '1/4 speed'], [1 / 8, '1/8 speed'], [1 / 16, '1/16 speed']], 1 / 8)
     }
+    pathButton.hidden = !job.result?.shots?.length
+    if (job.version && job.version != version) { version = job.version; loadPath().then(drawPath) }
     const shots = job.result?.shots ?? [], now = JSON.stringify(shots.map(s => s.video_t))
     if (now != chips) {
       chips = now
