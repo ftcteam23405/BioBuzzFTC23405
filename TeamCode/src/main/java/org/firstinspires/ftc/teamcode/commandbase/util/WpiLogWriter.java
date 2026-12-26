@@ -23,6 +23,13 @@ public class WpiLogWriter {
     private static final int HEADER_BYTES = 17;        // biggest record header
     static long maxBytes = 500_000_000;                // the file ends here, so a forgotten opmode can't fill the hub
 
+    // gets a copy of everything written to the file, on the background thread
+    public interface Listener {
+        int periodMs(); // how often it wants data. the file is written at least every FLUSH_MS either way
+
+        void onWrite(byte[] bytes, int length); // whole records only. the array is reused, don't keep it
+    }
+
     private static class Entry {
         final int id;
         final String type;
@@ -45,6 +52,7 @@ public class WpiLogWriter {
     private ByteBuffer filling = newBuffer(64 * 1024);
     private ByteBuffer spare = newBuffer(64 * 1024);
     private boolean closed = false;
+    private Listener listener = null;
 
     public WpiLogWriter(OutputStream out) {
         this.out = out;
@@ -60,6 +68,11 @@ public class WpiLogWriter {
         thread.setDaemon(true);
         thread.setPriority(Thread.MIN_PRIORITY);
         thread.start();
+    }
+
+    // set it right after making the writer, it misses anything already written to the file
+    public synchronized void setListener(Listener listener) {
+        this.listener = listener;
     }
 
     public synchronized void number(String name, double value) {
@@ -165,15 +178,18 @@ public class WpiLogWriter {
             long written = 0;
             while (!last && written < maxBytes) {
                 ByteBuffer full;
+                Listener listening;
                 synchronized (this) {
-                    if (!closed) wait(FLUSH_MS);
+                    if (!closed) wait(listener == null ? FLUSH_MS : Math.min(FLUSH_MS, listener.periodMs()));
                     last = closed;
                     full = filling;
                     filling = spare;
+                    listening = listener;
                 }
                 written += full.position();
                 out.write(full.array(), 0, full.position());
                 out.flush();
+                if (listening != null) listening.onWrite(full.array(), full.position());
                 ((Buffer) full).clear();
                 synchronized (this) {
                     spare = full;

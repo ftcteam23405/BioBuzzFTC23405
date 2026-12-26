@@ -56,6 +56,7 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
             String time = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(new Date());
             File file = new File(FOLDER, time + "_" + name.replaceAll("[^A-Za-z0-9]+", "") + ".wpilog");
             writer = new WpiLogWriter(new FileOutputStream(file));
+            writer.setListener(new LiveView()); // off until it's turned on in panels
 
             text("Info/OpMode", name);
             text("Info/Alliance", alliance.toString());
