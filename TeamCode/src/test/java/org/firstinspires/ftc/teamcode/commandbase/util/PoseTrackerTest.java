@@ -25,7 +25,7 @@ import java.util.Random;
 // geometry, written separately from the robot code's shortcuts, so the two can't share a mistake
 public class PoseTrackerTest {
     private static final double CAMERA_PITCH = Math.toRadians(20), CAMERA_HEIGHT = 14;
-    private static final double TAG_HEIGHT = 35; // above the camera, cell up
+    private static final double TAG_HEIGHT = Limelight.tagHeightAboveCamera; // above the camera, cell up
     private static final double MS = 1e6;
 
     private final Random random = new Random(1);

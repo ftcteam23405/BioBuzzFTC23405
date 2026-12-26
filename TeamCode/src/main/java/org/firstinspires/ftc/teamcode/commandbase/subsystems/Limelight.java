@@ -55,7 +55,8 @@ public class Limelight {
 
     public static double distanceOffset = 0; // inches added to the camera-to-goal distance (camera to shooter)
     // tag center height - limelight lens height (inches, hive at its tallest point), ground = sqrt(r^2 - h^2)
-    public static double tagHeightAboveCamera = 35;
+    // 49.9 for the tags (from the game manual's drawings) - 14.3 for the lens (measured 360 to 365 mm)
+    public static double tagHeightAboveCamera = 35.6;
     public static double minGroundDepth = 6; // inches. tags that solve closer than this along the floor are ignored
     public static long maxStalenessMs = 150; // ignore results older than this
     public static long tagTimeoutMs = 250;   // forget the last tag reading after this long with no new frame
