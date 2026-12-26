@@ -12,8 +12,11 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.Range;
 
+import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.commandbase.util.GoalAngleFilter;
+import org.firstinspires.ftc.teamcode.commandbase.util.SavedAngle;
 
+import java.io.File;
 import java.util.function.LongSupplier;
 
 // every position, target, limit and PID number in here is in MOTOR ENCODER TICKS from forward
@@ -44,7 +47,7 @@ public class Turret {
     public static double wrapBuffer = 3.7; // ticks (~5 deg) the goal can go past a limit before the turret wraps
     // deg, top of the window the abs encoder is trusted in at startup (see getAbsoluteAngle()). the window is
     // 360 / encoderGearRatio wide (~197 deg at 97/53), so by default -98 to +98 deg: start with the shooter
-    // forward or turned up to 98 deg either way
+    // forward or turned up to 98 deg either way. only matters until an angle has been saved, see resync()
     public static double resyncWindowTop = 98;
 
 
@@ -80,6 +83,9 @@ public class Turret {
     // raw motor encoder count (direction not applied) when the shooter faces forward. static so it carries over
     // from auto to teleop, NaN until the first Turret after the app starts
     private static double zeroTicks = Double.NaN;
+
+    // last turret angle, kept through restarts. the abs encoder reads the same at two turret angles, this says which
+    private final SavedAngle lastAngle = new SavedAngle(new File(AppUtil.FIRST_FOLDER, "turret-angle.txt"));
 
     private final GoalAngleFilter angleFilter = new GoalAngleFilter();
     private double odometryAngle = 0;
@@ -173,11 +179,29 @@ public class Turret {
         return GoalAngleFilter.wrap(encoderDegrees - expected) / encoderGearRatio;
     }
 
-    // sets the motor encoder zero from the abs encoder, assuming the turret is in getAbsoluteAngle()'s window
-    // (-98 to +98 deg at 97/53 by default). anywhere outside it reads ~197 deg off
+    private static final double LIMIT_SLOP = 5; // deg, the turret can stop a little past a limit
+
+    // turret angles that give the same abs encoder reading are 360 / encoderGearRatio deg apart (~197 at 97/53).
+    // takes one of them and returns the one inside the limits closest to the last saved angle. within ~12 deg of
+    // forward only one fits the limits, so starting forward always works, whatever was saved
+    static double closestToSaved(double angle, double saved) {
+        if (Double.isNaN(saved)) return angle;
+        double period = 360 / encoderGearRatio;
+        double min = ticksToDegrees(minTicks) - LIMIT_SLOP, max = ticksToDegrees(maxTicks) + LIMIT_SLOP;
+        double best = Double.NaN;
+        for (double a = angle + period * Math.ceil((min - angle) / period); a <= max; a += period) {
+            if (Double.isNaN(best) || Math.abs(a - saved) < Math.abs(best - saved)) best = a;
+        }
+        return Double.isNaN(best) ? angle : best;
+    }
+
+    // sets the motor encoder zero from the abs encoder and the last saved angle. wrong only if the turret was turned
+    // more than ~98 deg by hand since then and isn't facing forward. with nothing saved it has to be in
+    // getAbsoluteAngle()'s window (-98 to +98 deg at 97/53 by default)
     public void resync() {
         readAbsolute();
-        zeroTicks = rawMotorTicks() - direction() * degreesToTicks(getAbsoluteAngle());
+        double angle = closestToSaved(getAbsoluteAngle(), lastAngle.read());
+        zeroTicks = rawMotorTicks() - direction() * degreesToTicks(angle);
         readMotor();
     }
 
@@ -370,6 +394,7 @@ public class Turret {
 
     public void periodic() {
         readMotor();
+        lastAngle.update(getAngle(), positionNanos);
 
         if (!enabled) {
             setPower(0);
