@@ -104,6 +104,16 @@ public class PoseTrackerTest {
     }
 
     @Test
+    public void cellTagsMatchTheGameManual() {
+        // blue's coordinates are turned 180 deg, so its goal at audienceGoalY is really its far cell
+        Pose low = new Pose(Shooter.goalX, Shooter.audienceGoalY), high = new Pose(Shooter.goalX, Shooter.farGoalY);
+        assertEquals("[34, 35, 36, 37]", Arrays.toString(Robot.cellTags(low, Alliance.RED)));
+        assertEquals("[30, 31, 32, 33]", Arrays.toString(Robot.cellTags(high, Alliance.RED)));
+        assertEquals("[42, 43, 44, 45]", Arrays.toString(Robot.cellTags(low, Alliance.BLUE)));
+        assertEquals("[38, 39, 40, 41]", Arrays.toString(Robot.cellTags(high, Alliance.BLUE)));
+    }
+
+    @Test
     public void rightAtEveryTurretAngle() {
         PoseTracker.turretCenterToLimelightInches = 5;
         for (Alliance alliance : Alliance.values()) {
