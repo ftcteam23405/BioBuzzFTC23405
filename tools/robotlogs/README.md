@@ -18,7 +18,8 @@ Run the same command again after changing `robotlogs.py`. It runs from its own c
   no opmode is running, so it never slows the robot down.
 - **Connected to the internet**: they're uploaded. It doesn't have to be at the same time as the robot.
 
-The robot itself only keeps its newest 100 logs, so connect to it at least that often.
+The robot itself only keeps its newest 100 logs, or about 2 GB, and deletes the oldest even if they were never copied. So
+connect to it after every practice.
 
 ## Finding a log
 - The log repository's front page lists every log by day, with opmode, alliance, match, how long it ran, battery and
