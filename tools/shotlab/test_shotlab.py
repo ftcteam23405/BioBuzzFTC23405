@@ -218,6 +218,60 @@ class BounceTest(unittest.TestCase):
         self.assertEqual(self.count(shot, self.ball(120, 0, 20, 68, 186, 200)), (2, 0))
 
 
+class TiltedPhoneTest(unittest.TestCase):
+    """Two real hand throws. The phone was tilted up, which bends the path away from a plain parabola."""
+    # frame, x, y at 240 fps, every 8th frame
+    THROWS = [[
+        (130, 776.2, 495.8), (138, 738.3, 452.9), (146, 701.2, 412.8), (154, 665.5, 378.7), (162, 630.5, 349.5),
+        (170, 595.9, 324.2), (178, 561.8, 303.4), (186, 526.7, 284.3), (194, 492.0, 272.5), (202, 456.6, 262.7),
+        (210, 420.6, 256.9), (218, 384.6, 254.7), (226, 347.2, 256.2), (234, 309.3, 262.8), (242, 270.1, 272.3),
+        (250, 229.3, 286.8), (258, 187.3, 305.9), (266, 143.7, 330.8), (274, 98.3, 360.6), (282, 49.6, 396.8),
+    ], [
+        (370, 757.3, 478.9), (378, 719.1, 437.5), (386, 681.9, 400.8), (394, 646.6, 370.3), (402, 613.1, 345.6),
+        (410, 579.9, 325.4), (418, 548.0, 309.7), (426, 516.8, 298.9), (434, 485.0, 291.3), (442, 453.5, 286.9),
+        (450, 422.7, 287.9), (458, 391.7, 293.0), (466, 360.9, 301.7), (474, 329.2, 313.8), (482, 297.8, 329.9),
+        (490, 265.4, 350.0), (498, 232.1, 374.8), (506, 198.6, 403.3), (514, 165.5, 436.6), (522, 129.9, 472.8),
+        (530, 92.2, 516.5), (538, 55.4, 563.7),
+    ]]
+
+    @staticmethod
+    def track(points, diam=29):
+        """Fills in the frames between the known ones."""
+        known, t = np.array(points), Track("yellow", diam=diam)
+        around = [(diam / 2 * math.cos(a), diam / 2 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 40)]
+        for frame in range(int(known[0, 0]), int(known[-1, 0]) + 1):
+            near = known[np.argsort(abs(known[:, 0] - frame), kind="stable")[:4]]
+            c = tuple(np.polyval(np.polyfit(near[:, 0] - frame, near[:, k], 2), 0) for k in (1, 2))
+            t.frames.append(frame)
+            t.pts.append(c)
+            t.hulls.append(np.array(around) + c)
+        return t
+
+    def carried(self, first_frame):
+        """A ball carried back in the hand: slow, and it doesn't fall like a thrown one."""
+        px = 29 / 2.8
+        return self.track([(first_frame + i, 200 + 64 * px * i / 240, 500 - (33 * i / 240 - 109 * (i / 240) ** 2) * px)
+                           for i in range(0, 65, 8)])
+
+    def test_long_throws_are_found(self):
+        for points in self.THROWS:
+            shots, info = measure([self.track(points)], np.arange(1600) / 30, Settings(yellow_in=2.8))
+            self.assertEqual((len(shots), info["fps"]), (1, 240))
+            self.assertGreater(shots[0]["frames"], 140)
+
+    def test_carried_ball_is_not_a_shot(self):
+        for points in self.THROWS:
+            shots, info = measure([self.track(points), self.carried(1100)], np.arange(1600) / 30,
+                                  Settings(yellow_in=2.8))
+            self.assertEqual((len(shots), info["slow"], info["fps"]), (1, 1, 240))
+            self.assertLess(shots[0]["path"][-1][0], 100)  # the throw, not the carried ball
+
+    def test_slower_shot_still_counts(self):
+        hard, soft = BounceTest.ball(0, 0, 20, 90, 220, 200), BounceTest.ball(400, 0, 20, 60, 140, 150)
+        shots, info = measure([hard, soft], np.arange(1600) / 30, Settings(yellow_in=2.8))
+        self.assertEqual((len(shots), info["slow"]), (2, 0))
+
+
 class VideoTest(unittest.TestCase):
     def test_browser_can_skip_around_in_a_video(self):
         video = bytes(range(256)) * 10
