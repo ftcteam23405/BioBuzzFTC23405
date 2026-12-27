@@ -12,7 +12,6 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.Range;
 
-import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.commandbase.util.GoalAngleFilter;
 import org.firstinspires.ftc.teamcode.commandbase.util.SavedAngle;
 
@@ -85,7 +84,7 @@ public class Turret {
     private static double zeroTicks = Double.NaN;
 
     // last turret angle, kept through restarts. the abs encoder reads the same at two turret angles, this says which
-    private final SavedAngle lastAngle = new SavedAngle(new File(AppUtil.FIRST_FOLDER, "turret-angle.txt"));
+    private final SavedAngle lastAngle = new SavedAngle(new File("/sdcard/FIRST/turret-angle.txt"));
 
     private final GoalAngleFilter angleFilter = new GoalAngleFilter();
     private double odometryAngle = 0;
