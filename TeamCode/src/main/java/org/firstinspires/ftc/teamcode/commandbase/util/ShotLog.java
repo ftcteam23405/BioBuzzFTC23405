@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.util.WebHandlerManager;
 
 import org.firstinspires.ftc.ftccommon.external.WebHandlerRegistrar;
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -23,8 +24,8 @@ import fi.iki.elonen.NanoHTTPD;
 // the opmode stops, and the robot's web server hands it out at http://192.168.43.1:8080/shotlog
 public class ShotLog {
     private static final String HEADER = "t,target,velocity,power,battery,hood,distance,shooting,turret,"
-            + "laser,position,current,control_hub_volts,expansion_hub_volts";
-    private static final int COLUMNS = 14;
+            + "laser,position,current,control_hub_volts,expansion_hub_volts,kP,kS,kV";
+    private static final int COLUMNS = 17;
     private static final int MAX_ROWS = 60000; // ~10 min at 100 hz, new rows are dropped after that
 
     private static final File FILE = new File(AppUtil.FIRST_FOLDER, "shotlog.csv");
@@ -65,6 +66,10 @@ public class ShotLog {
         data[i + 11] = current;
         data[i + 12] = controlHubVolts;
         data[i + 13] = expansionHubVolts;
+        // every row, because they can be changed in panels while it runs
+        data[i + 14] = Shooter.kP;
+        data[i + 15] = Shooter.kS;
+        data[i + 16] = Shooter.kV;
         rows++;
     }
 
@@ -91,9 +96,11 @@ public class ShotLog {
                     for (int c = 0; c < COLUMNS; c++) {
                         if (c > 0) line.append(',');
                         double v = data[r * COLUMNS + c];
-                        // 4 decimals. String.format is way too slow for this many numbers
+                        // 4 decimals, 7 for the gains because they're so small. String.format is way too slow for
+                        // this many numbers
+                        double places = c < 14 ? 1e4 : 1e7;
                         if (Double.isNaN(v)) line.append("nan");
-                        else line.append(Math.round(v * 1e4) / 1e4);
+                        else line.append(Math.round(v * places) / places);
                     }
                     out.write(line.append('\n').toString());
                 }
