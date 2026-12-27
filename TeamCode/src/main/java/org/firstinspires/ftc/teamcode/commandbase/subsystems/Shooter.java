@@ -40,11 +40,12 @@ public class Shooter {
     public static double audienceGoalY = 50;
     public static double farGoalY = 91;
     public static double goalSwitchMargin = 6; // in. the other goal has to be this much closer before we switch to it,
-    // flips which tag ids belong to the audience vs far cell (Robot.cellTags), per alliance. turn on if seeing the
-    // near cell's tags makes the goal jump to the far one (ShooterTuner: "Goal picked" doesn't match the cell
-    // the camera is pointed at). red confirmed swapped on the field, blue swapped to match
-    public static boolean swapRedCellTags = true;
-    public static boolean swapBlueCellTags = true;
+    // flips which tag ids belong to the audience vs far cell (Robot.cellTags), per alliance. off = the game manual's
+    // layout: red audience 34-37, red far 30-33, blue audience 38-41, blue far 42-45. only turn on if the stickers on
+    // the hive are really the other way around (each one has its side printed on it). careful when checking with the
+    // camera: from the raised cell's side you can see the lowered cell's tags too
+    public static boolean swapRedCellTags = false;
+    public static boolean swapBlueCellTags = false;
 
 
     // distance -> target velocity and distance -> hood servo position, two separate linear interpolations

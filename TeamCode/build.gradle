@@ -38,6 +38,15 @@ android {
     packagingOptions {
         jniLibs.useLegacyPackaging true
     }
+
+    // tests run on your computer: PoseReplay runs recorded drives through other pose filters
+    testOptions {
+        unitTests.returnDefaultValues = true
+        unitTests.all {
+            outputs.upToDateWhen { false } // always rerun, the logs in TeamCode/replay may be new
+            testLogging.showStandardStreams = true
+        }
+    }
 }
 
 repositories {
@@ -62,6 +71,7 @@ configurations.configureEach {
 
 dependencies {
     implementation project(':FtcRobotController')
+    testImplementation 'junit:junit:4.13.2'
 
     implementation 'org.ftclib.ftclib:core:2.1.1'
     implementation 'org.ftclib.ftclib:vision:2.1.0'

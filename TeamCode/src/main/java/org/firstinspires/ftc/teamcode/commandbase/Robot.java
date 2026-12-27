@@ -17,6 +17,8 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
+import org.firstinspires.ftc.teamcode.commandbase.util.ComplementaryPoseFilter;
+import org.firstinspires.ftc.teamcode.commandbase.util.PoseTracker;
 import org.firstinspires.ftc.teamcode.commandbase.util.RobotLogger;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
@@ -37,6 +39,7 @@ public class Robot {
     public final FlowerIntake flowerMech;
     public final Transfer transfer;
     public final RobotLogger log;
+    public final PoseTracker poses; // odometry vs limelight vs filter, only logged (and shown live) for now
     public Alliance alliance;
 
     private final List<LynxModule> hubs;
@@ -77,6 +80,7 @@ public class Robot {
         }
 
         log = new RobotLogger(alliance);
+        poses = new PoseTracker(alliance, new ComplementaryPoseFilter()); // swap the filter here
 
         loopTimer.reset();
 
@@ -143,7 +147,7 @@ public class Robot {
         t = t2;
 
         // one goal, picked once per loop so the shooter and turret always agree. only that goal's tags go to
-        // the filters. the limelight picks it when one of our cells is in view (only one can be at a time), so
+        // the filters. the limelight picks it when one of our cells is in view (the raised one if both are), so
         // a wrong pedro pose can't make the filters ignore the tags. pedro's pick is only the fallback with no
         // tag in view. ODOMETRY (pedro-only testing) always uses pedro's pick
         Pose pose = follower.pose();
@@ -167,6 +171,9 @@ public class Robot {
         turretMs = (t2 - t) / 1e6;
         t = t2;
 
+        poses.update(System.nanoTime(), pose, turret.getAngle(),
+                limelight.hasNewTagFrame() ? limelight.tagReadings() : null, limelight.hasTarget(),
+                limelight.getFrameCaptureNanos());
         logEverything(pose);
         t2 = System.nanoTime();
         logMs = (t2 - t) / 1e6;
@@ -177,6 +184,8 @@ public class Robot {
     // every 0.1 s, the shooter does the same one while it's spinning) and the shooter velocity, which can cost
     // a bulk read while the shooter is off. don't add motor currents here, each one is its own hub command
     private void logEverything(Pose pose) {
+        poses.log(log);
+
         log.pose("Drive/Pose", pose);
         log.number("Drive/X", pose.x());
         log.number("Drive/Y", pose.y());
@@ -262,6 +271,7 @@ public class Robot {
     public void resetHeading() {
         follower.setPose(follower.pose().withHeading(0));
         turret.resetFilter();
+        poses.reset();
     }
 
     // call after moving the robot's position with follower.setPose(), or the filters read the jump as motion
@@ -269,6 +279,7 @@ public class Robot {
         follower.setPose(pose);
         goal = null; // pick the closest goal fresh from the new pose
         turret.resetFilter();
+        poses.reset();
     }
 
     public void relocalizeCorner() {
@@ -301,14 +312,35 @@ public class Robot {
         return goal != null ? goal : Shooter.closestGoal(follower.pose());
     }
 
-    // whichever of our 2 cells has a tag in view, null if none of our tags are. both cells can't be in
-    // frame at once, so there's nothing to choose between
+    // whichever of our 2 cells has a tag in view, null if none of our tags are. from the raised cell's side the
+    // lowered cell's tags can be in view too, and then it's the raised one
     private Pose visibleGoal() {
+        return visibleGoal(limelight.tagReadings(), alliance);
+    }
+
+    // same thing without a Robot, for tuners that build their own subsystems
+    public static Pose visibleGoal(List<Limelight.TagReading> tags, Alliance alliance) {
         Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY);
-        if (anyVisible(cellTags(audience))) return audience;
         Pose far = new Pose(Shooter.goalX, Shooter.farGoalY);
-        if (anyVisible(cellTags(far))) return far;
-        return null;
+        double audienceError = raisedCellError(tags, cellTags(audience, alliance));
+        double farError = raisedCellError(tags, cellTags(far, alliance));
+
+        if (Double.isNaN(audienceError)) return Double.isNaN(farError) ? null : far;
+        return farError < audienceError ? far : audience; // false if farError is NaN
+    }
+
+    // in, how far a cell's tags are on average from where they'd be if it was up. NaN if none are in view
+    private static double raisedCellError(List<Limelight.TagReading> tags, int[] cell) {
+        double sum = 0;
+        int n = 0;
+        for (Limelight.TagReading tag : tags) {
+            for (int id : cell) {
+                if (tag.id != id) continue;
+                sum += Limelight.sight(tag).tagPositionError;
+                n++;
+            }
+        }
+        return n > 0 ? sum / n : Double.NaN;
     }
 
     private boolean anyVisible(int[] cell) {
