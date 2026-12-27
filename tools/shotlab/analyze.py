@@ -638,6 +638,8 @@ def measure(tracks, times, cfg):
     fps = cfg.real_fps or min(REAL_FPS, key=lambda f: abs(math.log(f / guess)))
     real = times * stamped / fps
 
+    # gravity slows a ball by 1.6 in/s per frame, so read every speed at the same height, not where it was first seen
+    height = {c: np.median([t.pts[s][1] for t, s, *_ in flights if t.color == c]) * scale[c] for c in scale}
     shots, g_all = [], []
     for t, s, e, width in flights:
         tt = real[t.frames[s:e]] - real[t.frames[s]]
@@ -645,7 +647,9 @@ def measure(tracks, times, cfg):
         xy = np.array(t.pts)[s:s + m] * scale[t.color]
         cx, _, covx = poly(tt[:m], xy[:, 0])
         cy, _, covy = poly(tt[:m], xy[:, 1])
-        vx, vy = abs(cx[1]), -cy[1]
+        early = (height[t.color] - cy[2]) / cy[1]  # s until it's at that height
+        early = early if abs(early) < 0.03 else 0  # it started somewhere else, like a hand throw
+        vx, vy = abs(cx[1] + 2 * cx[0] * early), -(cy[1] + 2 * cy[0] * early)
         speed = math.hypot(vx, vy)
         noise = math.sqrt((vx / speed) ** 2 * covx[1, 1] + (vy / speed) ** 2 * covy[1, 1])
         angle = math.degrees(math.atan2(vy, vx))

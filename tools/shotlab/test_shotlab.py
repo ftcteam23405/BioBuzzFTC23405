@@ -507,6 +507,14 @@ class BounceTest(unittest.TestCase):
         self.assertEqual(self.count(shot, self.ball(262, 0, 20, 68, 186, 200)), (2, 0))
         self.assertEqual(self.count(shot, self.ball(120, 0, 20, 68, 186, 200)), (2, 0))
 
+    def test_which_frame_a_ball_shows_up_in_does_not_change_its_speed(self):
+        flights = [self.ball(240 * i, 0, 0, 68, 186, 120) for i in range(5)]
+        for t, late in zip(flights, (0, 1, 2, 3, 4)):
+            del t.frames[:late], t.pts[:late], t.hulls[:late]
+        shots, _ = measure(flights, np.arange(1600) / 30, Settings(yellow_in=2.8))
+        self.assertLess(np.ptp([s["speed"] for s in shots]), 0.1)  # gravity takes 1.5 in/s per frame
+        self.assertLess(np.ptp([s["angle"] for s in shots]), 0.02)
+
     def test_flight_split_in_two_is_one_shot(self):
         """The tracker loses the ball for 0.05 s, 0.1 s after it leaves."""
         s = 36 / 240
