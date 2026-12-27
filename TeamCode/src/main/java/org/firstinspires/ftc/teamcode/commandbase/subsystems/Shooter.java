@@ -53,6 +53,7 @@ public class Shooter {
     // 0.80 at 1400 and 0.94 at 1400 both go in from 53 to 56 in, so that's where the hood moves.
     // the filmed distances are from where the ball leaves the shooter to the bottom edge of the opening. the goal is
     // 1.2 in in front of that edge, and where the ball leaves isn't measured yet, so these can be about 4 in off.
+    // 85 in is the least certain: 1 of its 12 shots was filmed all the way down, and it could be up to 6 in too far.
     // to replace them, shoot at a real hive with ShooterTuner, it prints these lines ready to paste
     private static final double[] DISTANCES = {35.5, 54.5, 56.5, 71, 85};
     private static final double[] VELOCITIES = {1300, 1400, 1400, 1500, 1600};
