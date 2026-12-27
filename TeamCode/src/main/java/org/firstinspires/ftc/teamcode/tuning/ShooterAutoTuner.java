@@ -22,7 +22,7 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 
 
 // automatically tunes the flywheel velocity controller in Shooter (kS, kV, kP)
-// put the robot on a charged battery, keep balls out of the shooter, press a and leave it alone for about a minute.
+// put the robot on a charged battery, keep balls out of the shooter, press a and leave it alone for 2 to 3 minutes.
 // when it's done it prints the three lines to paste into Shooter.java (they're already applied live until restart)
 
 // a = full auto tune   dpad up = feedforward only (kS, kV)   dpad right = kP only (keeps the current kS, kV)
@@ -64,10 +64,12 @@ public class ShooterAutoTuner extends OpMode {
     public static double kickDrop = 150;          // ticks/s the fake shot pulls the flywheel down
     public static double measureTime = 1.5;       // seconds held at testVelocity to measure noise + steady error
     public static double oscillationFactor = 2.5; // velocity noise this many times the quietest kP = oscillating
-    public static double overshootLimit = 0.5;    // fraction of Shooter.tolerance it may overshoot after a shot
+    // ticks/s it may go over the speed it was holding after a shot. the velocity reads in steps of 20, so keep it above 20
+    public static double overshootLimit = 40;
     public static double recoveryMargin = 0.15;   // picks the smallest kP within this fraction of the fastest recovery
 
     private static final double STEADY_WINDOW = 0.4;  // s, two windows in a row averaging the same speed = steady
+    private static final double RECOVERY_WINDOW = 0.15; // s of velocity averaged to tell when it's back up to speed
     private static final double SETTLE_CONFIRM = 0.3; // s it has to stay inside tolerance to count as settled
     private static final double KICK_MAX_TIME = 1.0;  // s, longest the power is cut for a fake shot
     private static final double COAST_VELOCITY = 30;  // ticks/s, slower than this counts as stopped
@@ -152,7 +154,7 @@ public class ShooterAutoTuner extends OpMode {
 
     @Override
     public void init_loop() {
-        joinedTelemetry.addLine("keep balls out of the shooter, press start then a for the full auto tune (~1 min)");
+        joinedTelemetry.addLine("keep balls out of the shooter, press start then a for the full auto tune (2 to 3 min)");
         double voltage = batteryVoltage();
         joinedTelemetry.addData("Battery", String.format(Locale.US, "%.1f V%s", voltage,
                 voltage < LOW_BATTERY ? "  (low, charge it first, kV depends on it)" : ""));
@@ -288,9 +290,10 @@ public class ShooterAutoTuner extends OpMode {
     private void updateSweep(double t, double velocity) {
         samples.add(new double[] {t, velocity});
 
-        // waits longer once it knows how slow the flywheel is
-        double minTime = Double.isNaN(timeConstant) ? 1 : 2 * timeConstant;
-        double maxTime = Double.isNaN(timeConstant) ? 10 : 6 * timeConstant + 2;
+        // 5 time constants gets it within 1% of its final speed. reading it sooner makes every speed too low,
+        // so kS / kV come out too high and the flywheel runs fast
+        double minTime = Double.isNaN(timeConstant) ? 9 : 5 * timeConstant;
+        double maxTime = minTime + 3;
         if (!steady(t, minTime, maxTime)) return;
 
         double settledVelocity = mean(t - STEADY_WINDOW, t);
@@ -302,7 +305,7 @@ public class ShooterAutoTuner extends OpMode {
         endTestLog();
         // the sweep is open loop, so scale its power to what it'd be at nominalVoltage. kS / kV then match
         // the voltage compensated output in Shooter.periodic()
-        double voltage = batteryVoltage();
+        double voltage = shooter.getBatteryVoltage(); // same reading periodic() compensates with
         sweepPoints.add(new double[] {settledVelocity, sweepPower(sweepIndex) * voltage / Shooter.nominalVoltage});
         recordTimeConstant(settledVelocity);
         voltageSum += voltage;
@@ -447,16 +450,17 @@ public class ShooterAutoTuner extends OpMode {
         return 2 + 3 * (Double.isNaN(timeConstant) ? 1 : timeConstant);
     }
 
-    private boolean updateInside(double t, double velocity) {
-        boolean inside = Math.abs(testVelocity - velocity) < Shooter.tolerance;
+    private boolean updateInside(double t, double velocity, double center) {
+        boolean inside = Math.abs(center - velocity) < Shooter.tolerance;
         if (!inside) insideSince = -1;
         else if (insideSince < 0) insideSince = t;
         return inside && t - insideSince > SETTLE_CONFIRM;
     }
 
     private void updateKPSettle(double t, double velocity) {
-        // measures even if it never settles, an oscillating kP still needs to be scored as one
-        if (!updateInside(t, velocity) && t < timeout()) return;
+        // a bigger kP settles faster. waits on time, not on reaching the target, it can settle a bit off it
+        double seconds = Double.isNaN(timeConstant) ? 1.8 : timeConstant;
+        if (t < 0.5 + 3 * seconds / (1 + current.kP / Shooter.kV)) return;
         errorSum = 0;
         errorSquareSum = 0;
         powerSum = 0;
@@ -494,9 +498,12 @@ public class ShooterAutoTuner extends OpMode {
     }
 
     private void updateKPRecover(double t, double velocity) {
+        samples.add(new double[] {t, velocity});
+        // compared with the speed it was holding, so a steady error doesn't count as overshoot
+        double heldVelocity = testVelocity - current.steadyError;
         current.dip = Math.max(current.dip, testVelocity - velocity);
-        current.overshoot = Math.max(current.overshoot, velocity - testVelocity);
-        boolean recovered = updateInside(t, velocity);
+        current.overshoot = Math.max(current.overshoot, velocity - heldVelocity);
+        boolean recovered = updateInside(t, mean(t - RECOVERY_WINDOW, t), heldVelocity);
         if (!recovered && t < timeout()) return;
 
         if (recovered) current.recovery = insideSince;
@@ -507,7 +514,7 @@ public class ShooterAutoTuner extends OpMode {
         endTestLog();
         double tolerance = Shooter.tolerance;
         boolean oscillating = current.noise > oscillationFactor * quietestNoise && current.noise > 0.3 * tolerance;
-        boolean overshoots = current.overshoot > overshootLimit * tolerance;
+        boolean overshoots = current.overshoot > overshootLimit;
         boolean chatters = current.clipped > 0.3;
 
         current.ok = !oscillating && !overshoots && !chatters;
@@ -582,7 +589,7 @@ public class ShooterAutoTuner extends OpMode {
 
     private void updateHold(double t, double velocity) {
         if (!holdSettled) {
-            holdSettled = updateInside(t, velocity);
+            holdSettled = updateInside(t, velocity, testVelocity);
             return;
         }
 

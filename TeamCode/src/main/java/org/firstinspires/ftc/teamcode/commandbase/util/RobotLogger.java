@@ -10,6 +10,7 @@ import com.qualcomm.robotcore.eventloop.opmode.OpModeManagerNotifier;
 import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
+import org.firstinspires.ftc.teamcode.BuildConfig;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -22,13 +23,14 @@ import java.util.Locale;
 // one log file per opmode run, on the control hub in /sdcard/FIRST/robotlogs. Robot makes one and logs every
 // subsystem in periodic(), so any opmode that uses Robot gets a log with nothing to add.
 //
-// get them:  adb pull /sdcard/FIRST/robotlogs     then open the .wpilog in AdvantageScope
+// get them:  tools/robotlogs copies them to the computer and GitHub by itself, then open them in AdvantageScope
+// named:     2026-12-24_15-42-07_Teleop_RED_Match12.wpilog (the match part only if the driver station has a number)
 // log more:  robot.log.number("Shooter/MyValue", x)     the part before the / is the folder it shows up in
 //
 // if anything goes wrong making the file, logging turns itself off and the opmode runs like normal
 @Configurable
 @Config
-public class RobotLogger implements OpModeManagerNotifier.Notifications {
+public class RobotLogger implements OpModeManagerNotifier.Notifications, PoseTracker.Log {
     public static boolean enabled = true;
     // the oldest logs past either of these are deleted when a new one starts, even if they were never copied
     public static int maxLogs = 100;
@@ -36,8 +38,6 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
 
     private static final String TAG = "RobotLogger";
     private static final File FOLDER = new File(AppUtil.FIRST_FOLDER, "robotlogs");
-    private static final double METERS_PER_INCH = 0.0254;
-    private static final double FIELD_CENTER = 70.5; // in, same center teleop resets the pose to
 
     private final Alliance alliance;
     private WpiLogWriter writer = null; // null = not logging
@@ -55,12 +55,19 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
 
             FOLDER.mkdirs();
             deleteOldLogs();
-            String time = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(new Date());
-            File file = new File(FOLDER, time + "_" + name.replaceAll("[^A-Za-z0-9]+", "") + ".wpilog");
+            Date now = new Date();
+            int match = matchNumber();
+            String time = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(now);
+            File file = new File(FOLDER, time + "_" + name.replaceAll("[^A-Za-z0-9]+", "") + "_" + alliance
+                    + (match > 0 ? "_Match" + match : "") + ".wpilog");
             writer = new WpiLogWriter(new FileOutputStream(file));
+            writer.setListener(new LiveView()); // off until it's turned on in panels
 
             text("Info/OpMode", name);
             text("Info/Alliance", alliance.toString());
+            text("Info/Started", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(now));
+            text("Info/Code", BuildConfig.CODE_VERSION); // branch and commit, see TeamCode/build.gradle
+            if (match > 0) number("Info/Match", match);
             // AdvantageScope looks for these two names to color auto and teleop on the timeline
             bool("DS:enabled", false);
             bool("DS:autonomous", opMode != null && opMode.getClass().isAnnotationPresent(Autonomous.class));
@@ -86,6 +93,11 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
         if (writer != null) writer.number(name, value);
     }
 
+    // a list of numbers, written every time even if it's the same
+    public void numbers(String name, double... values) {
+        if (writer != null) writer.numbers(name, values);
+    }
+
     public void bool(String name, boolean value) {
         if (writer != null) writer.bool(name, value);
     }
@@ -99,14 +111,24 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
     // FTC fields there have (0, 0) in the center, +x toward the audience and +y toward blue
     public void pose(String name, Pose pose) {
         if (writer == null) return;
-        double x = pose.x(), y = pose.y(), heading = pose.heading();
-        if (alliance == Alliance.BLUE) {
-            x = 2 * FIELD_CENTER - x;
-            y = 2 * FIELD_CENTER - y;
-            heading += Math.PI;
+        double[] p = PoseMath.onField(pose, alliance);
+        writer.pose(name, p[0], p[1], p[2]);
+    }
+
+    // same, but null shows nothing on the field instead of leaving the robot at its last spot
+    public void poseIfAny(String name, Pose pose) {
+        if (writer != null) writer.poseIfAny(name, pose == null ? null : PoseMath.onField(pose, alliance));
+    }
+
+    // the match number picked on the driver station, 0 if there isn't one. the sdk has no getter for it
+    private static int matchNumber() {
+        try {
+            Field field = OpModeManagerImpl.class.getDeclaredField("matchNumber");
+            field.setAccessible(true);
+            return field.getInt(null);
+        } catch (Exception e) {
+            return 0;
         }
-        writer.pose(name, (FIELD_CENTER - y) * METERS_PER_INCH, (x - FIELD_CENTER) * METERS_PER_INCH,
-                heading + Math.PI / 2);
     }
 
     private static void deleteOldLogs() {

@@ -35,8 +35,42 @@ apply plugin: 'dev.frozenmilk.sinister.sloth.load'
 android {
     namespace = 'org.firstinspires.ftc.teamcode'
 
+    buildFeatures {
+        buildConfig = true
+    }
+    defaultConfig {
+        buildConfigField 'String', 'CODE_VERSION', '"' + codeVersion() + '"'
+    }
+
     packagingOptions {
         jniLibs.useLegacyPackaging true
+    }
+
+    // tests run on your computer: PoseReplay runs recorded drives through other pose filters
+    testOptions {
+        unitTests.returnDefaultValues = true
+        unitTests.all {
+            outputs.upToDateWhen { false } // always rerun, the logs in TeamCode/replay may be new
+            testLogging.showStandardStreams = true
+        }
+    }
+}
+
+// "lt a1b2c3d", plus "+edits" if there were uncommitted changes. RobotLogger puts it in every log, so you can tell
+// later what code the robot was running. never fails the build, it's just "unknown" without git
+def codeVersion() {
+    def git = { String... args ->
+        def process = (['git'] + args.toList()).execute(null, rootDir)
+        def out = new StringBuffer(), err = new StringBuffer()
+        process.waitForProcessOutput(out, err)
+        if (process.exitValue() != 0) throw new IOException(err.toString())
+        return out.toString().trim()
+    }
+    try {
+        def edits = git('status', '--porcelain', '--', 'TeamCode') ? ' +edits' : ''
+        return git('rev-parse', '--abbrev-ref', 'HEAD') + ' ' + git('rev-parse', '--short', 'HEAD') + edits
+    } catch (Exception ignored) {
+        return 'unknown'
     }
 }
 
@@ -62,6 +96,7 @@ configurations.configureEach {
 
 dependencies {
     implementation project(':FtcRobotController')
+    testImplementation 'junit:junit:4.13.2'
 
     implementation 'org.ftclib.ftclib:core:2.1.1'
     implementation 'org.ftclib.ftclib:vision:2.1.0'
