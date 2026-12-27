@@ -487,6 +487,7 @@ function show(job) {
   }
   const r = job.result
   card.append(player(job), mainNumbers(r.groups), countedShots(job), el('p', r.sync, 'soft'))
+  if (job.robot_logs?.length) card.append(el('p', `Robot log${job.robot_logs.length > 1 ? 's' : ''}: ${job.robot_logs.map(l => l + '.wpilog').join(', ')}`, 'soft'))
   if (r.notes.length) { const ul = el('ul'); r.notes.forEach(n => ul.append(el('li', n))); card.append(ul) }
   const paths = section('Paths of the shots', players[job.id].picture)
   paths.ontoggle = () => { if (paths.open) players[job.id].openPicture() }

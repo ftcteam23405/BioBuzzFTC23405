@@ -26,6 +26,7 @@ import cv2
 
 from analyze import Settings, ShotError, first_picture, frame_count, join_runs, match_log, measure_video, read_log, \
     summarize, summary, to_csv
+from links import mark_logs, read_json, runs_of
 from phone import Phone, PhoneError
 
 HERE = Path(__file__).parent
@@ -101,6 +102,40 @@ def watch_robot():
                     work.put((job_id, False))
         except Exception:
             traceback.print_exc()  # and keep watching
+
+
+def link_logs():
+    """Marks the uploaded robot logs that go with a video, and puts their names on the page."""
+    file = DATA / "linked_logs.json"
+    with lock:
+        done = [j for j in jobs.values() if j["status"] == "done"]
+        # a video that's still loading keeps its mark
+        busy = {j["name"] for j in jobs.values() if j["status"] != "done"}
+    videos = {}
+    for job in done:
+        one = read_json(Path(job["path"]).with_name("log.json"), None)
+        if one and any(s.get("robot") for s in job["result"]["shots"]):
+            videos[job["name"]] = runs_of(one["text"], job["result"]["shots"])
+    before = read_json(file, {})
+    known = {log: [v for v in names if v not in busy] for log, names in before.items()}
+    now = mark_logs(videos, known)
+    for job in done:
+        job["robot_logs"] = sorted(log for log, names in now.items() if job["name"] in names)
+    for log, names in before.items():
+        now[log] = sorted({*now.get(log, []), *(v for v in names if v in busy)})
+    now = {log: names for log, names in now.items() if names}
+    if now != before:
+        file.write_text(json.dumps(now), "utf-8")
+
+
+def keep_linking():
+    """Logs often get copied off the robot after the video was measured, so this keeps looking."""
+    while True:
+        try:
+            link_logs()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(10)
 
 
 def new_job(name, status):
@@ -573,6 +608,7 @@ def main():
     load_videos()
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=watch_robot, daemon=True).start()
+    threading.Thread(target=keep_linking, daemon=True).start()
     print(f"Shot Lab is running.\n  On this computer: http://localhost:{args.port}\n  On the phone:     {server.phone_url}")
     if not args.no_browser:
         webbrowser.open(f"http://localhost:{args.port}")

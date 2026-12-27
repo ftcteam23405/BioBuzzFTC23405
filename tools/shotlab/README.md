@@ -52,6 +52,8 @@ Android Studio's SDK Manager.
 - Under the main numbers there's a button for every shot. Click a false one to stop counting it, and click it again to
   count it. The numbers and plots update by themselves.
 - Every run is copied off the robot while Shot Lab is open, so you can do several runs before measuring.
+- Each video says which robot log it goes with. If **Robot logs** (`tools/robotlogs`) copied that log, it's marked with
+  the video's name in the log list on GitHub too. Only the name is uploaded, never the video.
 - Videos stay on the page after a restart, each with the robot log it was matched to. **Measure again** redoes one.
 - A side view can't see left/right misses.
 - **Details** says how fast the balls fell in the video. It should be near 425 in/s² (386 plus air drag). If it's far

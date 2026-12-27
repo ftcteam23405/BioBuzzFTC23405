@@ -985,6 +985,8 @@ def join_runs(info, logs):
         except ShotError:
             continue
         start = video_start(info, meta, now)
+        if any(k.startswith("start_ms_") for k in meta):
+            continue  # already joined, and its runs are in here on their own too
         if start is not None and -info["duration"] - CLOCKS_AGREE < start < log["t"][-1] + CLOCKS_AGREE:
             runs.setdefault(meta["start_ms"], (text, now))
     if len(runs) < 2:
@@ -997,6 +999,7 @@ def join_runs(info, logs):
         rows = [line for line in runs[start][0].splitlines() if line and not line.startswith("#")]
         if rows[0] != head:
             continue
+        lines.insert(0, f"# start_ms_{len(lines)}={start:.0f}")
         for row in rows[1:]:
             t, rest = row.split(",", 1)
             lines.append(f"{float(t) + (start - first) / 1000:.4f},{rest}")

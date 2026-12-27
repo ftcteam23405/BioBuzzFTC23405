@@ -14,6 +14,7 @@ import cv2
 import imageio_ffmpeg
 import numpy as np
 
+import links
 import shotlab
 from analyze import G, LOOK_EVERY, Settings, Track, analyze, average, first_look, flying_parts, join_runs, \
     match_log, measure, read_log, robot_values, summarize, sync
@@ -244,6 +245,9 @@ class ShotLogTest(unittest.TestCase):
         found, message = match_log(shots, info, *join_runs(info, logs))
         self.assertEqual(sum("robot" in s for s in found), 8, message)
         self.assertAlmostEqual(found[4]["robot"]["t"], 36, delta=0.12)
+        joined = join_runs(info, logs)
+        self.assertEqual(links.runs_of(joined[0], found), [0, 30000])
+        self.assertEqual(join_runs(info, [joined, *logs]), joined)
 
     def test_one_shot_is_placed_by_the_clock(self):
         rng, right, wrong, luck = np.random.default_rng(0), 0, 0, 0
@@ -403,6 +407,48 @@ class TogetherTest(PageTest):
                     dict(s, color="yellow", width_px=w) for s in shots]))
                 shotlab.jobs[str(i)] = job
             self.assertEqual(shotlab.all_together()["moved"], moved)
+
+
+class LinkLogsTest(PageTest):
+    """Marking the logs in RobotLogs/info that a video goes with."""
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.info = Path(folder.name)
+        self.enterContext(mock.patch.object(links, "INFO", self.info))
+        for name, start in (("a", 100_000), ("b", 200_000), ("c", 300_000)):
+            (self.info / f"{name}.json").write_text(json.dumps(dict(started=start, note="hi " + name)))
+
+    def filmed(self, name, times):
+        job = self.video("done")
+        job.update(name=name, result=dict(shots=[dict(robot=dict(t=t)) for t in times]))
+        text = "\n".join(["# start_ms=100900", "# start_ms_2=200900", "t,target,velocity,battery,hood,distance,shooting"]
+                         + [f"{t},1500,1500,12,0.8,nan,1" for t in range(130)])
+        Path(job["path"]).with_name("log.json").write_text(json.dumps(dict(text=text)))
+        return job
+
+    def marks(self):
+        return {f.stem: json.loads(f.read_text()).get("shot_lab") for f in self.info.glob("*.json")}
+
+    def test_only_the_runs_with_shots_are_marked(self):
+        one, both = self.filmed("one.mp4", [5, 8]), self.filmed("both.mp4", [20, 105])
+        shotlab.link_logs()
+        self.assertEqual(self.marks(), dict(a=["both.mp4", "one.mp4"], b=["both.mp4"], c=None))
+        self.assertEqual((one["robot_logs"], both["robot_logs"]), (["a"], ["a", "b"]))
+        self.assertEqual(json.loads((self.info / "a.json").read_text())["note"], "hi a")
+
+    def test_a_deleted_video_is_taken_off_but_other_computers_stay(self):
+        (self.info / "a.json").write_text(json.dumps(dict(started=100_000, shot_lab=["other computer.mp4"])))
+        job = self.filmed("one.mp4", [5])
+        shotlab.link_logs()
+        self.assertEqual(self.marks()["a"], ["one.mp4", "other computer.mp4"])
+        job["status"] = "loading"  # after a relaunch
+        shotlab.link_logs()
+        self.assertEqual(self.marks()["a"], ["one.mp4", "other computer.mp4"])
+        del shotlab.jobs[job["id"]]
+        shotlab.link_logs()
+        self.assertEqual(self.marks()["a"], ["other computer.mp4"])
 
 
 class RobotRunsTest(PageTest):
