@@ -19,14 +19,18 @@ import java.util.Random;
 // drives a made up robot past the goal with the real Turret, Shooter and ShootOnTheMove code, and works out where
 // every ball would land. the motors, the drivetrain and the ball are simulated here from plain physics.
 //
-// it can't find mistakes in the shooter table or the exit angle: a ball shot standing still from a distance the table
-// covers always lands on the goal. everything past the ends of the table lands short or long, like on the robot
+// it can't find mistakes in the shooter table: a ball shot standing still from a distance the table covers, with the
+// flywheel and hood where the table puts them, always lands on the goal. everything past the ends of the table lands
+// short or long, like on the robot. the balls have air drag, which ShootOnTheMove only corrects for on average
 class SimulatedDrive {
     static final Pose GOAL = new Pose(57.5, 91);
     private static final double STEP = 0.001, LOOP = 0.02; // s, physics and robot code
     private static final double FEED_TIME = 0.15; // s, from feeding a ball to it leaving
-    private static final double TURRET_TIME_CONSTANT = 0.08, FLYWHEEL_TIME_CONSTANT = 0.4; // s, guesses
-    private static final double EXIT_ANGLE_DEGREES = 62.8, HEIGHT_TO_HIVE = 36; // the real ones, ShootOnTheMove has its own
+    private static final double TURRET_TIME_CONSTANT = 0.08, FLYWHEEL_TIME_CONSTANT = 1.77; // s, flywheel measured on 2026-12-26
+    // from the filmed shots. ShootOnTheMove has its own numbers for these
+    private static final double EXIT_ANGLE_AT_80 = 69.5, EXIT_ANGLE_AT_94 = 64.5; // deg, by hood position
+    private static final double HEIGHT_TO_HIVE = 39.2, DRAG = 0.0015; // in and 1/in
+    private static final double HOOD_SPEED = 0.7; // servo position per second, guess
 
     static class Shot {
         double time, far, left;   // in past the goal and to the left of it, seen from the turret
@@ -86,6 +90,7 @@ class SimulatedDrive {
     private final Motor flywheel = new Motor(Shooter.kS, Shooter.kV, FLYWHEEL_TIME_CONSTANT);
     final Turret turret;
     final Shooter shooter;
+    private double hoodTarget = Shooter.closePos, hood = Shooter.closePos;
     private final Random random = new Random(1);
     private double x, y, heading, vx, vy, omega;
     double seconds = 0;
@@ -94,6 +99,7 @@ class SimulatedDrive {
         this.x = x;
         this.y = y;
         this.heading = heading;
+        Shooter.kP = 0.0062; // tuned on the robot on 2026-12-26. with the old 0.0005 the flywheel takes seconds to get there
         Turret.clock = () -> Math.round(seconds * 1e9) + 1;
 
         HardwareMap hardware = new HardwareMap(null, null) {
@@ -102,7 +108,10 @@ class SimulatedDrive {
                 if (name.equals("turret")) return type.cast(turretMotor.device());
                 if (name.equals("shooter1")) return type.cast(flywheel.device());
                 if (type == Servo.class) return type.cast(Proxy.newProxyInstance(Servo.class.getClassLoader(),
-                        new Class[] {Servo.class}, (proxy, method, args) -> null));
+                        new Class[] {Servo.class}, (proxy, method, args) -> {
+                            if (method.getName().equals("setPosition")) hoodTarget = (double) args[0];
+                            return null;
+                        }));
                 return type.cast(new AnalogInput(null, 0) {
                     @Override
                     public double getVoltage() { // facing forward
@@ -119,6 +128,7 @@ class SimulatedDrive {
         turret = new Turret(hardware);
         turret.resync(); // the zero is static, so it's still there from the last drive
         shooter = new Shooter(hardware);
+        shooter.closeHood();
         turret.startTracking();
         shooter.startTracking();
     }
@@ -143,6 +153,7 @@ class SimulatedDrive {
             heading += omega * STEP;
             turretMotor.step();
             flywheel.step();
+            hood += Math.max(-HOOD_SPEED * STEP, Math.min(HOOD_SPEED * STEP, hoodTarget - hood));
 
             if (seconds >= nextLoop) {
                 nextLoop += LOOP;
@@ -185,15 +196,13 @@ class SimulatedDrive {
         double tableDistance = shooter.getGoalDistance() + shooter.getDistanceOffset();
         // the turret's center is up to 1.5 in from the robot's, and the table is by the robot's
         double turretFromRobot = center.distance(GOAL) - new Pose(x, y).distance(GOAL);
-        double exitSpeed = exitSpeed(clampToTable(tableDistance) + turretFromRobot)
+        double inTable = Math.max(Shooter.minDistance(), Math.min(Shooter.maxDistance(), tableDistance));
+        double exitSpeed = exitSpeed(inTable + turretFromRobot, Shooter.autoHood ? Shooter.hoodFor(inTable) : hood)
                 * flywheel.velocity / shooter.getTargetVelocity();
 
-        double angle = Math.toRadians(EXIT_ANGLE_DEGREES);
-        double up = exitSpeed * Math.sin(angle);
-        double airTime = (up + Math.sqrt(Math.max(0, up * up - 2 * 386.1 * HEIGHT_TO_HIVE))) / 386.1;
-        double ballVx = exitSpeed * Math.cos(angle) * Math.cos(direction) + vx - omega * (center.y() - y);
-        double ballVy = exitSpeed * Math.cos(angle) * Math.sin(direction) + vy + omega * (center.x() - x);
-        double missX = center.x() + ballVx * airTime - GOAL.x(), missY = center.y() + ballVy * airTime - GOAL.y();
+        double[] landing = fly(exitSpeed, exitAngle(hood), direction,
+                vx - omega * (center.y() - y), vy + omega * (center.x() - x));
+        double missX = center.x() + landing[0] - GOAL.x(), missY = center.y() + landing[1] - GOAL.y();
 
         double toGoal = Math.atan2(GOAL.y() - center.y(), GOAL.x() - center.x());
         shot.far = missX * Math.cos(toGoal) + missY * Math.sin(toGoal);
@@ -203,16 +212,37 @@ class SimulatedDrive {
         return shot;
     }
 
-    private static double clampToTable(double distance) {
-        double step = distance < 65 ? 0.1 : -0.1;
-        while (!Shooter.tableCovers(distance)) distance += step;
-        return distance;
+    private static double exitAngle(double hood) {
+        return Math.toRadians(EXIT_ANGLE_AT_80 + (hood - 0.80) / 0.14 * (EXIT_ANGLE_AT_94 - EXIT_ANGLE_AT_80));
     }
 
-    // in/s, the speed that lands a ball on the hive this far away
-    private static double exitSpeed(double distance) {
-        double angle = Math.toRadians(EXIT_ANGLE_DEGREES);
-        double airTime = Math.sqrt(2 * (distance * Math.tan(angle) - HEIGHT_TO_HIVE) / 386.1);
-        return distance / (airTime * Math.cos(angle));
+    // {x, y} in from where the ball left to where it comes down to the hive's height, with drag. it stops where it
+    // starts falling if it never gets that high
+    private static double[] fly(double speed, double angle, double direction, double turretVx, double turretVy) {
+        double vx = speed * Math.cos(angle) * Math.cos(direction) + turretVx;
+        double vy = speed * Math.cos(angle) * Math.sin(direction) + turretVy;
+        double vz = speed * Math.sin(angle);
+        double x = 0, y = 0, z = 0;
+        while (vz > 0 || z > HEIGHT_TO_HIVE) {
+            double slower = 1 - DRAG * Math.sqrt(vx * vx + vy * vy + vz * vz) * STEP;
+            vx *= slower;
+            vy *= slower;
+            vz = vz * slower - 386.1 * STEP;
+            x += vx * STEP;
+            y += vy * STEP;
+            z += vz * STEP;
+        }
+        return new double[] {x, y};
+    }
+
+    // in/s, the speed that lands a ball on the hive this far away with the hood at this position
+    private static double exitSpeed(double distance, double hood) {
+        double low = 0, high = 1000;
+        for (int i = 0; i < 30; i++) {
+            double speed = (low + high) / 2;
+            if (fly(speed, exitAngle(hood), 0, 0, 0)[0] < distance) low = speed;
+            else high = speed;
+        }
+        return high;
     }
 }

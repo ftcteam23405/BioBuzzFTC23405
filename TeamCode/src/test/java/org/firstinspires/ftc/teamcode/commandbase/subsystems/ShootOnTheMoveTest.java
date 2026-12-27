@@ -96,7 +96,8 @@ public class ShootOnTheMoveTest {
                 Pose aimPoint = moving.getAimPoint();
                 Pose release = new Pose(robot.x() + Turret.pivotForward + vx * ShootOnTheMove.aimDelay,
                         robot.y() + vy * ShootOnTheMove.aimDelay);
-                double airTime = ShootOnTheMove.flightTime(release.distance(aimPoint));
+                double airTime = ShootOnTheMove.flightTime(release.distance(aimPoint),
+                        Shooter.autoHood ? Shooter.hoodFor(moving.getShotDistance()) : drive.shooter.getHoodPos());
                 assertEquals(SimulatedDrive.GOAL.x(), aimPoint.x() + vx * airTime, 0.1);
                 assertEquals(SimulatedDrive.GOAL.y(), aimPoint.y() + vy * airTime, 0.1);
             }

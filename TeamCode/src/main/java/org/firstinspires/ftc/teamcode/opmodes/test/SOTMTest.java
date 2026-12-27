@@ -30,7 +30,7 @@ import java.util.List;
 // 2. push the robot by hand, check "v field" signs match the pedro axes (if they look rotated with heading, flip
 //    velocityRobotFrame), and that the aim offset points BEHIND the direction of travel
 // 3. drive straight at / away from the goal at a steady speed. too far in the direction of travel -> raise
-//    flightTimeScale, not far enough -> lower it. set exitAngleDegrees and heightToHive from video before this
+//    flightTimeScale, not far enough -> lower it
 // 4. strafe past the goal. same as 3, and if it only misses while strafing look at the turret error
 // 5. drive and turn together
 @Config
