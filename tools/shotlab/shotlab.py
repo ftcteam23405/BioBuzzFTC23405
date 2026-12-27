@@ -38,6 +38,7 @@ lock = threading.Lock()
 comparing = threading.Lock()
 jobs = {}           # id -> job dict, newest last. all of it goes to the page
 measured = {}       # id -> dict(shots, info), before the robot log is added
+scales = {}         # file in data/scales -> (background points, pixels per inch)
 compared = {}       # (id, id) -> True if the phone was in the same spot
 work = queue.Queue()
 settings = Settings()
@@ -208,7 +209,8 @@ def start_picture(job):
 
 def share_widths(changed=None):
     """How wide the ball looks changes a little with the light, which made averages up to 9% different between videos.
-    So videos filmed from the same spot all use the same ball width, the median of theirs."""
+    So videos filmed from the same spot all use the same ball width, the median of theirs. If something of a
+    known size was filmed from there too, that gives the size instead."""
     with lock:
         videos = [(j, measured[k]) for k, j in jobs.items() if "matched" in measured.get(k, {}) and
                   j["status"] != "deleting"]
@@ -225,15 +227,31 @@ def share_widths(changed=None):
             spot.append(job["id"])
         else:
             spots.append([job["id"]])
+    known = {spot[0]: measured_scale(measured[spot[0]]["points"]) for spot in spots}
     for job, data in videos:
         if job is not changed and job["status"] != "done":
             continue  # being measured again, so it gets here by itself
         spot = next(s for s in spots if job["id"] in s)
         shared = {c: statistics.median(measured[k]["own"][c] for k in spot if c in measured[k]["own"])
                   for c in data["own"]}
+        if scale := known[spot[0]]:
+            shared = {c: scale * getattr(settings, c + "_in") for c in shared}
         if job is changed or data.get("shared") != (shared, len(spot)):
             data["shared"] = shared, len(spot)
-            show_result(job, data, shared, len(spot))
+            show_result(job, data, shared, len(spot), scale)
+
+
+def measured_scale(points):
+    """Pixels per inch at the spot a video was filmed from, if something of a known size was filmed there. None if not.
+    data/scales has a <name>.jpg (the start picture of that video) and a <name>.json with px_per_inch for each spot."""
+    for file in sorted((DATA / "scales").glob("*.json")):
+        if file not in scales:
+            scales[file] = (background_points(file.with_suffix(".jpg").read_bytes()),
+                            float(json.loads(file.read_text("utf-8"))["px_per_inch"]))
+        there, px_per_inch = scales[file]
+        if same_place(there, points):
+            return px_per_inch
+    return None
 
 
 def same_spot(a, b):
@@ -242,10 +260,10 @@ def same_spot(a, b):
     return compared[a, b]
 
 
-def show_result(job, data, shared, videos):
+def show_result(job, data, shared, videos, scale):
     folder, (shots, message) = Path(job["path"]).parent, data["matched"]
     shots, info = with_width(shots, data["info"], data["own"], shared)
-    info.update(ball_px=data["own"], shared_px=shared, same_spot=videos)
+    info.update(ball_px=data["own"], shared_px=shared, same_spot=videos, px_per_inch=scale)
     result = summary(shots, info, message)
     # not write_text, it doubles the line ends on Windows
     (folder / "shots.csv").write_bytes(to_csv([(job["name"], shots)]).encode())
@@ -372,11 +390,12 @@ def all_together():
     shots = [dict(s, video=name) for name, video in videos for s in video]
     widths = {}
     with lock:
-        done = [j["result"]["info"]["shared_px"] for j in jobs.values() if j["status"] == "done"]
-    for shared in done:
-        for color, px in shared.items():
+        done = [j["result"]["info"] for j in jobs.values() if j["status"] == "done"]
+    for info in done:
+        for color, px in info["shared_px"].items():
             widths.setdefault(color, []).append(px)
-    moved = any(max(w) > 1.04 * min(w) for w in widths.values())
+    # with a known size at every spot, they can be compared anyway
+    moved = any(max(w) > 1.04 * min(w) for w in widths.values()) and not all(i.get("px_per_inch") for i in done)
     return dict(videos=len(videos), groups=summarize(shots), moved=moved)
 
 

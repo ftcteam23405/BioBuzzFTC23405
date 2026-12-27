@@ -49,6 +49,9 @@ Android Studio's SDK Manager.
   setting, not degrees. Older recordings don't have kP, so it's worked out from the motor power and marked that way.
 - Pixels are turned into inches with the ball's width. The light changes how wide it looks, so videos filmed from the
   same spot share one width. If you move the phone, its videos get their own.
+- For the true speed, film something of a known size held where the balls leave the shooter. Then put that video's
+  `start.jpg` in `data/scales` as `<name>.jpg`, with a `<name>.json` like `{"px_per_inch": 10.5}`, and restart. Every
+  video from that spot uses it, without measuring again.
 - Shots with a different flywheel target, hood position or kP are never averaged together.
 - **Plots** shows every shot in order (to see if later shots drift), a bell curve with the same mean and standard
   deviation, and a box plot. The numbers on the dots are shot numbers.

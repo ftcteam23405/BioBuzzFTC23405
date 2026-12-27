@@ -354,6 +354,7 @@ class PageTest(unittest.TestCase):
         self.addCleanup(shotlab.jobs.clear)
         self.addCleanup(shotlab.measured.clear)
         self.addCleanup(shotlab.compared.clear)
+        self.addCleanup(shotlab.scales.clear)
         self.server = shotlab.ThreadingHTTPServer(("127.0.0.1", 0), shotlab.Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -483,6 +484,15 @@ class SameSpotTest(PageTest):
         self.assertEqual(self.speeds(*jobs), [200, 200, 200, 181.8])
         self.assertAlmostEqual(jobs[1]["result"]["info"]["gravity"], 400, delta=0.1)
         self.assertEqual([j["result"]["info"]["same_spot"] for j in jobs], [3, 3, 3, 1])
+
+    def test_an_object_of_known_size_gives_the_scale(self):
+        folder = shotlab.DATA / "scales"
+        folder.mkdir()
+        (folder / "new spot.jpg").write_bytes(self.background())
+        (folder / "new spot.json").write_text(json.dumps(dict(px_per_inch=10)))  # so the ball should be 28 px
+        jobs = [self.filmed(30, self.background()), self.filmed(31.2, self.background()),
+                self.filmed(33, self.background(zoom=1.1))]
+        self.assertEqual(self.speeds(*jobs), [214.3, 214.3, 181.8])
 
     def test_deleting_a_video_updates_the_others(self):
         jobs = [self.filmed(30, self.background()), self.filmed(31.2, self.background())]
