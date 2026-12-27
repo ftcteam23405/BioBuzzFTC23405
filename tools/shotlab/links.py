@@ -1,6 +1,7 @@
 """Marks the robot logs that tools/robotlogs uploads with the Shot Lab videos they go with."""
 import json
 import os
+import time
 from pathlib import Path
 
 from analyze import read_log
@@ -41,13 +42,23 @@ def mark_logs(videos, before):
             near = [(abs(i["started"] - start), p) for p, i in infos.items() if i.get("started")]
             if near and min(near)[0] < CLOSE_MS:
                 now.setdefault(min(near)[1].stem, []).append(video)
-    for path, info in infos.items():
-        has = info.get("shot_lab") or []
-        others = [v for v in has if v not in before.get(path.stem, [])]
-        wanted = sorted({*others, *now.get(path.stem, [])})
-        if wanted != sorted(has):
-            part = path.with_suffix(".part")
-            # read again, a note may have been added since
-            part.write_text(json.dumps({**read_json(path, info), "shot_lab": wanted}, indent=1) + "\n", "utf-8")
-            part.replace(path)
+    for path in infos:
+        for wait in (0, 0.2, 0.5, 1):  # Windows won't replace a file that Robot logs has open
+            time.sleep(wait)
+            info = read_json(path, None)  # again, because Robot logs changes these files too
+            if info is None:
+                continue
+            has = info.get("shot_lab") or []
+            wanted = sorted({v for v in has if v not in before.get(path.stem, [])} | set(now.get(path.stem, [])))
+            if wanted == sorted(has):
+                break
+            part = path.with_suffix(".shotlab.part")  # git ignores *.part
+            try:
+                part.write_text(json.dumps({**info, "shot_lab": wanted}, indent=1) + "\n", "utf-8")
+                part.replace(path)
+                break
+            except OSError:
+                continue
+        else:
+            raise OSError(f"couldn't mark {path.name}, trying again soon")
     return now

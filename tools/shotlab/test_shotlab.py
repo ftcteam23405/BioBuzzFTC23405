@@ -438,6 +438,19 @@ class LinkLogsTest(PageTest):
         self.assertEqual((one["robot_logs"], both["robot_logs"]), (["a"], ["a", "b"]))
         self.assertEqual(json.loads((self.info / "a.json").read_text())["note"], "hi a")
 
+    def test_waits_for_a_file_that_is_open(self):
+        self.filmed("one.mp4", [5])
+        real, tries = Path.replace, []
+
+        def busy_once(path, target):
+            tries.append(target)
+            if len(tries) == 1:
+                raise PermissionError
+            return real(path, target)
+        with mock.patch.object(Path, "replace", busy_once):
+            shotlab.link_logs()
+        self.assertEqual(self.marks()["a"], ["one.mp4"])
+
     def test_a_deleted_video_is_taken_off_but_other_computers_stay(self):
         (self.info / "a.json").write_text(json.dumps(dict(started=100_000, shot_lab=["other computer.mp4"])))
         job = self.filmed("one.mp4", [5])
