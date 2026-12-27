@@ -171,9 +171,12 @@ def measure_job(job):
     cv2.imwrite(str(folder / "paths.jpg"), data.pop("image"))
     (folder / "overlay.json").write_text(json.dumps(data.pop("overlay")))
     (folder / "measured.json").write_text(json.dumps(dict(data, name=job["name"]), default=float), "utf-8")
+    # the shots can have other numbers now, so find the ones that were left out by their time
+    before = measured.get(job["id"], dict(shots=[]))["shots"]
+    gone = [s["video_t"] for s in before if s["n"] in job["left_out"]]
     measured[job["id"]] = data
-    job["left_out"] = []
-    (folder / "left_out.json").unlink(missing_ok=True)  # the shots can have other numbers now
+    job["left_out"] = [s["n"] for s in data["shots"] if any(abs(s["video_t"] - t) < 0.1 for t in gone)]
+    (folder / "left_out.json").write_text(json.dumps(job["left_out"]))
 
 
 def worker():

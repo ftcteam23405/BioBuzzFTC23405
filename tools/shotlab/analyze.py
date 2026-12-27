@@ -254,24 +254,54 @@ def first_look(path, progress):
 
     with ThreadPoolExecutor(max(os.cpu_count() or 1, 2)) as pool:
         seen = list(pool.map(look, range(len(small_frames))))
-    return Scene(still, moves, steady, times, moving_parts(seen, len(times)))
+    return Scene(still, moves, steady, times, flying_parts(seen, len(times)))
 
 
-def moving_parts(seen, total):
-    """(start, end) frames around every ball that moves. seen: the balls in every LOOK_EVERYth frame."""
-    def waiting(ball, others):  # like one in a hand, which hardly moves
-        return any(o[0] == ball[0] and math.hypot(o[1] - ball[1], o[2] - ball[2]) < 0.35 * ball[3] for o in others)
+def flying_parts(seen, total):
+    """(start, end) frames around every ball that moves like a thrown one: about the same speed from one look to the
+    next, bent down by gravity. That skips specks and balls held in a hand. seen: the balls in every LOOK_EVERYth frame.
+    """
+    def follows(a, b, c, step):
+        """Whether c is where a ball that went from a to b in one look would be, "step" looks after b."""
+        if not a[0] == b[0] == c[0] or max(b[3], c[3]) > 1.6 * min(b[3], c[3]):
+            return False
+        off_x, off_y = c[1] - b[1] - step * (b[1] - a[1]), c[2] - b[2] - step * (b[2] - a[2])
+        fall = step * (step + 1) / 2  # how much more gravity bends the path when a look was missed
+        # in 1/40 s gravity adds 0.1 ball widths, but in 1/20 s (120 fps) it's 0.4 and in 1/10 s 1.4
+        return abs(off_x) < 0.4 * fall * b[3] and -0.4 * fall * b[3] < off_y < 1.7 * fall * b[3]
+
+    flying, done = [], []  # start and end: looks, before and last: the ball in the last two, far: ball widths per look
+    for k, balls in enumerate(seen):
+        going, taken = [], []
+        for f in flying:
+            step = k - f["end"]
+            ball = next((b for b in balls if follows(f["before"], f["last"], b, step)), None)
+            if ball is None:
+                (going if step < 2 else done).append(f)
+                continue
+            taken.append(ball)
+            # where it would have been one look ago, if that one was missed
+            near = [b - (b - a) / step for a, b in zip(f["last"][1:3], ball[1:3])]
+            far = math.hypot(ball[1] - near[0], ball[2] - near[1]) / ball[3]
+            going.append(dict(f, end=k, before=(ball[0], *near, ball[3]), last=ball, looks=f["looks"] + 1,
+                              far=max(f["far"], far)))
+        for b in balls:
+            if any(b is t for t in taken):
+                continue
+            for a in seen[k - 1] if k else []:
+                if a[0] == b[0] and max(a[3], b[3]) < 1.6 * min(a[3], b[3]) and \
+                        a[3] * 0.2 < math.hypot(b[1] - a[1], b[2] - a[2]) < 8 * a[3]:
+                    going.append(dict(start=k - 1, end=k, before=a, last=b, looks=2, far=0))
+        flying = going
 
     parts = []
-    for k, balls in enumerate(seen):
-        if all(waiting(b, seen[max(k - 1, 0)]) and waiting(b, seen[min(k + 1, len(seen) - 1)]) for b in balls):
-            continue
-        start, end = max(k * LOOK_EVERY - AROUND, 0), min(k * LOOK_EVERY + AROUND + 1, total)
-        if parts and start - parts[-1][1] < 5 * AROUND:  # a ball at the top of its path hardly moves either
-            parts[-1][1] = end
+    for f in sorted((f for f in done + flying if f["looks"] >= 4 and f["far"] > 0.75), key=lambda f: f["start"]):
+        start, end = max(f["start"] * LOOK_EVERY - AROUND, 0), min(f["end"] * LOOK_EVERY + AROUND + 1, total)
+        if parts and start - parts[-1][1] < 2 * AROUND:
+            parts[-1][1] = max(end, parts[-1][1])
         else:
             parts.append([start, end])
-    return parts
+    return parts or [[0, total]]  # maybe it was filmed at 30 fps, too few pictures of each shot to be picky
 
 
 def middle(frames):
@@ -828,6 +858,11 @@ def notes(shots, groups, info):
     if info["slow"]:
         out.append(f"Left out {info['slow']} ball{'s' * (info['slow'] > 1)} that moved less than half as fast as the "
                    "fastest shot. That's usually one carried by hand.")
+    for s in shots:
+        r = s.get("robot")
+        if r and abs(r["velocity"] - r["target"]) > 0.08 * r["target"]:
+            out.append(f"Shot {s['n']} was fired with the flywheel at {r['velocity']:.0f}, not {r['target']:.0f}. "
+                       "Click its number above if it shouldn't count.")
     if info["fps"] < 120:
         out.append(f"This looks like {info['fps']:.0f} fps video. Use 240 fps slow-mo for better numbers.")
     if any(g["shots"] < 5 for g in groups):

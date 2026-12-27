@@ -15,8 +15,8 @@ import imageio_ffmpeg
 import numpy as np
 
 import shotlab
-from analyze import G, Settings, Track, analyze, average, first_look, measure, read_log, robot_values, \
-    summarize, sync
+from analyze import G, LOOK_EVERY, Settings, Track, analyze, average, first_look, flying_parts, measure, \
+    read_log, robot_values, summarize, sync
 
 PX = 14          # px per inch
 DRAG = 0.0014    # 1/in, about right for a holey ball
@@ -133,7 +133,8 @@ class AverageTest(unittest.TestCase):
                 speed = 0.14 * (v if follows else target) + rng.normal(0, 0.4 if follows else 2)
                 robot = dict(target=target, hood=0.8, velocity=v, dip=rng.normal(90, 5), battery=rng.normal(12.6, 0.05),
                              since=rng.uniform(1, 3), turret_moved=0.0, distance=None)
-                out.append(dict(n=len(out) + 1, speed=speed, angle=60 + rng.normal(), noise=0.1, angle_noise=0.05, robot=robot))
+                out.append(dict(n=len(out) + 1, speed=speed, angle=60 + rng.normal(), noise=0.1,
+                                angle_noise=0.05, robot=robot))
         return out
 
     def test_mean_and_standard_deviation(self):
@@ -346,6 +347,20 @@ class KeepResultsTest(PageTest):
         self.assertEqual([s["n"] for s in shotlab.jobs[job["id"]]["result"]["shots"]], [1, 3, 4])
 
 
+    def test_measuring_again_remembers_what_was_left_out(self):
+        job = self.video("done")
+        old, new = [dict(shots=[dict(n=i + 1, video_t=t) for i, t in enumerate(times)])
+                    for times in ((1, 2, 3.0), (2.01, 3))]
+        new.update(info=dict(frames=9, look_seconds=1, frames_measured=5, measure_seconds=1), overlay={},
+                   image=np.zeros((4, 4, 3), np.uint8))
+        self.addCleanup(shotlab.measured.clear)
+        shotlab.measured[job["id"]] = old
+        job["left_out"] = [2]
+        with mock.patch.object(shotlab, "measure_video", return_value=new):
+            shotlab.measure_job(job)
+        self.assertEqual(job["left_out"], [1])
+
+
 class RobotRunsTest(PageTest):
     def test_an_earlier_run_is_found_by_the_clocks(self):
         """Three runs were done before the first one's video was measured."""
@@ -384,6 +399,49 @@ class FrameTimesTest(unittest.TestCase):
                            input=frame.tobytes() * 60, check=True)
             times = first_look(video, lambda p: None).times
         np.testing.assert_allclose(times, true, atol=0.002)
+
+
+class FlyingPartsTest(unittest.TestCase):
+    """Picking the frames to measure from the balls seen in every 6th one, at 240 fps and 14 px across."""
+
+    @staticmethod
+    def seen(flights, looks=800, extra=lambda k: [], fps=240):
+        """flights: (first look, speed in/s, angle). Extra: other things that look like balls in look k."""
+        rng, out = np.random.default_rng(3), []
+        for k in range(looks):
+            balls = list(extra(k))
+            for start, speed, angle in flights:
+                t = (k - start) * LOOK_EVERY / fps
+                x = speed * math.cos(math.radians(angle)) * t
+                y = speed * math.sin(math.radians(angle)) * t - G / 2 * t * t
+                if t >= 0 and x < 90 and y >= 0:
+                    balls.append(("yellow", 60 + 5 * x + rng.normal(0, .4), 330 - 5 * y + rng.normal(0, .4), 14))
+            # specks that flicker
+            balls += [("yellow", *rng.uniform((0, 0), (640, 360)), rng.uniform(4, 9))
+                      for _ in range(rng.integers(0, 4))]
+            out.append(balls)
+        return out
+
+    def check(self, seen, flights, most, fps=240):
+        parts = flying_parts(seen, len(seen) * LOOK_EVERY)
+        for start, speed, angle in flights:
+            up = 2 * speed * math.sin(math.radians(angle)) / G * fps
+            end = start * LOOK_EVERY + min(up, 90 / (speed * math.cos(math.radians(angle))) * fps)
+            self.assertTrue(any(a <= start * LOOK_EVERY and b >= end - LOOK_EVERY for a, b in parts), (start, parts))
+        self.assertLess(sum(b - a for a, b in parts), most * len(seen) * LOOK_EVERY)
+
+    def test_specks_and_a_held_ball_are_skipped(self):
+        def held(k):  # carried around slowly, never still
+            return [("yellow", 300 + 40 * math.sin(k / 9), 200 + 15 * math.cos(k / 4), 13)]
+        flights = [(100, 187, 68), (190, 200, 70), (300, 250, 74), (420, 200, 45), (600, 240, 66)]
+        self.check(self.seen(flights, extra=held), flights, 0.45)
+
+    def test_nothing_thrown_means_look_everywhere(self):
+        self.assertEqual(flying_parts([[]] * 800, 4800), [[0, 4800]])
+
+    def test_120_fps(self):
+        flights = [(100, 187, 60), (300, 240, 66)]
+        self.check(self.seen(flights, fps=120), flights, 0.2, fps=120)
 
 
 class BounceTest(unittest.TestCase):
