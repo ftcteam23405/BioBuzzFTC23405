@@ -48,16 +48,20 @@ public class Shooter {
 
 
     // distance -> target velocity and distance -> hood servo position, two separate linear interpolations
-    // on the same distances. distances must be increasing. build them with ShooterTuner, it prints these
-    // lines ready to paste. placeholder hoods are all closePos, so the hood doesn't move until this is tuned
-    private static final double[] DISTANCES = {57.7, 60.5, 67.0, 78.1};
-    private static final double[] VELOCITIES = {1440, 1450, 1450, 1560};
-    private static final double[] HOODS = {0.94, 0.94, 0.94, 0.94};
+    // on the same distances. distances must be increasing. from the shots filmed on 2026-12-26 with kP 0.0062, at the
+    // distance where the most balls would go in the hive. calculated from the filmed paths, not tried on a real hive.
+    // 0.80 at 1400 and 0.94 at 1400 both go in from 53 to 56 in, so that's where the hood moves.
+    // the filmed distances are from where the ball leaves the shooter to the bottom edge of the opening. the goal is
+    // 1.2 in in front of that edge, and where the ball leaves isn't measured yet, so these can be about 4 in off.
+    // to replace them, shoot at a real hive with ShooterTuner, it prints these lines ready to paste
+    private static final double[] DISTANCES = {35.5, 54.5, 56.5, 71, 85};
+    private static final double[] VELOCITIES = {1300, 1400, 1400, 1500, 1600};
+    private static final double[] HOODS = {0.80, 0.80, 0.94, 0.94, 0.94};
     private static final Interpolation velocityTable = new LinearInterpolation(DISTANCES, VELOCITIES);
     private static final Interpolation hoodTable = new LinearInterpolation(DISTANCES, HOODS);
 
     // true = the hood follows the table whenever the velocity follows the distance (setVelocityFromDistance/applyTable)
-    public static boolean autoHood = false;
+    public static boolean autoHood = true;
 
     private final DcMotorEx shooterMotor;  // shooter1, the only shooter motor
 
