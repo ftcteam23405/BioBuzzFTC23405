@@ -316,7 +316,7 @@ class PageTest(unittest.TestCase):
 
     def video(self, status):
         job = shotlab.new_job("clip.mp4", status)
-        for name in ("video.mp4", "play.mp4", "paths.jpg"):
+        for name in ("video.mp4", "play.mp4", "start.jpg"):
             Path(job["path"]).with_name(name).write_bytes(b"x")
         return job
 
@@ -384,8 +384,7 @@ class KeepResultsTest(PageTest):
         job = self.video("done")
         old, new = [dict(shots=[dict(n=i + 1, video_t=t) for i, t in enumerate(times)])
                     for times in ((1, 2, 3.0), (2.01, 3))]
-        new.update(info=dict(frames=9, look_seconds=1, frames_measured=5, measure_seconds=1), overlay={},
-                   image=np.zeros((4, 4, 3), np.uint8))
+        new.update(info=dict(frames=9, look_seconds=1, frames_measured=5, measure_seconds=1), overlay={})
         self.addCleanup(shotlab.measured.clear)
         shotlab.measured[job["id"]] = old
         job["left_out"] = [2]
@@ -554,6 +553,23 @@ class BounceTest(unittest.TestCase):
         shots, _ = measure(flights, np.arange(1600) / 30, Settings(yellow_in=2.8))
         self.assertLess(np.ptp([s["speed"] for s in shots]), 0.1)  # gravity takes 1.5 in/s per frame
         self.assertLess(np.ptp([s["angle"] for s in shots]), 0.02)
+
+    def test_a_shot_seen_partway_is_worked_out_back_to_the_start(self):
+        """In a burst the tracker can lose one ball behind another until it's well on its way."""
+        flights = [self.ball(240 * i, 0, 0, 68, 186, 80) for i in range(5)]
+        del flights[2].frames[:35], flights[2].pts[:35], flights[2].hulls[:35]
+        shots, info = measure(flights, np.arange(1600) / 30, Settings(yellow_in=2.8))
+        self.assertAlmostEqual(shots[2]["speed"], math.hypot(68, 186), delta=1.5)
+        self.assertAlmostEqual(shots[2]["angle"], shots[1]["angle"], delta=0.5)
+        self.assertAlmostEqual(shots[2]["video_t"], 2, delta=0.01)
+        self.assertEqual([s["late"] for s in shots], [False, False, True, False, False])
+
+    def test_a_slow_ball_further_away_is_not_a_shot(self):
+        hand = self.ball(700, 40, 0, 10, 105, 30)
+        hand.hulls = [c + 0.75 * (h - c) for h, c in zip(hand.hulls, hand.pts)]
+        shots, info = measure([self.ball(240 * i, 0, 0, 68, 220, 100) for i in range(3)] + [hand],
+                              np.arange(1600) / 30, Settings(yellow_in=2.8))
+        self.assertEqual((len(shots), info["slow"]), (3, 1))
 
     def test_flight_split_in_two_is_one_shot(self):
         """The tracker loses the ball for 0.05 s, 0.1 s after it leaves."""

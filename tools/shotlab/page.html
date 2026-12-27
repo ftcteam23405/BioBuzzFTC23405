@@ -52,6 +52,9 @@ svg text { font: 12px system-ui; fill: var(--soft) } svg .dot { fill: #2a78d6; s
 svg .in { fill: #fff; font-weight: 600; font-size: 11px; pointer-events: none } svg .grid { stroke: var(--line) }
 svg .shade { fill: #2a78d6; opacity: .14 } svg .mean, svg .curve { stroke: #2a78d6; stroke-width: 2; fill: none }
 svg .box { fill: light-dark(#cfe0f6, #24405f); stroke: #2a78d6; stroke-width: 1.5 }
+button.pick { min-width: 38px; padding: 5px 8px; border-bottom: 4px solid var(--path) }
+.player button.pick[aria-pressed=true], button.pick[aria-pressed=true] { color: inherit; font-weight: 600; border-color: var(--soft); border-bottom-color: var(--path) }
+button.pick[aria-pressed=false] { opacity: .5; border-bottom-color: transparent }
 button.count { min-width: 38px; padding: 5px 8px } button.count[aria-pressed=false] { opacity: .6; text-decoration: line-through }
 .delete { float: right; margin-left: 12px }
 .error { color: light-dark(#b3261e, #ff8a80) }
@@ -186,13 +189,14 @@ function makePlayer(id) {
 
   // the ball's path, drawn over the video
   let overlay = null, version = 0, showPath = false, seconds = 0
+  const hidden = new Set()  // shots whose path isn't drawn. they still count
   let start = null  // when the first frame shows. the sound can start before the picture
   const pathButton = button('Show path', "Show the ball's path", async () => {
-    showPath = !showPath; pathButton.setAttribute('aria-pressed', showPath); await loadPath(); drawPath()
+    showPath = !showPath; pathButton.setAttribute('aria-pressed', showPath); await loadPath(); drawAll()
   })
   pathButton.setAttribute('aria-pressed', false); pathButton.hidden = true
   async function loadPath() {
-    if (!showPath || overlay?.version == version) return
+    if (overlay?.version == version || !showPath && !picture.isConnected) return
     const wanted = version, r = await fetch(`/result/${id}/overlay.json?${wanted}`)
     if (r.ok) overlay = { version: wanted, ...await r.json() }
   }
@@ -207,12 +211,17 @@ function makePlayer(id) {
     const [a, b, tx, d, e, ty] = overlay.moves?.[Math.min(frame, overlay.moves.length - 1)] ?? [1, 0, 0, 0, 1, 0]
     const left = (canvas.width - overlay.width * scale) / 2, top = (canvas.height - overlay.height * scale) / 2
     const place = ([x, y]) => [left + (a * x + b * y + tx) * scale, top + (d * x + e * y + ty) * scale]
+    drawShots(c, place, frame, dpr)
+  }
+  const colorOf = n => `hsl(${n * 94 % 360} 100% 67%)`
+  function drawShots(c, place, frame, dpr) {
     const line = (points, color, width) => {
       c.beginPath(); points.forEach(p => c.lineTo(...p)); c.strokeStyle = color; c.lineWidth = width * dpr; c.stroke()
     }
     c.lineJoin = c.lineCap = 'round'; c.font = `600 ${16 * dpr}px system-ui`
     for (const s of overlay.shots) {
-      const points = s.path.map(place), color = `hsl(${s.n * 94 % 360} 100% 67%)`
+      if (hidden.has(s.n)) continue
+      const points = s.path.map(place), color = colorOf(s.n)
       const flown = points.slice(0, s.frames.filter(f => f <= frame).length)
       c.globalAlpha = .45; line(points, '#000', 4); line(points, color, 2)  // the whole path
       c.globalAlpha = 1; line(flown, '#000', 6); line(flown, color, 3.5)    // where the ball has been so far
@@ -220,6 +229,41 @@ function makePlayer(id) {
       c.strokeStyle = '#000'; c.lineWidth = 4 * dpr; c.strokeText(s.n, x + 6 * dpr, y - 6 * dpr)
       c.fillStyle = color; c.fillText(s.n, x + 6 * dpr, y - 6 * dpr)
     }
+  }
+
+  // the same paths on a still picture, and buttons to pick which ones to draw in both places
+  const picture = el('div'), still = el('img', null, 'shot'), stillCanvas = el('canvas'), stillScreen = el('div', null, 'screen')
+  const pickers = [el('div', null, 'row'), el('div', null, 'row')]
+  still.alt = 'The start of the video with the paths of the shots'
+  still.onload = () => drawAll(); still.style.margin = 0
+  stillScreen.append(still, stillCanvas); picture.append(pickers[1], stillScreen); box.append(pickers[0])
+  function drawAll() {
+    drawPath(); drawPickers()
+    const c = stillCanvas.getContext('2d'), dpr = devicePixelRatio
+    stillCanvas.width = stillCanvas.clientWidth * dpr; stillCanvas.height = stillCanvas.clientHeight * dpr
+    if (!overlay || !stillCanvas.width) return
+    const size = stillCanvas.width / overlay.width
+    drawShots(c, ([x, y]) => [x * size, y * size], Infinity, dpr)
+  }
+  function drawPickers() {
+    pickers[0].hidden = !showPath
+    if (!overlay) return
+    const numbers = overlay.shots.map(s => s.n)
+    const pick = change => () => { change(); drawAll() }
+    for (const row of pickers) {
+      const focused = [...row.children].indexOf(document.activeElement)
+      row.replaceChildren(el('span', 'Paths to show:', 'soft'), button('All', 'Show every path', pick(() => hidden.clear())),
+        button('None', 'Hide every path', pick(() => numbers.forEach(n => hidden.add(n)))),
+        ...numbers.map(n => {
+          const b = button(n, `Path of shot ${n}`, pick(() => { hidden.delete(n) || hidden.add(n) }))
+          b.classList.add('pick'); b.setAttribute('aria-pressed', !hidden.has(n)); b.style.setProperty('--path', colorOf(n)); return b
+        }))
+      row.children[focused]?.focus()
+    }
+  }
+  async function openPicture() {
+    if (!still.src) still.src = `/result/${id}/start.jpg`
+    await loadPath(); drawAll()
   }
   // runs for every frame shown, so the path stays on the ball. older browsers only have the clock
   const eachFrame = (now, shown) => {
@@ -229,7 +273,7 @@ function makePlayer(id) {
     v.requestVideoFrameCallback ? v.requestVideoFrameCallback(eachFrame) : requestAnimationFrame(eachFrame)
   }
   eachFrame()
-  new ResizeObserver(drawPath).observe(canvas)
+  new ResizeObserver(drawPath).observe(canvas); new ResizeObserver(drawAll).observe(stillCanvas)
   row.append(pathButton)
   if (box.requestFullscreen) {  // the video's own full screen button would leave the path behind
     v.setAttribute('controlslist', 'nofullscreen')
@@ -240,14 +284,14 @@ function makePlayer(id) {
     speed.value = pick; setSpeed()
   }
   speeds([[1, 'As filmed'], [.5, 'Half as fast'], [.25, 'Quarter as fast']], 1)
-  return { box, video: v, update(job) {
+  return { box, picture, openPicture, video: v, update(job) {
     const info = job.result?.info
     if (info && info.fps != realFps) {
       realFps = info.fps; fileFps = info.file_fps
       speeds([[1, 'Real speed'], [1 / 2, '1/2 speed'], [1 / 4, '1/4 speed'], [1 / 8, '1/8 speed'], [1 / 16, '1/16 speed']], 1 / 8)
     }
     pathButton.hidden = !job.result?.shots?.length
-    if (job.version && job.version != version) { version = job.version; loadPath().then(drawPath) }
+    if (job.version && job.version != version) { version = job.version; loadPath().then(drawAll) }
     const shots = job.result?.shots ?? [], now = JSON.stringify(shots.map(s => s.video_t))
     if (now != chips) {
       chips = now
@@ -444,7 +488,8 @@ function show(job) {
   const r = job.result
   card.append(player(job), mainNumbers(r.groups), countedShots(job), el('p', r.sync, 'soft'))
   if (r.notes.length) { const ul = el('ul'); r.notes.forEach(n => ul.append(el('li', n))); card.append(ul) }
-  const img = el('img', null, 'shot'); img.src = `/result/${job.id}/paths.jpg?${job.version}`; img.alt = 'Path of every shot'
+  const paths = section('Paths of the shots', players[job.id].picture)
+  paths.ontoggle = () => { if (paths.open) players[job.id].openPicture() }
   const shots = [table(['Shot', 'Ball', 'Exit speed, ft/s', 'Exit angle', 'Flywheel, ticks/s', 'Target', 'Speed drop', 'Since last shot', 'Battery', 'Turret moved', ''], r.shots.map(s => [s.n, s.color,
     num(ft(s.speed), 2), num(s.angle, 1) + '°', num(s.robot?.velocity, 0), num(s.robot?.target, 0), num(s.robot?.dip, 0),
     unit(s.robot?.since, 1, ' s'), unit(s.robot?.battery, 2, ' V'), unit(s.robot?.turret_moved, 1, '°'), leaveOutButton(job, s.n)]))]
@@ -453,7 +498,7 @@ function show(job) {
   const details = r.groups.filter(g => g.velocity).map(g => el('p', `${settingName(g)}: the flywheel was at ${num(g.velocity.mean, 0)} ticks/s just before each shot on average` + (g.velocity.sd == null ? '.' : `, standard deviation ${num(g.velocity.sd, 0)}.`)))
   details.push(el('p', `${r.info.fps} fps video. In it the balls fell at ${num(r.info.gravity, 0)} in/s², and about 425 is right. If yours is far off, check the ball size and that the phone was level.`),
     el('p', `Measuring took ${num(r.info.look_seconds + r.info.measure_seconds, 0)} s.`), measureButton(job))
-  card.append(section('Plots', shotPlots(r.groups)), section('Path of every shot', img), section('Table of every shot', ...shots, a), section('Details', ...details))
+  card.append(section('Plots', shotPlots(r.groups)), paths, section('Table of every shot', ...shots, a), section('Details', ...details))
   return card
 }
 

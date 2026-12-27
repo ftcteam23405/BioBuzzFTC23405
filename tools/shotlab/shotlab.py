@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 
-from analyze import Settings, ShotError, frame_count, join_runs, match_log, measure_video, read_log, \
+from analyze import Settings, ShotError, first_picture, frame_count, join_runs, match_log, measure_video, read_log, \
     summarize, summary, to_csv
 from phone import Phone, PhoneError
 
@@ -184,7 +184,6 @@ def measure_job(job):
     print(f"{job['name']}: {len(data['shots'])} shots. Looked through {info['frames']} frames in "
           f"{info['look_seconds']:.0f} s, then measured {info['frames_measured']} of them in "
           f"{info['measure_seconds']:.0f} s")
-    cv2.imwrite(str(folder / "paths.jpg"), data.pop("image"))
     (folder / "overlay.json").write_text(json.dumps(data.pop("overlay")))
     (folder / "measured.json").write_text(json.dumps(dict(data, name=job["name"]), default=float), "utf-8")
     # the shots can have other numbers now, so find the ones that were left out by their time
@@ -416,9 +415,14 @@ class Handler(BaseHTTPRequestHandler):
             file = Path(jobs[m[1]]["path"]).with_name(m[2] + ".mp4")
             if file.exists():
                 return self.send_video(file)
-        m = re.fullmatch(r"/result/(\d+)/(paths\.jpg|shots\.csv|overlay\.json)", path)
+        m = re.fullmatch(r"/result/(\d+)/(start\.jpg|shots\.csv|overlay\.json)", path)
         if m and m[1] in jobs:
             file = Path(jobs[m[1]]["path"]).parent / m[2]
+            if m[2] == "start.jpg" and not file.exists() and jobs[m[1]].get("video"):
+                try:
+                    file.write_bytes(first_picture(jobs[m[1]]["path"]))
+                except (ShotError, OSError):
+                    return self.reply({"error": "Couldn't read that video."}, code=404)
             if file.exists():
                 return self.reply(file.read_bytes(), FILE_TYPES[Path(m[2]).suffix])
         self.reply({"error": "not found"}, code=404)

@@ -635,7 +635,8 @@ def measure(tracks, times, cfg):
     flights = [f for f, b in zip(flights, bounced) if not b]
 
     # a ball carried in the hand can look like a slow shot
-    speeds = [start_speed(*f[:3], times) * sizes[f[0].color] / f[3] for f in flights]
+    width = {c: np.median([f[3] for f in flights if f[0].color == c]) for c in {f[0].color for f in flights}}
+    speeds = [start_speed(*f[:3], times) * sizes[f[0].color] / width[f[0].color] for f in flights]
     slow = int(sum(v < max(speeds) / 2 for v in speeds))
     flights = [f for f, v in zip(flights, speeds) if v >= max(speeds) / 2]
 
@@ -659,17 +660,32 @@ def measure(tracks, times, cfg):
     fps = cfg.real_fps or min(REAL_FPS, key=lambda f: abs(math.log(f / guess)))
     real = times * stamped / fps
 
-    # gravity slows a ball by 1.6 in/s per frame, so read every speed at the same height, not where it was first seen
-    height = {c: np.median([t.pts[s][1] for t, s, *_ in flights if t.color == c]) * scale[c] for c in scale}
-    shots, g_all = [], []
-    for t, s, e, width in flights:
+    fits = []
+    for t, s, e, _ in flights:
         tt = real[t.frames[s:e]] - real[t.frames[s]]
         m = max(8, int(np.sum(tt <= FIT_SECONDS)))
         xy = np.array(t.pts)[s:s + m] * scale[t.color]
-        cx, _, covx = poly(tt[:m], xy[:, 0])
-        cy, _, covy = poly(tt[:m], xy[:, 1])
-        early = (height[t.color] - cy[2]) / cy[1]  # s until it's at that height
-        early = early if abs(early) < 0.03 else 0  # it started somewhere else, like a hand throw
+        fits.append((tt[:m], xy, poly(tt[:m], xy[:, 0]), poly(tt[:m], xy[:, 1])))
+
+    # gravity slows a ball by 1.6 in/s per frame, so read every speed at the same height, not where it was first seen
+    exits = {c: np.median([(fx[0][2], fy[0][2]) for (t, *_), (_, _, fx, fy) in zip(flights, fits) if t.color == c],
+                          axis=0) for c in scale}
+    shots, g_all = [], []
+    for (t, s, e, width), (tt, xy, (cx, _, covx), (cy, _, covy)) in zip(flights, fits):
+        exit_x, exit_y = exits[t.color]
+        early = (exit_y - cy[2]) / cy[1]  # s until it's at that height
+        late = False
+        if early < -0.03 and len(flights) >= 4:
+            # maybe another ball hid the start. then its path leads back to where the others start
+            bend = np.median([(fx[0][0], fy[0][0]) for _, _, fx, fy in fits], axis=0)
+            (vx, x), (vy, y) = (np.polyfit(tt, xy[:, k] - bend[k] * tt ** 2, 1) for k in (0, 1))
+            back = np.roots([bend[1], vy, y - exit_y])
+            back = back[np.isreal(back) & (back.real < 0)].real
+            if len(back) and back.max() > -0.3 and \
+                    abs(np.polyval([bend[0], vx, x], back.max()) - exit_x) < 2 * sizes[t.color]:
+                late, early, cx, cy = True, float(back.max()), (bend[0], vx, x), (bend[1], vy, y)
+        if not late and abs(early) >= 0.03:
+            early = 0  # it started somewhere else, like a hand throw
         vx, vy = abs(cx[1] + 2 * cx[0] * early), -(cy[1] + 2 * cy[0] * early)
         speed = math.hypot(vx, vy)
         noise = math.sqrt((vx / speed) ** 2 * covx[1, 1] + (vy / speed) ** 2 * covy[1, 1])
@@ -677,9 +693,11 @@ def measure(tracks, times, cfg):
         angle_noise = math.degrees(math.sqrt(vy ** 2 * covx[1, 1] + vx ** 2 * covy[1, 1]) / speed ** 2)
         g_all.append(2 * cy[0])
         shots.append(dict(
-            n=len(shots) + 1, color=t.color, video_t=float(real[t.frames[s]]), speed=speed, angle=angle,
-            noise=noise, angle_noise=angle_noise, width_px=width, frames=int(e - s),
+            color=t.color, video_t=float(real[t.frames[s]] + (early if late else 0)), speed=speed, angle=angle,
+            noise=noise, angle_noise=angle_noise, width_px=width, frames=int(e - s), late=late,
             path=[t.pts[i] for i in range(s, e)], path_frames=t.frames[s:e]))
+    shots.sort(key=lambda s: s["video_t"])
+    shots = [dict(n=i + 1, **s) for i, s in enumerate(shots)]
     return shots, dict(fps=fps, file_fps=float(stamped), bounces=len(bounces), slow=slow, small=small,
                        gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
 
@@ -869,7 +887,7 @@ def notes(shots, groups, info):
                    "off. Check the ball size, and that the phone was level and square to the shot.")
     if info["shaky"]:
         out.append("The phone was moving. That was corrected, but a tripod or a stack of books is more accurate.")
-    short = [str(s["n"]) for s in shots if s["frames"] / info["fps"] < SHORT_FLIGHT]
+    short = [str(s["n"]) for s in shots if s["frames"] / info["fps"] < SHORT_FLIGHT and not s.get("late")]
     if short:
         out.append(f"Shot{'s' * (len(short) > 1)} {', '.join(short)} left the picture too soon to measure well. "
                    "Move the phone back or aim it higher.")
@@ -881,6 +899,10 @@ def notes(shots, groups, info):
     if info["slow"]:
         out.append(f"Left out {info['slow']} ball{'s' * (info['slow'] > 1)} that moved less than half as fast as the "
                    "fastest shot. That's usually one carried by hand.")
+    late = [str(s["n"]) for s in shots if s.get("late")]
+    if late:
+        out.append(f"Shot{'s' * (len(late) > 1)} {', '.join(late)} only showed up partway through the flight. The "
+                   "speed and angle are worked out back to where the other shots start, so they're less exact.")
     for s in shots:
         r = s.get("robot")
         if r and abs(r["velocity"] - r["target"]) > 0.08 * r["target"]:
@@ -896,18 +918,16 @@ def notes(shots, groups, info):
     return out
 
 
-def draw(bg, shots):
-    img = cv2.addWeighted(bg, 0.6, np.zeros_like(bg), 0.4, 0)
-    for s in shots:
-        color = tuple(int(c) for c in cv2.cvtColor(
-            np.uint8([[[(s["n"] * 47) % 180, 170, 255]]]), cv2.COLOR_HSV2BGR)[0, 0])
-        pts = np.array(s["path"]).round().astype(int)
-        cv2.polylines(img, [pts], False, color, 2, cv2.LINE_AA)
-        for p in pts[::3]:
-            cv2.circle(img, tuple(map(int, p)), 3, color, -1, cv2.LINE_AA)
-        cv2.putText(img, str(s["n"]), tuple(map(int, pts[-1] + [6, -6])), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2,
-                    cv2.LINE_AA)
-    return img
+def first_picture(video):
+    """The start of the video as a jpeg, to draw the paths on. They're lined up with that frame."""
+    cap = open_video(video)
+    try:
+        ok, frame = cap.read()
+    finally:
+        cap.release()
+    if not ok:
+        raise ShotError("Couldn't read that video.")
+    return cv2.imencode(".jpg", shrink(frame))[1].tobytes()
 
 
 def make_overlay(shots, times, moves, size):
@@ -920,7 +940,7 @@ def make_overlay(shots, times, moves, size):
 
 
 def measure_video(video, cfg=None, progress=lambda step, done, left: None):
-    """The slow part. Returns dict(shots, info, image, overlay).
+    """The slow part. Returns dict(shots, info, overlay).
 
     progress: called with what it's doing, how much is done (0 to 1) and the seconds left (None at the start)."""
     cfg = cfg or Settings()
@@ -939,12 +959,12 @@ def measure_video(video, cfg=None, progress=lambda step, done, left: None):
         progress("Measuring the shots", 0.65 + 0.35 * p, spent * (1 / p - 1) if p > 0.05 else None)
 
     tracks = track_balls(video, scene, measuring)
-    bg, moves, times = scene.still, scene.moves, scene.times
+    moves, times = scene.moves, scene.times
     shots, info = measure(tracks, times, cfg)
     info.update(shaky=moves is not None, frames=len(times), frames_measured=sum(b - a for a, b in scene.parts),
                 look_seconds=looked - began, measure_seconds=time.monotonic() - looked)
     info["clock"] = video_clock(video)
-    return dict(shots=shots, info=info, image=draw(bg, shots), overlay=make_overlay(shots, times, moves, bg.shape[1::-1]))
+    return dict(shots=shots, info=info, overlay=make_overlay(shots, times, moves, scene.still.shape[1::-1]))
 
 
 def video_start(info, meta, now):
@@ -1011,7 +1031,7 @@ def analyze(video, log_text=None, cfg=None, now=None):
     cfg = cfg or Settings()
     measured = measure_video(video, cfg)
     shots, message = match_log(measured["shots"], measured["info"], log_text, now)
-    return summary(shots, measured["info"], message) | dict(image=measured["image"], overlay=measured["overlay"])
+    return summary(shots, measured["info"], message) | dict(overlay=measured["overlay"])
 
 
 ROBOT_COLUMNS = {"target": "target", "velocity": "flywheel", "dip": "flywheel_dip", "since": "s_since_last_shot",
