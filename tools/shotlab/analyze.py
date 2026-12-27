@@ -23,6 +23,7 @@ REAL_FPS = [30, 60, 120, 240, 480, 960]
 FIT_SECONDS = 0.2  # only fit the start of the flight, drag bends the path after that (0.4% error at 0.2 s)
 MAX_SIDE = 1280
 TURRET_DEG_PER_TICK = 360 / (145.1 * 97 / 53)  # same as Turret.java
+NOMINAL_VOLTS = 12  # same as Shooter.java
 BEFORE = 0.2, 0.04  # s before a shot, where its flywheel speed is read. the ball isn't slowing it yet
 BALL_SEEN = 2  # times the noise, how clearly a shot shows up in the robot log
 TOO_CLOSE = 3.5  # two ways to line up the shots that differ less than this can't be told apart
@@ -718,7 +719,7 @@ def read_log(text):
                ("t", "target", "velocity", "battery", "hood", "distance", "shooting")}
     except (KeyError, TypeError, ValueError):
         raise ShotError("That isn't a shot log from the robot.")
-    for k in ("turret", "current"):  # older logs don't have these, and teleop doesn't read the current
+    for k in ("power", "turret", "current", "kP"):  # older logs don't have all of these
         log[k] = np.array([float(r.get(k) or "nan") for r in table])
     if len(log["t"]) < 10:
         raise ShotError("The robot's shot log is empty. Run teleop, shoot, then press Stop.")
@@ -764,13 +765,40 @@ def ball_signal(log):
     return times, signal / math.sqrt(max(used, 1))
 
 
+def shooter_kp(log, when):
+    """The flywheel's kP at a shot. Returns (kP, True if it was worked out from the motor power), (None, False) if it
+    isn't known. Older logs don't have kP, but Shooter.java sets power * battery / 12 to
+    kS + kV * target + kP * (target - velocity), so at one target the slope against the velocity is kP."""
+    t = log["t"]
+    row = min(int(np.searchsorted(t, when)), len(t) - 1)
+    if not math.isnan(log["kP"][row]):
+        return float(f"{log['kP'][row]:.3g}"), False
+    near = (abs(t - when) < 3) & (log["target"] == log["target"][row]) & (log["power"] > 0) & (log["power"] < 1)
+    error = (log["target"] - log["velocity"])[near]
+    power = (log["power"] * log["battery"])[near] / NOMINAL_VOLTS
+    for _ in range(3):  # again without the rows that are off, like ones where the battery was read in between
+        if len(error) < 20 or np.ptp(error) < 30:
+            return None, False
+        line = np.polyfit(error, power, 1)
+        off = abs(np.polyval(line, error) - power)
+        close = off <= max(3 * np.median(off), 2e-4)
+        if close.all():
+            break
+        error, power = error[close], power[close]
+    if len(error) < 0.7 * near.sum() or np.median(off) > 5e-4 or line[0] <= 0:
+        return None, False
+    return float(f"{line[0]:.3g}"), True
+
+
 def robot_values(log, when, last):
     """What the robot was doing at a shot. last is when the one before it was, None for the first."""
     t, v = log["t"], log["velocity"]
     row = min(int(np.searchsorted(t, when)), len(t) - 1)
     before = float(mean_between(t, v, when - BEFORE[0], when - BEFORE[1]))
     around = log["turret"][(t > when - 0.3) & (t < when + 0.1)]
-    return dict(t=float(when), velocity=before, target=float(log["target"][row]), hood=known(log["hood"][row]),
+    kp, worked_out = shooter_kp(log, when)
+    return dict(t=float(when), velocity=before, kp=kp, kp_worked_out=worked_out,
+                target=float(log["target"][row]), hood=known(log["hood"][row]),
                 battery=known(log["battery"][row]), distance=known(log["distance"][row]),
                 since=None if last is None else float(when - last),
                 turret_moved=known(np.ptp(around) * TURRET_DEG_PER_TICK),
@@ -857,21 +885,22 @@ def average(values):
 
 
 def setting(shot):
-    """Shots are only compared with others at the same flywheel target and hood position."""
+    """Shots are only compared with others at the same flywheel target, hood position and kP."""
     r = shot.get("robot")
-    return (round(r["target"]), None if r["hood"] is None else round(r["hood"], 3)) if r else None
+    return (round(r["target"]), None if r["hood"] is None else round(r["hood"], 3), r.get("kp")) if r else None
 
 
 def by_setting(shots):
     groups = {}
     for s in shots:
         groups.setdefault(setting(s), []).append(s)
-    return sorted(groups.items(), key=lambda kv: (kv[0] is None, kv[0] and (kv[0][0], kv[0][1] or 0)))
+    return sorted(groups.items(), key=lambda kv: (kv[0] is None, kv[0] and (kv[0][0], kv[0][1] or 0, kv[0][2] or 0)))
 
 
 def summarize(shots):
-    """One entry per flywheel target + hood position (or one for everything if there's no robot data)."""
-    return [dict(target=key and key[0], hood=key and key[1], shots=len(g),
+    """One entry per flywheel target + hood position + kP (or one for everything if there's no robot data)."""
+    return [dict(target=key and key[0], hood=key and key[1], kp=key and key[2], shots=len(g),
+                 kp_worked_out=any(s["robot"].get("kp_worked_out") for s in g) if key else False,
                  speed=average([s["speed"] for s in g]), angle=average([s["angle"] for s in g]),
                  speed_noise=float(np.sqrt(np.mean([s["noise"] ** 2 for s in g]))),
                  velocity=average([s["robot"]["velocity"] for s in g]) if key else None,
@@ -1021,6 +1050,12 @@ def match_log(shots, info, log_text, now=None):
     when, message = sync(shots, log, video_start(info, meta, now))
     for i, t in when.items():
         shots[i]["robot"] = robot_values(log, t, t - shots[i]["video_t"] + shots[i - 1]["video_t"] if i else None)
+    robots = [s["robot"] for s in shots if "robot" in s]
+    kps = {r["kp"] for r in robots} - {None}
+    if len(kps) == 1:  # it never changed, so a shot where it couldn't be worked out had the same one
+        for r in robots:
+            if r["kp"] is None:
+                r.update(kp=min(kps), kp_worked_out=True)
     return shots, message
 
 
@@ -1038,7 +1073,8 @@ def analyze(video, log_text=None, cfg=None, now=None):
 
 
 ROBOT_COLUMNS = {"target": "target", "velocity": "flywheel", "dip": "flywheel_dip", "since": "s_since_last_shot",
-                 "hood": "hood", "battery": "battery_v", "turret_moved": "turret_moved_deg",
+                 "hood": "hood", "kp": "kP", "kp_worked_out": "kP_worked_out", "battery": "battery_v",
+                 "turret_moved": "turret_moved_deg",
                  "distance": "goal_distance_in"}
 
 

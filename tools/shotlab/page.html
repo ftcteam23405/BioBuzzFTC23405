@@ -43,7 +43,7 @@ label.wide input { width: 260px }
 .player .row { gap: 8px; margin-bottom: 8px } .player select { font: inherit; font-size: 14px; padding: 7px; border: 1px solid var(--line);
   border-radius: 8px; background: transparent; color: inherit }
 h3 { font-size: 16px; margin: 20px 0 0 }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; margin: 12px 0 }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; margin: 12px 0 }
 .card > details { border-top: 1px solid var(--line); padding: 10px 0 } .card > details:last-child { padding-bottom: 0 }
 summary { cursor: pointer; font-weight: 600 }
 .plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 24px }
@@ -323,7 +323,7 @@ function deleteButton(job) {
 }
 
 const unit = (value, digits, name) => value == null ? '–' : num(value, digits) + name
-const settingName = g => g.target == null ? 'All shots' : `Flywheel target ${g.target}` + (g.hood == null ? '' : `, hood position ${num(g.hood, 2)}`)
+const settingName = g => g.target == null ? 'All shots' : `Flywheel target ${g.target}` + (g.hood == null ? '' : `, hood position ${num(g.hood, 2)}`) + (g.kp == null ? '' : `, kP ${g.kp}${g.kp_worked_out ? ' (worked out)' : ''}`)
 const percent = s => s.sd == null ? '' : ` (${num(100 * s.sd / s.mean, 1)}%)`
 
 // mean and standard deviation: big numbers for one setting, a table for several
@@ -334,8 +334,9 @@ function mainNumbers(groups) {
   const one = (name, mean, sd) => { const d = el('div'); d.append(el('div', name, 'soft'), el('div', mean, 'big'), el('div', sd)); box.append(d) }
   one(`Exit speed, mean of ${g.shots} shot${g.shots > 1 ? 's' : ''}`, num(ft(g.speed.mean), 1) + ' ft/s', 'Standard deviation ' + unit(ft(g.speed.sd), 2, ' ft/s') + percent(g.speed))
   one('Exit angle, mean', num(g.angle.mean, 1) + '°', 'Standard deviation ' + unit(g.angle.sd, 1, '°'))
-  if (g.target != null) one('Flywheel target', g.target + ' ticks/s', `Was at ${num(g.velocity?.mean, 0)} before the shots on average`)
+  if (g.target != null) one('Flywheel target, ticks/s', String(g.target), `Was at ${num(g.velocity?.mean, 0)} before the shots on average`)
   if (g.hood != null) one('Hood position', num(g.hood, 2), 'Servo setting, 0 to 1')
+  if (g.kp != null) one('Flywheel kP', String(g.kp), g.kp_worked_out ? 'Worked out from motor power, not recorded' : 'Recorded by the robot')
   return box
 }
 

@@ -17,7 +17,7 @@ import numpy as np
 import links
 import shotlab
 from analyze import G, LOOK_EVERY, Settings, Track, analyze, average, first_look, flying_parts, join_runs, \
-    match_log, measure, read_log, robot_values, summarize, sync
+    match_log, measure, read_log, robot_values, shooter_kp, summarize, sync
 
 PX = 14          # px per inch
 DRAG = 0.0014    # 1/in, about right for a holey ball
@@ -169,7 +169,38 @@ def real_log(balls, rng, seconds=None, current=True):
     return read_log("\n".join(rows))[0]
 
 
+def controlled_log(kps, recorded=False):
+    """Eight seconds per kP, a ball every second, with the power worked out the way Shooter.java does it."""
+    rng = np.random.default_rng(2)
+    rows = ["# start_ms=0", "t,target,velocity,power,battery,hood,distance,shooting" + (",kP" if recorded else "")]
+    battery = 12.61
+    for i, t in enumerate(np.arange(0, 8 * len(kps), 0.016)):
+        kp = kps[int(t // 8)]
+        v = 20 * round((1520 - 90 * math.exp(-(t % 1) / 0.3) + rng.normal(0, 8)) / 20)
+        power = min((0.1408 + 0.0003874 * 1500 + kp * (1500 - v)) * 12 / battery, 1)
+        if i % 30 == 0:
+            battery = 12.6 + rng.normal(0, 0.05)  # read again after the power was set
+        rows.append(f"{t:.4f},1500,{v},{power:.4f},{battery:.4f},0.7,nan,1" + (f",{kp:.7f}" if recorded else ""))
+    return "\n".join(rows)
+
+
 class ShotLogTest(unittest.TestCase):
+    def test_kp_from_the_recording(self):
+        log = read_log(controlled_log([0.000242, 0.0062], recorded=True))[0]
+        self.assertEqual([shooter_kp(log, t) for t in (4, 12)], [(0.000242, False), (0.0062, False)])
+
+    def test_kp_worked_out_for_older_recordings(self):
+        log = read_log(controlled_log([0.0005, 0.0024, 0.0062]))[0]
+        for t, kp in ((4, 0.0005), (12, 0.0024), (20, 0.0062)):
+            for shot in np.arange(t - 1, t + 1, 0.3):
+                self.assertEqual(shooter_kp(log, shot), (kp, True))
+
+    def test_kp_is_left_out_when_unknown(self):
+        log = read_log(controlled_log([0.0024]))[0]
+        log["power"] = np.random.default_rng(3).uniform(0.6, 0.8, len(log["t"]))
+        self.assertEqual(shooter_kp(log, 4), (None, False))
+        self.assertEqual(shooter_kp(read_log(make_log())[0], 9.3)[0], None)
+
     def test_values_of_each_shot(self):
         """A ShooterTester run: no goal distance, and the turret gets knocked by the second shot."""
         rows = ["# start_ms=0", "t,target,velocity,power,battery,hood,distance,shooting,turret"]
