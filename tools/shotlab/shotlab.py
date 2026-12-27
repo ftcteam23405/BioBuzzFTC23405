@@ -10,6 +10,7 @@ import queue
 import re
 import shutil
 import socket
+import statistics
 import subprocess
 import threading
 import time
@@ -282,7 +283,12 @@ def all_together():
     if len(videos) < 2:
         return None
     shots = [dict(s, video=name) for name, video in videos for s in video]
-    return dict(videos=len(videos), groups=summarize(shots))
+    widths = {}
+    for _, video in videos:
+        for color in {s["color"] for s in video}:
+            widths.setdefault(color, []).append(statistics.median(s["width_px"] for s in video if s["color"] == color))
+    moved = any(max(w) > 1.04 * min(w) for w in widths.values())
+    return dict(videos=len(videos), groups=summarize(shots), moved=moved)
 
 
 def delete_job(job):

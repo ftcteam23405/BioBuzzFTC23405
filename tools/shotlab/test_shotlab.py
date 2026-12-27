@@ -393,6 +393,18 @@ class KeepResultsTest(PageTest):
         self.assertEqual(job["left_out"], [1])
 
 
+class TogetherTest(PageTest):
+    def test_says_when_the_phone_was_moved(self):
+        for widths, moved in (((25.2, 25.6), False), ((25.2, 29.4), True)):
+            shotlab.jobs.clear()
+            for i, w in enumerate(widths):
+                shots = AverageTest.shots(np.random.default_rng(i), settings=(1500,))
+                job = dict(name=f"{i}.mp4", status="done", result=dict(shots=[
+                    dict(s, color="yellow", width_px=w) for s in shots]))
+                shotlab.jobs[str(i)] = job
+            self.assertEqual(shotlab.all_together()["moved"], moved)
+
+
 class RobotRunsTest(PageTest):
     def test_an_earlier_run_is_found_by_the_clocks(self):
         """Three runs were done before the first one's video was measured."""

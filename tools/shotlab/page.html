@@ -557,7 +557,9 @@ async function refresh() {
     if (s.all) {
       const a = el('a', 'Download CSV'); a.href = '/all.csv'; a.download = 'all-shots.csv'
       const open = openSections($('all'))
-      $('all').replaceChildren(el('h2', `All ${s.all.videos} videos together`), mainNumbers(s.all.groups), section('Plots', comparePlots(s.all.groups)), a)
+      $('all').replaceChildren(el('h2', `All ${s.all.videos} videos together`), mainNumbers(s.all.groups),
+        el('p', s.all.moved ? "The phone was at a different distance in some of these videos, because the ball looks bigger in some. Average speeds can be off by a few percent between them, so don't compare small differences." : '', 'soft'),
+        section('Plots', comparePlots(s.all.groups)), a)
       open.forEach(i => $('all').querySelectorAll('details')[i].open = true)
     }
   }
