@@ -5,18 +5,17 @@ import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.ivy.CommandBuilder;
 import com.pedropathing.ivy.commands.Commands;
 import com.pedropathing.math.Pose;
+import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
-import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
-
-import java.util.List;
+import org.firstinspires.ftc.robotcore.external.navigation.VoltageUnit;
 
 import smile.interpolation.Interpolation;
 import smile.interpolation.LinearInterpolation;
@@ -66,7 +65,7 @@ public class Shooter {
 
     public static double closePos = 0.8;
 
-    private final List<VoltageSensor> voltageSensors;
+    private LynxModule controlHub; // null if there isn't one
 
     // only read voltage every period cuz we want low loop time
     private static final double VOLTAGE_PERIOD = 0.1; // s
@@ -84,7 +83,9 @@ public class Shooter {
 
     public Shooter(HardwareMap hardwareMap) {
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter1");
-        voltageSensors = hardwareMap.getAll(VoltageSensor.class);
+        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
+            if (hub.isParent()) controlHub = hub;
+        }
 
         hood = hardwareMap.get(Servo.class, "hood");
         shooterMotor.setDirection(DcMotorSimple.Direction.FORWARD);
@@ -155,16 +156,13 @@ public class Shooter {
         setPower(Range.clip((feedforward + feedback) * compensation, 0, 1));
     }
 
-    // get lowest hub voltage
+    // the control hub's voltage, because shooter1 is plugged into it. the expansion hub reads lower while the intake
+    // and transfer run, and correcting for that gave the flywheel too much power
     public double getBatteryVoltage() {
         if (Double.isNaN(batteryVoltage) || voltageTimer.seconds() > VOLTAGE_PERIOD) {
             voltageTimer.reset();
-            double lowest = Double.NaN;
-            for (VoltageSensor sensor : voltageSensors) {
-                double voltage = sensor.getVoltage();
-                if (voltage > 0 && (Double.isNaN(lowest) || voltage < lowest)) lowest = voltage;
-            }
-            batteryVoltage = Double.isNaN(lowest) ? nominalVoltage : lowest;
+            double voltage = controlHub == null ? Double.NaN : controlHub.getInputVoltage(VoltageUnit.VOLTS);
+            batteryVoltage = voltage > 0 ? voltage : nominalVoltage;
         }
         return batteryVoltage;
     }
