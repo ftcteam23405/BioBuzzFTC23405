@@ -141,6 +141,9 @@ public class ShooterTester extends OpMode {
         log.number("Shooter/Target", shooter.getTargetVelocity());
         log.number("Shooter/Velocity", shooter.getVelocity());
         log.number("Shooter/Power", shooter.getPower());
+        log.number("Shooter/kP", Shooter.kP);
+        log.number("Shooter/kS", Shooter.kS);
+        log.number("Shooter/kV", Shooter.kV);
         log.bool("Shooter/AtTarget", shooter.atTarget());
         log.number("Shooter/HoodPos", shooter.getHoodPos());
         log.number("Shooter/EncoderTicks", shooter.getPosition());
