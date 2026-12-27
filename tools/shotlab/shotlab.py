@@ -30,11 +30,11 @@ from phone import Phone, PhoneError
 HERE = Path(__file__).parent
 DATA = HERE / "data"
 MAX_UPLOAD = 4 * 1024 ** 3
+KEEP_LOGS = 50  # robot runs
 
 lock = threading.Lock()
 jobs = {}           # id -> job dict, newest last. all of it goes to the page
 measured = {}       # id -> dict(shots, info), before the robot log is added
-tried = {}          # id -> the last robot log a video was compared with
 work = queue.Queue()
 settings = Settings()
 robot_url = ""
@@ -42,7 +42,7 @@ log = dict(text=None, when=None, source=None)
 phone = Phone()
 
 
-def fetch_log():
+def fetch_log(replace=True):
     """Grab the log from the robot. Keeps the last one if the robot can't be reached."""
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(robot_url, timeout=3) as r:
@@ -50,28 +50,55 @@ def fetch_log():
         read_log(text)
     except (OSError, ValueError, http.client.HTTPException, ShotError):
         return False
+    new = dict(text=text, when=time.time(), source="robot")
+    keep_log(new)
     with lock:
-        log.update(text=text, when=time.time(), source="robot")
+        if replace or log["source"] != "from file":
+            log.update(new)
     return True
 
 
-def run_of(text):
-    """The log without the hub's clock, which is different on every download."""
-    return "\n".join(x for x in (text or "").splitlines() if not x.startswith("# hub_now_ms"))
+def keep_log(one):
+    """The robot only has its newest run, so every run it had is kept here for videos that are measured later."""
+    start = read_log(one["text"])[1].get("start_ms")
+    if start is None:
+        return
+    folder = DATA / "logs"
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / f"{start:.0f}.json"
+    if not file.exists():
+        file.write_text(json.dumps(one), "utf-8")
+    for old in sorted(folder.glob("*.json"), key=lambda f: f.stat().st_mtime)[:-KEEP_LOGS]:
+        old.unlink()
+
+
+def robot_has_new_run():
+    """Only reads the start of the log, so checking often doesn't load the robot's WiFi."""
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(robot_url, timeout=3) as r:
+            head = [r.readline().decode() for _ in range(2)]
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    start = next((x.split("=")[1].strip() for x in head if x.startswith("# start_ms=")), None)
+    return start is not None and not (DATA / "logs" / f"{start}.json").exists()
 
 
 def watch_robot():
-    """The robot only saves its log on Stop, usually after the video got here. Try unmatched videos again then."""
+    """Copies every run off the robot when it's done, usually after the video got here. Unmatched videos are tried
+    again then."""
     while True:
-        time.sleep(3)
-        with lock:
-            unmatched = [j for j in jobs.values() if j["status"] == "done" and j["id"] in measured
-                         and not any(s.get("robot") for s in j["result"]["shots"])]
-            from_file = log["source"] == "from file"
-        if unmatched and not from_file and fetch_log():
-            for job in unmatched:
-                if tried.get(job["id"]) != run_of(log["text"]):
-                    work.put((job["id"], False))
+        time.sleep(5)
+        try:
+            if not robot_has_new_run():
+                continue
+            with lock:
+                unmatched = [j["id"] for j in jobs.values() if j["status"] == "done" and j["id"] in measured
+                             and not any(s.get("robot") for s in j["result"]["shots"])]
+            if fetch_log(replace=False):  # a log the person picked stays
+                for job_id in unmatched:
+                    work.put((job_id, False))
+        except Exception:
+            traceback.print_exc()  # and keep watching
 
 
 def new_job(name, status):
@@ -100,6 +127,9 @@ def compare(job):
     with lock:
         logs, cfg = [dict(log)], Settings(**asdict(settings))
         left_out = list(job["left_out"])
+    if data["info"]["clock"]:  # without the phone's clock there's no telling the runs apart
+        kept = sorted((DATA / "logs").glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+        logs += [json.loads(f.read_text("utf-8")) for f in kept]
     if (folder / "log.json").exists():
         logs.insert(0 if log["source"] != "from file" else 1, json.loads((folder / "log.json").read_text("utf-8")))
     shots = [s for s in data["shots"] if s["n"] not in left_out]
@@ -112,7 +142,6 @@ def compare(job):
             note = "" if one["source"] == "robot" else f" (log: {one['source']})"
             (folder / "log.json").write_text(json.dumps(one), "utf-8")
             break
-    tried[job["id"]] = run_of(log["text"])
     result = summary(shots, data["info"], message + note, cfg)
     # not write_text, it doubles the line ends on Windows
     (folder / "shots.csv").write_bytes(to_csv([(job["name"], shots)]).encode())

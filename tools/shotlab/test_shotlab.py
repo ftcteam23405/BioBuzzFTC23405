@@ -360,6 +360,32 @@ class KeepResultsTest(PageTest):
         self.assertEqual([s["n"] for s in shotlab.jobs[job["id"]]["result"]["shots"]], [1, 3, 4])
 
 
+class RobotRunsTest(PageTest):
+    def test_an_earlier_run_is_found_by_the_clocks(self):
+        """Three runs were done before the first one's video was measured."""
+        rng, clock = np.random.default_rng(0), 1_700_000_000
+        balls = [5, 7.2, 9.9, 12]
+        for run in range(3):
+            log = real_log(balls if run == 0 else 4 + np.cumsum(rng.uniform(1.5, 3, 5)), rng)
+            start = clock + 60 * run
+            rows = [f"# hub_now_ms={1000 * start + 40000}", f"# start_ms={1000 * start}", ",".join(log)]
+            rows += [",".join(map(str, row)) for row in zip(*log.values())]
+            shotlab.keep_log(dict(text="\n".join(rows), when=start + 40, source="robot"))
+        self.assertEqual(len(list((shotlab.DATA / "logs").iterdir())), 3)
+        job = self.video("done")
+        info = dict(clock=clock + 13, duration=9, fps=240, file_fps=30, bounces=0, slow=0, small=0, gravity=425,
+                    shaky=False)
+        shots = [dict(n=i + 1, color="yellow", video_t=b - 4, speed=200, angle=60, noise=0.1, angle_noise=0.1, land=80,
+                      frames=100, path=[], path_frames=[]) for i, b in enumerate(balls)]
+        shotlab.measured[job["id"]] = dict(shots=shots, info=info)
+        self.addCleanup(shotlab.measured.clear)
+        last = dict(json.loads((shotlab.DATA / "logs" / f"{1000 * (clock + 120)}.json").read_text()))
+        with mock.patch.object(shotlab, "fetch_log"), mock.patch.object(shotlab, "log", last):
+            shotlab.compare(job)
+        found = [s["robot"]["t"] for s in job["result"]["shots"]]
+        np.testing.assert_allclose(found, balls, atol=0.1)
+
+
 class FrameTimesTest(unittest.TestCase):
     def test_uneven_frame_times_are_read_from_the_video(self):
         # phones don't space frames perfectly. here the first 20 frames are twice as long as the rest
