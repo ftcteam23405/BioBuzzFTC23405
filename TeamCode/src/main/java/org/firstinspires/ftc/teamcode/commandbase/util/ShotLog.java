@@ -43,15 +43,15 @@ public class ShotLog {
     }
 
     // call once per loop, right after the shooter was updated. turret and position (the flywheel's encoder) are in
-    // motor ticks. use NaN for anything that wasn't read
-    public void add(double target, double velocity, double power, double battery, double hood, double distance,
-                    boolean shooting, double turret, boolean laser, double position, double current,
+    // motor ticks. use NaN for anything that wasn't read. readNanos is System.nanoTime() when the encoders were read
+    public void add(long readNanos, double target, double velocity, double power, double battery, double hood,
+                    double distance, boolean shooting, double turret, boolean laser, double position, double current,
                     double controlHubVolts, double expansionHubVolts) {
         if (rows >= MAX_ROWS) return;
         if ((rows + 1) * COLUMNS > data.length) data = Arrays.copyOf(data, data.length * 2);
 
         int i = rows * COLUMNS;
-        data[i] = (System.nanoTime() - startNanos) / 1e9;
+        data[i] = (readNanos - startNanos) / 1e9;
         data[i + 1] = target;
         data[i + 2] = velocity;
         data[i + 3] = power;

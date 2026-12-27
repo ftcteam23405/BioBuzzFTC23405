@@ -16,6 +16,8 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.commandbase.util.ShotLog;
 
+import java.util.List;
+
 
 // hold right bumper = spin the shooter at velocity, let go = stop
 // dpad up/down = velocity +/- step
@@ -32,6 +34,7 @@ public class ShooterTester extends OpMode {
     public static double hoodPos = Shooter.closePos; // servo position, 0-1
     public static double hoodStep = 0.01;            // per dpad press
 
+    private List<LynxModule> hubs;
     private JoinedTelemetry joinedTelemetry;
     private Shooter shooter;
     private Intake intake;
@@ -41,14 +44,17 @@ public class ShooterTester extends OpMode {
     private final ShotLog shotLog = new ShotLog();
 
     // each hub's own voltage. the shooter motor is on the control hub, the intake and transfer on the expansion hub
+    // (read twice a second, each read is its own hub command and slows the loop)
     private final ElapsedTime voltageTimer = new ElapsedTime();
     private double controlHubVolts = Double.NaN;
     private double expansionHubVolts = Double.NaN;
 
     @Override
     public void init() {
-        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
-            hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
+        hubs = hardwareMap.getAll(LynxModule.class);
+        for (LynxModule hub : hubs) {
+            // one bulk read per hub per loop, cleared at the top of loop()
+            hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
         }
         shooter = new Shooter(hardwareMap);
         intake = new Intake(hardwareMap);
@@ -65,6 +71,10 @@ public class ShooterTester extends OpMode {
 
     @Override
     public void loop() {
+        for (LynxModule hub : hubs) hub.clearBulkCache();
+        shooter.getVelocity(); // does the bulk read, so readNanos is when the encoders were really read
+        long readNanos = System.nanoTime();
+
         if (gamepad1.dpadUpWasPressed()) velocity += step;
         if (gamepad1.dpadDownWasPressed()) velocity = Math.max(0, velocity - step);
 
@@ -95,9 +105,9 @@ public class ShooterTester extends OpMode {
 
         shooter.periodic();
         if (shooter.getTargetVelocity() > 0) {
-            if (voltageTimer.seconds() > 0.1) readHubVoltages();
+            if (voltageTimer.seconds() > 0.5) readHubVoltages();
             // no goal here, so no distance
-            shotLog.add(shooter.getTargetVelocity(), shooter.getVelocity(), shooter.getPower(),
+            shotLog.add(readNanos, shooter.getTargetVelocity(), shooter.getVelocity(), shooter.getPower(),
                     shooter.getBatteryVoltage(), shooter.getHoodPos(), Double.NaN, transfer.getPower() > 0,
                     turret.getCurrentPosition(), transfer.isFull(), shooter.getPosition(), shooter.getCurrent(),
                     controlHubVolts, expansionHubVolts);
@@ -107,7 +117,7 @@ public class ShooterTester extends OpMode {
 
     private void readHubVoltages() {
         voltageTimer.reset();
-        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
+        for (LynxModule hub : hubs) {
             double volts = hub.getInputVoltage(VoltageUnit.VOLTS);
             if (hub.isParent()) controlHubVolts = volts;
             else expansionHubVolts = volts;
