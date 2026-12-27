@@ -444,7 +444,10 @@ class FlyingPartsTest(unittest.TestCase):
         rng = np.random.default_rng(0)
         spots = [("yellow", *rng.uniform((350, 10), (450, 230)), rng.uniform(4, 8)) for _ in range(40)]
         flights = [(100, 187, 68), (300, 250, 74), (500, 200, 66)]
-        self.check(self.seen(flights, extra=lambda k: [s for s in spots if rng.random() < 0.2]), flights, 0.35)
+        for often in (0.2, 0.7):
+            seen = self.seen(flights, extra=lambda k: [
+                (c, x + rng.normal(0, 0.4), y + rng.normal(0, 0.4), w) for c, x, y, w in spots if rng.random() < often])
+            self.check(seen, flights, 0.25)
 
     def test_nothing_thrown_means_look_everywhere(self):
         self.assertEqual(flying_parts([[]] * 800, 4800), [[0, 4800]])

@@ -270,6 +270,18 @@ def flying_parts(seen, total):
         # in 1/40 s gravity adds 0.1 ball widths, but in 1/20 s (120 fps) it's 0.4 and in 1/10 s 1.4
         return abs(off_x) < 0.4 * fall * b[3] and -0.4 * fall * b[3] < off_y < 1.7 * fall * b[3]
 
+    # something that's often in the same spot isn't flying. these are the looks something was in each 2 px square
+    there = {}
+    for k, balls in enumerate(seen):
+        for b in balls:
+            there.setdefault((b[0], b[1] // 2, b[2] // 2), set()).add(k)
+
+    def stays(b):
+        near = [there.get((b[0], b[1] // 2 + i, b[2] // 2 + j), ()) for i in (-1, 0, 1) for j in (-1, 0, 1)]
+        return len(set().union(*near)) > max(0.1 * len(seen), 8)
+
+    seen = [[b for b in balls if not stays(b)] for balls in seen]
+
     # start, end: looks. first, before, last: the ball then. far: ball widths per look. away: distance from first
     flying, done = [], []
     for k, balls in enumerate(seen):
