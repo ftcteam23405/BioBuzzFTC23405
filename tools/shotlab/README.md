@@ -45,6 +45,8 @@ Android Studio's SDK Manager.
 ## Reading it
 - Each video shows the mean and **standard deviation** of the exit speed and exit angle. A lower standard deviation
   means a more consistent shooter. With fewer than 5 shots it's only a rough guess.
+- Next to those are the flywheel target and hood position the robot was set to. The hood position is the servo setting,
+  not degrees.
 - Shots with a different flywheel target or hood position are never averaged together.
 - **Plots** shows every shot in order (to see if later shots drift), a bell curve with the same mean and standard
   deviation, and a box plot. The numbers on the dots are shot numbers.
