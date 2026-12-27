@@ -227,7 +227,7 @@ def share_widths(changed=None):
             spot.append(job["id"])
         else:
             spots.append([job["id"]])
-    known = {spot[0]: measured_scale(measured[spot[0]]["points"]) for spot in spots}
+    known = {spot[0]: measured_scale([measured[k]["points"] for k in spot]) for spot in spots}
     for job, data in videos:
         if job is not changed and job["status"] != "done":
             continue  # being measured again, so it gets here by itself
@@ -250,15 +250,15 @@ def share_widths(changed=None):
             show_result(job, data, shared, len(spot), scale)
 
 
-def measured_scale(points):
-    """Pixels per inch at the spot a video was filmed from, if something of a known size was filmed there. None if not.
+def measured_scale(spot):
+    """Pixels per inch at the spot these videos were filmed from, if something of a known size was filmed there. None if not.
     data/scales has a <name>.jpg (the start picture of that video) and a <name>.json with px_per_inch for each spot."""
     for file in sorted((DATA / "scales").glob("*.json")):
         if file not in scales:
             scales[file] = (background_points(file.with_suffix(".jpg").read_bytes()),
                             float(json.loads(file.read_text("utf-8"))["px_per_inch"]))
         there, px_per_inch = scales[file]
-        if same_place(there, points):
+        if any(same_place(there, points) for points in spot):
             return px_per_inch
     return None
 

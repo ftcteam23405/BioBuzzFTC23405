@@ -498,6 +498,14 @@ class SameSpotTest(PageTest):
                 self.filmed(33, self.background(zoom=1.1))]
         self.assertEqual(self.speeds(*jobs), [214.3, 214.3, 181.8])
 
+    def test_known_size_only_has_to_match_one_video_from_the_spot(self):
+        folder = shotlab.DATA / "scales"
+        folder.mkdir()
+        (folder / "a.jpg").write_bytes(self.background(shift=40))  # over the limit from the first, not from the second
+        (folder / "a.json").write_text(json.dumps(dict(px_per_inch=10)))
+        jobs = [self.filmed(30, self.background()), self.filmed(30, self.background(shift=20))]
+        self.assertEqual(self.speeds(*jobs), [214.3, 214.3])
+
     def test_an_object_held_too_far_back_is_not_used(self):
         folder = shotlab.DATA / "scales"
         folder.mkdir()
