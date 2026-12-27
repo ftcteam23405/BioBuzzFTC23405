@@ -14,6 +14,8 @@ import org.firstinspires.ftc.robotcore.external.navigation.VoltageUnit;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
+import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
+import org.firstinspires.ftc.teamcode.commandbase.util.RobotLogger;
 import org.firstinspires.ftc.teamcode.commandbase.util.ShotLog;
 
 import java.util.List;
@@ -23,7 +25,7 @@ import java.util.List;
 // dpad up/down = velocity +/- step
 // dpad right/left = hood position +/- hoodStep (servo position 0-1, also editable in panels)
 // y = intake on   b = intake reverse   a = intake off (speeds are in Intake in panels)
-// every run is saved for shot lab (tools/shotlab) when you press stop
+// every run is saved for shot lab (tools/shotlab) when you press stop, and as a .wpilog like teleop's
 // change velocity in panels while holding and it updates live. graph Target and Velocity in panels to watch it
 @Configurable
 @Config
@@ -42,6 +44,8 @@ public class ShooterTester extends OpMode {
     private Transfer transfer;
     private DcMotorEx turret; // only read, so shot lab can tell if it moved
     private final ShotLog shotLog = new ShotLog();
+    private RobotLogger log;
+    private long lastReadNanos = 0;
 
     // each hub's own voltage. the shooter motor is on the control hub, the intake and transfer on the expansion hub
     // (read twice a second, each read is its own hub command and slows the loop)
@@ -60,6 +64,7 @@ public class ShooterTester extends OpMode {
         intake = new Intake(hardwareMap);
         transfer = new Transfer(hardwareMap);
         turret = hardwareMap.get(DcMotorEx.class, "turret");
+        log = new RobotLogger(Alliance.RED); // only matters for field poses, and there are none here
         joinedTelemetry = new JoinedTelemetry(PanelsTelemetry.INSTANCE.getFtcTelemetry(), telemetry);
     }
 
@@ -104,15 +109,38 @@ public class ShooterTester extends OpMode {
         }
 
         shooter.periodic();
+        double current = Double.NaN;
         if (shooter.getTargetVelocity() > 0) {
             if (voltageTimer.seconds() > 0.5) readHubVoltages();
+            current = shooter.getCurrent();
             // no goal here, so no distance
             shotLog.add(readNanos, shooter.getTargetVelocity(), shooter.getVelocity(), shooter.getPower(),
                     shooter.getBatteryVoltage(), shooter.getHoodPos(), Double.NaN, transfer.getPower() > 0,
-                    turret.getCurrentPosition(), transfer.isFull(), shooter.getPosition(), shooter.getCurrent(),
+                    turret.getCurrentPosition(), transfer.isFull(), shooter.getPosition(), current,
                     controlHubVolts, expansionHubVolts);
         }
+        logToFile(readNanos, current);
         addTelemetry();
+    }
+
+    // same names as Robot uses, so both kinds of log open the same way
+    private void logToFile(long readNanos, double current) {
+        log.number("Shooter/Target", shooter.getTargetVelocity());
+        log.number("Shooter/Velocity", shooter.getVelocity());
+        log.number("Shooter/Power", shooter.getPower());
+        log.bool("Shooter/AtTarget", shooter.atTarget());
+        log.number("Shooter/HoodPos", shooter.getHoodPos());
+        log.number("Shooter/EncoderTicks", shooter.getPosition());
+        log.number("Shooter/CurrentAmps", current); // NaN while the shooter is off, it is not read then
+        log.number("Intake/Power", intake.getPower());
+        log.number("Transfer/Power", transfer.getPower());
+        log.bool("Transfer/Full", transfer.isFull());
+        log.number("Turret/MotorTicks", turret.getCurrentPosition());
+        log.number("Robot/BatteryVolts", shooter.getBatteryVoltage());
+        log.number("Robot/ControlHubVolts", controlHubVolts);
+        log.number("Robot/ExpansionHubVolts", expansionHubVolts);
+        if (lastReadNanos != 0) log.number("Loop/TotalMs", (readNanos - lastReadNanos) / 1e6);
+        lastReadNanos = readNanos;
     }
 
     private void readHubVoltages() {
