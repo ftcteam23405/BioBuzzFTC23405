@@ -582,10 +582,8 @@ def join_split(flights, times):
             off = math.hypot(*(poly(tt - tt[0], p[:, k])[1] for k in (0, 1)))
             if off > max(0.1 * both.diam, 1.4, 0.01 * np.hypot(*(p[-1] - p[0]))):
                 continue
-            whole = free_flight(both, times)
-            if whole and whole[1] > e0 - s0:
-                joined[k] = (both, *whole)
-                break
+            joined[k] = (both, 0, len(both.pts))
+            break
         else:
             joined.append((t, s, e))
     return joined
