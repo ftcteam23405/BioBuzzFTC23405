@@ -201,6 +201,9 @@ public class Robot {
         log.bool("Shooter/AtTarget", shooter.atTarget());
         log.number("Shooter/GoalDistance", shooter.getGoalDistance());
         log.number("Shooter/HoodPos", shooter.getHoodPos());
+        log.number("Shooter/kP", Shooter.kP);
+        log.number("Shooter/kS", Shooter.kS);
+        log.number("Shooter/kV", Shooter.kV);
 
         // the robot's position with the turret's heading, so the field view shows where the shooter points
         log.pose("Turret/Pose", pose.withHeading(pose.heading() + Math.toRadians(turret.getAngle())));

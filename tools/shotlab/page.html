@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shot Lab</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d9d9de, #3a3a40); --soft: light-dark(#5c5c66, #a5a5b0);
+  --card: light-dark(#fff, #1e1e22); --pink: light-dark(#b02a56, #f0709a); }
+* { box-sizing: border-box } [hidden] { display: none !important }
+body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 960px; padding: 20px 16px 60px;
+  background: light-dark(#f5f5f7, #131316); }
+h1 { font-size: 22px; margin: 0 0 16px } h2 { font-size: 17px; margin: 0; overflow-wrap: anywhere }
+p { margin: 6px 0 } .soft { color: var(--soft); font-size: 14px }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px }
+.send { display: flex; gap: 20px; align-items: center } .send img { width: 132px; border-radius: 8px; background: #fff; padding: 6px }
+.button { display: inline-block; background: #b02a56; color: #fff; border: 0; border-radius: 8px; padding: 12px 18px;
+  font: 600 16px system-ui; cursor: pointer }
+.plain { background: none; color: inherit; border: 1px solid var(--line); font-weight: 400; font-size: 14px; padding: 7px 12px }
+.button:disabled { opacity: .5; cursor: default }
+.button:focus-within, button:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px }
+input[type=file] { position: absolute; opacity: 0; width: 1px; height: 1px }
+progress { width: 100%; accent-color: var(--pink) }
+.scroll { overflow-x: auto } table { border-collapse: collapse; width: 100%; margin: 12px 0; font-variant-numeric: tabular-nums }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap }
+th { font-weight: 500; font-size: 13px; color: var(--soft) } th:first-child, td:first-child { text-align: left; padding-left: 0 }
+.big { font-size: 28px; font-weight: 700; margin: 8px 0 0 }
+ul { padding-left: 20px; margin: 8px 0 } .shot { width: 100%; border-radius: 8px; margin-top: 8px }
+label.field { display: inline-block; margin: 8px 16px 0 0; font-size: 14px }
+label.field input, label.field select { display: block; width: 130px; font: inherit; padding: 6px; border: 1px solid var(--line);
+  border-radius: 6px; background: transparent; color: inherit }
+.camera { display: grid; place-items: center; min-height: 180px; background: #000; color: #ddd; border-radius: 8px; margin: 12px 0;
+  padding: 0; overflow: hidden; text-align: center }
+.camera img { max-width: 100%; max-height: 60vh; display: block } .camera p { padding: 16px }
+.pair { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; margin-top: 16px } .pair img { width: 200px; background: #fff;
+  padding: 8px; border-radius: 8px } .pair > div { flex: 1; min-width: 260px } ol { padding-left: 20px; margin: 8px 0 }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
+label.wide input { width: 260px }
+.player video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; display: block }
+.screen { position: relative; margin: 12px 0 8px } .screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+.player:fullscreen { background: var(--card); padding: 8px; display: flex; flex-direction: column }
+.player:fullscreen .screen { flex: 1; min-height: 0; margin-top: 0 } .player:fullscreen video { height: 100%; max-height: none }
+.plain[aria-pressed=true] { border-color: var(--pink); color: var(--pink) }
+.player .row { gap: 8px; margin-bottom: 8px } .player select { font: inherit; font-size: 14px; padding: 7px; border: 1px solid var(--line);
+  border-radius: 8px; background: transparent; color: inherit }
+.one { max-width: 640px } .one figure { margin: 12px 0 } .one figcaption { font-weight: 600 } .one svg { width: 100%; display: block } label.field select { width: auto }
+h3 { font-size: 16px; margin: 20px 0 0 }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; margin: 12px 0 }
+.card > details { border-top: 1px solid var(--line); padding: 10px 0 } .card > details:last-child { padding-bottom: 0 }
+summary { cursor: pointer; font-weight: 600 }
+.plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 24px }
+.plots figure { margin: 8px 0 } .plots figcaption { font-size: 14px; font-weight: 600 } .plots svg { width: 100%; display: block }
+svg text { font: 12px system-ui; fill: var(--soft) } svg .dot { fill: #2a78d6; stroke: var(--card); stroke-width: 2 }
+svg .in { fill: #fff; font-weight: 600; font-size: 11px; pointer-events: none } svg .grid { stroke: var(--line) }
+svg .shade { fill: #2a78d6; opacity: .14 } svg .mean, svg .curve { stroke: #2a78d6; stroke-width: 2; fill: none }
+svg .box { fill: light-dark(#cfe0f6, #24405f); stroke: #2a78d6; stroke-width: 1.5 }
+button.pick { min-width: 38px; padding: 5px 8px; border-bottom: 4px solid var(--path) }
+.player button.pick[aria-pressed=true], button.pick[aria-pressed=true] { color: inherit; font-weight: 600; border-color: var(--soft); border-bottom-color: var(--path) }
+button.pick[aria-pressed=false] { opacity: .5; border-bottom-color: transparent }
+input.slide { width: 260px; max-width: 100%; vertical-align: middle; accent-color: var(--pink) } input.height { width: 80px; font: inherit; padding: 5px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit }
+svg text.star { font-size: 15px; font-weight: 700; fill: currentColor }
+tr.clickable { cursor: pointer } tr.clickable:hover { background: color-mix(in srgb, currentColor 6%, transparent) } td .row { white-space: normal }
+.rowbutton { all: unset; cursor: pointer } .rowbutton::before { content: '▸ ' } .rowbutton[aria-expanded=true]::before { content: '▾ ' } .rowbutton:focus-visible { outline: 2px solid var(--pink); outline-offset: 2px }
+.card.found { outline: 3px solid var(--pink) }
+button.filter { padding: 5px 10px } .filters { margin-top: 8px }
+.dot.c1, .line.c1, .key.c1 { --c: light-dark(#257de0, #338ced) } .dot.c2, .line.c2, .key.c2 { --c: light-dark(#f47230, #e76624) } .dot.c3, .line.c3, .key.c3 { --c: light-dark(#00b894, #00a888) }
+svg .dot[class*=" c"] { fill: var(--c) } svg .line { stroke: var(--c); stroke-width: 2 }
+.key::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin-right: 6px }
+button.count { min-width: 38px; padding: 5px 8px } button.count[aria-pressed=false] { opacity: .6; text-decoration: line-through }
+.delete { float: right; margin-left: 12px }
+.error { color: light-dark(#b3261e, #ff8a80) }
+@media (max-width: 600px), (pointer: coarse) { .send img, .desktop { display: none } }
+</style>
+<h1>Shot Lab</h1>
+
+<div class="card" id="phone" hidden>
+  <h2>Phone camera</h2>
+  <div class="camera"><img id="live" alt="What the phone's camera sees" hidden><p id="phonemsg" role="status">Looking for the phone…</p></div>
+  <div class="row">
+    <button class="button" id="record" disabled>Record</button>
+    <button class="button plain" id="camera">Open camera</button>
+    <button class="button plain" id="turn">Rotate view</button>
+    <button class="button plain" id="connect" aria-expanded="false" aria-controls="pairing">Connect phone</button>
+  </div>
+  <div id="pairing" hidden>
+    <div class="pair">
+      <img id="paircode" alt="Pairing code for the phone">
+      <div>
+        <p>Only needed once per computer. No cable.</p>
+        <ol><li>Put the phone on the same WiFi as this computer.</li>
+          <li>On the phone: Settings &gt; Developer options &gt; Wireless debugging. Turn it on.</li>
+          <li>Tap <b>Pair device with QR code</b> and scan this.</li></ol>
+        <p id="pairnote" role="status"></p>
+      </div>
+    </div>
+    <details><summary>Scanning doesn't work?</summary>
+      <form id="typed">
+        <p class="soft">Tap Pair device with pairing code on the phone and copy what it shows.</p>
+        <label class="field">Pairing code<input name="code" inputmode="numeric" required></label>
+        <label class="field wide">Address under the code<input name="address" placeholder="192.168.43.55:37123" required></label>
+        <label class="field wide">Address on the Wireless debugging screen<input name="connect" placeholder="192.168.43.55:41234"></label>
+        <p><button class="button plain">Pair</button></p>
+      </form>
+    </details>
+  </div>
+</div>
+
+<div class="card send">
+  <img src="/qr.png" alt="Code that opens this page on the phone">
+  <div>
+    <p class="desktop">Scan with the phone (same WiFi as this computer), then pick the slow-mo video there.</p>
+    <p><label class="button">Choose video<input type="file" id="video" accept="video/*"></label></p>
+    <p class="soft desktop" id="url"></p>
+    <progress id="sending" max="1" value="0" hidden></progress>
+    <p class="error" id="problem" role="alert"></p>
+  </div>
+</div>
+
+<details class="card desktop">
+  <summary>Move to another computer</summary>
+  <p>Save everything to one file, copy it to the other computer, and load it there. Videos that are already there stay as they are.</p>
+  <div class="row"><a class="button plain" href="/everything.zip" download>Save everything</a>
+  <label class="button plain">Load a saved file<input type="file" id="everything" accept=".zip"></label></div>
+  <p class="soft">The file has all the videos in it, so it's big. A USB drive is the easiest way to move it.</p>
+  <progress id="loading" max="1" value="0" hidden></progress>
+  <p id="loaded" role="status"></p>
+</details>
+
+<details class="card">
+  <summary>Settings and robot log</summary>
+  <form id="settings">
+    <label class="field">Yellow ball (in)<input name="yellow_in" type="number" step="0.01" min="0.5"></label>
+    <label class="field">Blue ball (in)<input name="blue_in" type="number" step="0.01" min="0.5"></label>
+    <label class="field">Real frame rate<select name="real_fps"><option value="0">Automatic</option><option>60</option>
+      <option>120</option><option>240</option><option>480</option><option>960</option></select></label>
+    <p><button class="button plain">Save and measure the newest video again</button></p>
+  </form>
+  <p class="soft" id="log"></p>
+  <button class="button plain" id="rerun">Get robot log again</button>
+  <label class="button plain">Use a log file<input type="file" id="logfile" accept=".csv,text/csv"></label>
+</details>
+
+<div id="all" class="card" hidden></div>
+<div id="jobs"></div>
+
+<script>
+const $ = id => document.getElementById(id)
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e }
+const num = (v, d) => v == null ? '–' : v.toFixed(d)
+const ft = v => v == null ? null : v / 12
+let filled = false, last = '', lastAll = 'null'
+const cards = {}  // job id -> what it was drawn from, and the card
+
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', body }).catch(() => null)
+  $('problem').textContent = !r ? "Can't reach the computer." : r.ok ? '' : (await r.json()).error
+  refresh()
+}
+
+$('everything').onchange = e => {
+  const file = e.target.files[0]; if (!file) return
+  const x = new XMLHttpRequest(), bar = $('loading')
+  x.open('POST', '/api/everything')
+  x.upload.onprogress = p => { bar.hidden = false; bar.value = p.loaded / p.total; if (p.loaded == p.total) $('loaded').textContent = 'Unpacking…' }
+  x.onload = x.onerror = () => {
+    bar.hidden = true; e.target.value = ''
+    let said = {}; try { said = JSON.parse(x.responseText) } catch { }
+    $('loaded').textContent = x.status == 200 ? (said.new ? `Added ${said.new} video${said.new > 1 ? 's' : ''}.` : 'Every video in that file is already here.') : said.error ?? "That didn't work. Try again."
+    refresh()
+  }
+  $('loaded').textContent = ''; x.send(file)
+}
+
+$('video').onchange = e => {
+  const file = e.target.files[0]; if (!file) return
+  const x = new XMLHttpRequest(), bar = $('sending')
+  x.open('POST', '/api/video?name=' + encodeURIComponent(file.name))
+  x.upload.onprogress = p => { bar.hidden = false; bar.value = p.loaded / p.total }
+  x.onload = x.onerror = () => {
+    bar.hidden = true; e.target.value = ''
+    $('problem').textContent = x.status == 200 ? '' : 'The upload failed. Check the WiFi and try again.'
+    refresh()
+  }
+  $('problem').textContent = ''; x.send(file)
+}
+$('logfile').onchange = e => { const f = e.target.files[0]; if (f) post('/api/log', f); e.target.value = '' }
+$('rerun').onclick = () => post('/api/rerun')
+$('settings').onsubmit = e => { e.preventDefault(); post('/api/settings', JSON.stringify(Object.fromEntries(new FormData(e.target)))) }
+
+function table(head, rows) {
+  const box = el('div', null, 'scroll'), t = el('table'), h = el('tr')
+  head.forEach(c => h.append(el('th', c))); t.append(h)
+  rows.forEach(r => { const tr = el('tr'); r.forEach(c => { const td = el('td'); td.append(c); tr.append(td) }); t.append(tr) })
+  box.append(t); return box
+}
+
+// whether shots go in the hive. a shot's range is [nearest, furthest] the hive can be, empty if it never goes in
+const HIVE_NOTE = "This is seen from the side, with the robot facing the raised cell straight on. A shot counts if the whole ball clears the top and bottom of the opening. Misses to the left or right and balls that bounce in or out can't be seen from here. If a path ends before the hive, the dashed part is worked out from how it was moving, so it's less certain."
+const goesIn = (range, distance) => range.length > 0 && distance >= range[0] && distance <= range[1]
+// the distance where most shots go in, in the middle of the longest stretch of those
+function bestDistance(ranges) {
+  let best = null, run = null
+  for (let d = 20; d <= 200; d += .5) {
+    const count = ranges.filter(r => goesIn(r, d)).length
+    if (run && run.count == count) run.to = d; else run = { count, from: d, to: d }
+    if (count && (!best || count > best.count || count == best.count && run.to - run.from > best.to - best.from)) best = { ...run }
+  }
+  return best && { ...best, at: Math.round(best.from + best.to) / 2 }
+}
+function distanceSlider(ranges, value, change) {
+  const row = el('div', null, 'row'), label = el('label', 'Distance to the hive: ', 'soft'), text = el('b'), slide = el('input'), best = bestDistance(ranges)
+  slide.type = 'range'; slide.min = 20; slide.max = 160; slide.step = .5; slide.className = 'slide'
+  const set = d => { slide.value = d; text.textContent = num(+slide.value, 1) + ' in'; change(+slide.value) }
+  slide.oninput = () => set(slide.value); slide.value = value; text.textContent = num(value, 1) + ' in'
+  label.append(slide); row.append(label, text)
+  if (best) { const b = el('button', `Best: ${num(best.at, 1)} in`, 'button plain filter'); b.title = `${best.count} go in from ${best.from} to ${best.to} in`; b.onclick = () => set(best.at); row.append(b) }
+  row.append(el('span', 'From where the ball leaves the shooter to the bottom edge of the opening', 'soft')); return row
+}
+let exitHeight = null
+function exitHeightForm() {
+  const f = el('form', null, 'row'), label = el('label', 'How high above the floor is the middle of the ball when it leaves the shooter, in inches? ', 'soft'), input = el('input')
+  input.type = 'number'; input.step = .1; input.min = 2; input.max = 50; input.required = true; input.className = 'height'; if (exitHeight) input.value = exitHeight
+  label.append(input); f.append(label, el('button', 'Save', 'button plain')); f.onsubmit = e => { e.preventDefault(); post('/api/exit_height', input.value) }
+  return f
+}
+let hiveDistance = 0
+function hiveTable(groups) {
+  const box = el('div'), ranges = groups.flatMap(g => g.each).flatMap(s => s.hive ? [s.hive] : [])
+  hiveDistance ||= bestDistance(ranges)?.at ?? 60
+  const spot = el('div'), part = (r, d) => { const n = r.filter(a => goesIn(a, d)).length; return r.length ? `${n} of ${r.length} (${Math.round(100 * n / r.length)}%)` : '–' }
+  const draw = d => {
+    hiveDistance = d
+    spot.replaceChildren(table(['Target', 'Hood', 'kP', `Go in at ${num(d, 1)} in`, 'Best distance', 'Go in there', 'Best if 1 in higher', 'Fully filmed'], groups.map(g => {
+      const r = g.each.flatMap(s => s.hive ? [s.hive] : []), best = bestDistance(r), higher = bestDistance(g.each.flatMap(s => s.hive_higher ? [s.hive_higher] : []))
+      return [(g.target ?? 'Not matched to the robot') + (g.each.some(star) ? '*' : ''), num(g.hood, 2), g.kp ?? '–', part(r, d), best ? num(best.at, 1) + ' in' : 'None', best ? part(r, best.at) : '–', higher ? num(higher.at, 1) + ' in' : 'None', `${g.each.filter(s => s.hive_filmed).length} of ${g.each.length}`]
+    })))
+  }
+  draw(hiveDistance); box.append(distanceSlider(ranges, hiveDistance, draw), spot, el('p', "Distances are less certain for settings where few shots were fully filmed, down to the opening. The rest of those paths is worked out, and can be several inches off, short or long.", 'soft'), el('p', HIVE_NOTE, 'soft'), exitHeightForm()); return box
+}
+
+// one player per video, kept while its card is redrawn so it doesn't jump back to the start
+const players = {}
+function player(job) {
+  const p = players[job.id] ??= makePlayer(job.id)
+  p.update(job); return p.box
+}
+function makePlayer(id) {
+  const box = el('div', null, 'player'), v = el('video'), note = el('p', null, 'soft'), row = el('div', null, 'row'), speed = el('select')
+  const original = `/result/${id}/video.mp4`, copy = `/result/${id}/play.mp4`
+  let fileFps = 30, realFps = 0, chips = '', needCopy = false
+  v.controls = v.playsInline = true; v.preload = 'metadata'; v.src = original
+  note.setAttribute('role', 'status'); speed.setAttribute('aria-label', 'Playback speed')
+  const setSpeed = () => { v.playbackRate = v.defaultPlaybackRate = Math.min(16, Math.max(.0625, (realFps ? realFps / fileFps : 1) * speed.value)) }
+  const button = (text, label, go) => { const b = el('button', text, 'button plain'); b.setAttribute('aria-label', label); b.onclick = go; return b }
+  const step = n => () => { v.pause(); v.currentTime = Math.max(0, v.currentTime + n / fileFps) }
+  const cantPlay = () => {
+    if (needCopy || v.src.endsWith('play.mp4')) { note.textContent = "This browser can't play this video."; return }
+    needCopy = true; note.textContent = "This browser can't play the phone's video, so Shot Lab is making a copy it can."
+    post('/api/playable', id)
+  }
+  v.onerror = () => { if (v.error.code >= 3) cantPlay() }
+  v.onloadedmetadata = () => { start = null; if (!v.videoWidth) cantPlay(); else note.textContent = '' }  // sound but no picture
+  speed.onchange = setSpeed
+  const jumps = el('span', null, 'row'); jumps.style.margin = 0
+  row.append(button('◀ Frame', 'Back one frame', step(-1)), button('Frame ▶', 'Forward one frame', step(1)), speed, jumps)
+  const screen = el('div', null, 'screen'), canvas = el('canvas')
+  screen.append(v, canvas); box.append(screen, note, row)
+
+  // the ball's path, drawn over the video
+  let overlay = null, version = 0, showPath = false, seconds = 0
+  const hidden = new Set()  // shots whose path isn't drawn. they still count
+  let hive = null, shots = [], showHive = false, distance = 0  // where to draw the hive, and how far away it is
+  let start = null  // when the first frame shows. the sound can start before the picture
+  const pathButton = button('Show path', "Show the ball's path", async () => {
+    showPath = !showPath; pathButton.setAttribute('aria-pressed', showPath); await loadPath(); drawAll()
+  })
+  pathButton.setAttribute('aria-pressed', false); pathButton.hidden = true
+  const hiveButton = button('Show hive', 'Show where the hive would be', async () => {
+    showHive = !showHive; hiveButton.setAttribute('aria-pressed', showHive); drawHiveRow()
+    if (showHive && !showPath) pathButton.click(); else drawAll()
+  })
+  hiveButton.setAttribute('aria-pressed', false); hiveButton.hidden = true
+  async function loadPath() {
+    if (overlay?.version == version || !showPath && !picture.isConnected) return
+    const wanted = version, r = await fetch(`/result/${id}/overlay.json?${wanted}`)
+    if (r.ok) overlay = { version: wanted, ...await r.json() }
+  }
+  function drawPath() {
+    const c = canvas.getContext('2d'), dpr = devicePixelRatio, w = canvas.clientWidth, h = canvas.clientHeight
+    canvas.width = w * dpr; canvas.height = h * dpr  // also clears it
+    if (!showPath && !showHive || !overlay || !v.videoWidth) return
+    // the video is centered in its box with black bars around it
+    const scale = Math.min(w / v.videoWidth, h / v.videoHeight) * v.videoWidth / overlay.width * dpr
+    let frame = overlay.times.findIndex(t => t > seconds + .5 / fileFps) - 1
+    if (frame < 0) frame = seconds > overlay.times[0] ? overlay.times.length - 1 : 0
+    const [a, b, tx, d, e, ty] = overlay.moves?.[Math.min(frame, overlay.moves.length - 1)] ?? [1, 0, 0, 0, 1, 0]
+    const left = (canvas.width - overlay.width * scale) / 2, top = (canvas.height - overlay.height * scale) / 2
+    const place = ([x, y]) => [left + (a * x + b * y + tx) * scale, top + (d * x + e * y + ty) * scale]
+    if (showHive && hive) drawHive(c, place, dpr)
+    if (showPath) drawShots(c, place, frame, dpr)
+  }
+  const colorOf = n => `hsl(${n * 94 % 360} 100% 67%)`
+  function drawShots(c, place, frame, dpr) {
+    const line = (points, color, width) => {
+      c.beginPath(); points.forEach(p => c.lineTo(...p)); c.strokeStyle = color; c.lineWidth = width * dpr; c.stroke()
+    }
+    c.lineJoin = c.lineCap = 'round'; c.font = `600 ${16 * dpr}px system-ui`
+    for (const s of overlay.shots) {
+      if (hidden.has(s.n)) continue
+      const points = s.path.map(place), color = colorOf(s.n)
+      const flown = points.slice(0, s.frames.filter(f => f <= frame).length)
+      c.globalAlpha = .45; line(points, '#000', 4); line(points, color, 2)  // the whole path
+      c.globalAlpha = 1; line(flown, '#000', 6); line(flown, color, 3.5)    // where the ball has been so far
+      const [x, y] = points.at(-1), result = showHive && hive ? shots.find(o => o.n == s.n)?.hive : null
+      const label = result ? `${s.n}${goesIn(result, distance) ? '' : ' misses'}` : s.n
+      c.strokeStyle = '#000'; c.lineWidth = 4 * dpr; c.strokeText(label, x + 6 * dpr, y - 6 * dpr)
+      c.fillStyle = color; c.fillText(label, x + 6 * dpr, y - 6 * dpr)
+    }
+  }
+
+  // the hive from the side, in the sizes from the manual. forward and up are inches from the bottom of the opening
+  function drawHive(c, place, dpr) {
+    const inch = hive.px_per_inch, at = (forward, up) => place([hive.start[0] + hive.side * (distance + forward) * inch, hive.start[1] - (53.5 + up - hive.exit_height) * inch])
+    const line = (points, color, width) => { c.beginPath(); points.forEach(p => c.lineTo(...at(...p))); c.strokeStyle = '#000'; c.lineWidth = (width + 3) * dpr; c.stroke(); c.strokeStyle = color; c.lineWidth = width * dpr; c.stroke() }
+    c.globalAlpha = 1; c.lineCap = c.lineJoin = 'round'
+    const [px, py] = [hive.start[0] + hive.side * distance * inch, hive.start[1] - (53.5 - hive.exit_height) * inch]
+    hiveOutside.textContent = px < 0 || py < 0 || px > overlay.width ? "The opening is outside the picture at this distance, so you can't see all of the hive." : ''
+    const top = [7, 12.12], back = [10.43, -6.02], pivot = [19.26, -9.55]
+    line([[pivot[0] - 19.5, -53.5], pivot, [pivot[0] + 19.5, -53.5]], '#aaa', 3)
+    line([back, pivot], '#aaa', 3)
+    line([[0, 0], back, [back[0] + top[0], back[1] + top[1]], top], '#ff5a5a', 3)
+    c.setLineDash([6 * dpr, 7 * dpr]); line([[0, 0], top], '#fff', 2)
+    for (const s of shots) {  // where the ball went after it was last seen, worked out
+      const seen = overlay.shots.find(o => o.n == s.n)?.path
+      if (!s.rest?.length || !seen || hidden.has(s.n)) continue
+      c.beginPath(); [seen.at(-1), ...s.rest].forEach(p => c.lineTo(...place(p))); c.strokeStyle = goesIn(s.hive ?? [], distance) ? '#fff' : '#ff9d9d'; c.lineWidth = 1.5 * dpr; c.stroke()
+    }
+    c.setLineDash([])
+  }
+  const hiveRow = el('div'), hiveOutside = el('p', '', 'soft'); hiveRow.hidden = true
+  function drawHiveRow() {
+    hiveRow.hidden = !showHive
+    if (!showHive) return
+    if (!hive) { hiveRow.replaceChildren(el('p', 'There is no path to compare with the hive.', 'soft')); return }
+    const known = shots.filter(s => s.hive), said = el('p')
+    const say = () => {
+      const out = known.filter(s => !goesIn(s.hive, distance)).map(s => s.n), missing = shots.length - known.length
+      said.textContent = `${known.length - out.length} of ${known.length} shots go in${known.length ? ` (${Math.round(100 - 100 * out.length / known.length)}%)` : ''}.` + (out.length ? ` Shot${out.length > 1 ? 's' : ''} ${out.join(', ')} would miss.` : '') + (missing ? ` ${missing} couldn't be followed for long enough to tell.` : '')
+    }
+    const slide = distanceSlider(known.map(s => s.hive), distance, d => { distance = d; say(); drawAll() }); say()
+    hiveRow.replaceChildren(slide, said, hiveOutside, el('p', HIVE_NOTE, 'soft'), exitHeightForm())
+  }
+
+  // the same paths on a still picture, and buttons to pick which ones to draw in both places
+  const picture = el('div'), still = el('img', null, 'shot'), stillCanvas = el('canvas'), stillScreen = el('div', null, 'screen')
+  const pickers = [el('div', null, 'row'), el('div', null, 'row')]
+  still.alt = 'The start of the video with the paths of the shots'
+  still.onload = () => drawAll(); still.style.margin = 0
+  stillScreen.append(still, stillCanvas); picture.append(pickers[1], stillScreen); box.append(pickers[0], hiveRow)
+  function drawAll() {
+    drawPath(); drawPickers()
+    const c = stillCanvas.getContext('2d'), dpr = devicePixelRatio
+    stillCanvas.width = stillCanvas.clientWidth * dpr; stillCanvas.height = stillCanvas.clientHeight * dpr
+    if (!overlay || !stillCanvas.width) return
+    const size = stillCanvas.width / overlay.width
+    const place = ([x, y]) => [x * size, y * size]
+    if (showHive && hive) drawHive(c, place, dpr)
+    drawShots(c, place, Infinity, dpr)
+  }
+  function drawPickers() {
+    pickers[0].hidden = !showPath
+    if (!overlay) return
+    const numbers = overlay.shots.map(s => s.n)
+    const pick = change => () => { change(); drawAll() }
+    for (const row of pickers) {
+      const focused = [...row.children].indexOf(document.activeElement)
+      row.replaceChildren(el('span', 'Paths to show:', 'soft'), button('All', 'Show every path', pick(() => hidden.clear())),
+        button('None', 'Hide every path', pick(() => numbers.forEach(n => hidden.add(n)))),
+        ...numbers.map(n => {
+          const b = button(n, `Path of shot ${n}`, pick(() => { hidden.delete(n) || hidden.add(n) }))
+          b.classList.add('pick'); b.setAttribute('aria-pressed', !hidden.has(n)); b.style.setProperty('--path', colorOf(n)); return b
+        }))
+      row.children[focused]?.focus()
+    }
+  }
+  async function openPicture() {
+    if (!still.src) still.src = `/result/${id}/start.jpg`
+    await loadPath(); drawAll()
+  }
+  // runs for every frame shown, so the path stays on the ball. older browsers only have the clock
+  const eachFrame = (now, shown) => {
+    if (start == null && shown) start = v.currentTime == 0 ? shown.mediaTime : 0
+    seconds = (shown?.mediaTime ?? v.currentTime) - (start ?? 0)
+    if (showPath || showHive) drawPath()
+    v.requestVideoFrameCallback ? v.requestVideoFrameCallback(eachFrame) : requestAnimationFrame(eachFrame)
+  }
+  eachFrame()
+  new ResizeObserver(drawPath).observe(canvas); new ResizeObserver(drawAll).observe(stillCanvas)
+  row.append(pathButton, hiveButton)
+  if (box.requestFullscreen) {  // the video's own full screen button would leave the path behind
+    v.setAttribute('controlslist', 'nofullscreen')
+    row.append(button('Full screen', 'Full screen', () => document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen()))
+  }
+  function speeds(options, pick) {
+    speed.replaceChildren(...options.map(([value, text]) => { const o = el('option', text); o.value = value; return o }))
+    speed.value = pick; setSpeed()
+  }
+  speeds([[1, 'As filmed'], [.5, 'Half as fast'], [.25, 'Quarter as fast']], 1)
+  return { box, picture, openPicture, video: v, update(job) {
+    const info = job.result?.info
+    if (info && info.fps != realFps) {
+      realFps = info.fps; fileFps = info.file_fps
+      speeds([[1, 'Real speed'], [1 / 2, '1/2 speed'], [1 / 4, '1/4 speed'], [1 / 8, '1/8 speed'], [1 / 16, '1/16 speed']], 1 / 8)
+    }
+    pathButton.hidden = hiveButton.hidden = !job.result?.shots?.length
+    if (job.version != version) {
+      hive = info?.hive; shots = job.result?.shots ?? []
+      if (hive) distance ||= bestDistance(shots.flatMap(s => s.hive ? [s.hive] : []))?.at ?? 60
+      drawHiveRow()
+    }
+    if (job.version && job.version != version) { version = job.version; loadPath().then(drawAll) }
+    const now = JSON.stringify((job.result?.shots ?? []).map(s => s.video_t))
+    if (now != chips) {
+      chips = now
+      jumps.replaceChildren(...(job.result?.shots ?? []).map(s => button('Shot ' + s.n, 'Play shot ' + s.n,
+        () => { v.currentTime = Math.max(0, s.video_t * realFps / fileFps + (start ?? 0) - 2 / fileFps); v.play().catch(() => {}) })))
+    }
+    if (!needCopy) return
+    if (job.copy == 'making') note.textContent = `This browser can't play the phone's video, so Shot Lab is making a copy it can. ${Math.round(100 * job.copy_progress)}%`
+    if (job.copy == 'ready' && !v.src.endsWith('play.mp4')) v.src = copy
+    if (job.copy == 'missing') note.textContent = "This browser can't play the phone's video. Run pip install -r requirements.txt and restart Shot Lab, or open the page in Chrome."
+    if (job.copy == 'failed') note.textContent = "This browser can't play the phone's video, and making a copy didn't work. Try Chrome."
+  } }
+}
+
+function deleteButton(job) {
+  const b = el('button', 'Delete', 'button plain delete')
+  b.onclick = () => {
+    if (!b.dataset.sure) {
+      b.dataset.sure = 1; b.textContent = 'Delete from this computer?'
+      setTimeout(() => { delete b.dataset.sure; b.textContent = 'Delete' }, 4000); return
+    }
+    b.disabled = true
+    const v = players[job.id]?.video
+    if (v) { v.pause(); v.removeAttribute('src'); v.load() }  // Windows can't delete a file that's playing
+    delete players[job.id]; cards[job.id].text = last = ''    // if it can't be deleted, it's drawn again
+    post('/api/delete', job.id)
+  }
+  return b
+}
+
+const unit = (value, digits, name) => value == null ? '–' : num(value, digits) + name
+const settingName = g => g.target == null ? 'All shots' : `Flywheel target ${g.target}` + (g.hood == null ? '' : `, hood position ${num(g.hood, 2)}`) + (g.kp == null ? '' : `, kP ${g.kp}${g.kp_worked_out ? ' (worked out)' : ''}`)
+const percent = s => s.sd == null ? '' : ` (${num(100 * s.sd / s.mean, 1)}%)`
+
+// mean and standard deviation: big numbers for one setting, a table for several
+function mainNumbers(groups) {
+  const setting = v => v == null ? '–' : v
+  if (groups.length > 1) return table(['Target', 'Hood', 'kP', 'Shots', 'Exit speed, ft/s', 'Standard deviation', 'Exit angle', 'Standard deviation'], groups.map(g => [(g.target == null ? 'Not matched to the robot' : g.target) + (g.each.some(star) ? '*' : ''), num(g.hood, 2), setting(g.kp) + (g.kp_worked_out ? ' (worked out)' : ''), g.shots,
+    num(ft(g.speed.mean), 1), num(ft(g.speed.sd), 2) + percent(g.speed), num(g.angle.mean, 1) + '°', unit(g.angle.sd, 1, '°')]))
+  const g = groups[0], box = el('div', null, 'stats')
+  const one = (name, mean, sd) => { const d = el('div'); d.append(el('div', name, 'soft'), el('div', mean, 'big'), el('div', sd)); box.append(d) }
+  one(`Exit speed, mean of ${g.shots} shot${g.shots > 1 ? 's' : ''}`, num(ft(g.speed.mean), 1) + ' ft/s', 'Standard deviation ' + unit(ft(g.speed.sd), 2, ' ft/s') + percent(g.speed))
+  one('Exit angle, mean', num(g.angle.mean, 1) + '°', 'Standard deviation ' + unit(g.angle.sd, 1, '°'))
+  if (g.target != null) one('Flywheel target, ticks/s', String(g.target), `Was at ${num(g.velocity?.mean, 0)} before the shots on average`)
+  if (g.hood != null) one('Hood position', num(g.hood, 2), 'Servo setting, 0 to 1')
+  if (g.kp != null) one('Flywheel kP', String(g.kp), g.kp_worked_out ? 'Worked out from motor power, not recorded' : 'What the robot was set to')
+  return box
+}
+
+const MEASURES = [['Exit speed', 'ft/s', s => ft(s.speed), 2], ['Exit angle', 'degrees', s => s.angle, 1]]
+const WIDE = 440, LEFT = 44, RIGHT = WIDE - 12
+function svg(tag, set, text) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag)
+  for (const k in set) e.setAttribute(k, set[k])
+  if (text != null) e.textContent = text
+  return e
+}
+function picture(title, label, height) {
+  const f = el('figure'), g = svg('svg', { viewBox: `0 0 ${WIDE} ${height}`, role: 'img', 'aria-label': label })
+  f.append(el('figcaption', title), g); return [f, g]
+}
+function ticks(low, high) {
+  const rough = (high - low) / 5, ten = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 5, 10].find(m => m * ten >= rough) * ten, out = []
+  for (let i = Math.ceil(low / step); i * step <= high; i++) out.push(i * step)
+  return out.map(v => [v, v.toFixed(Math.max(0, -Math.floor(Math.log10(step) + 1e-9)))])
+}
+const scale = (low, high, from, to) => v => from + (v - low) / (high - low) * (to - from)
+function bottomAxis(g, x, low, high, top, y, unitName) {
+  for (const [v, text] of ticks(low, high)) g.append(svg('line', { class: 'grid', x1: x(v), x2: x(v), y1: top, y2: y }), svg('text', { x: x(v), y: y + 16, 'text-anchor': 'middle' }, text))
+  g.append(svg('text', { x: (LEFT + RIGHT) / 2, y: y + 34, 'text-anchor': 'middle' }, unitName))
+}
+function dot(g, x, y, r, text, about) {
+  const c = svg('circle', { class: 'dot', cx: x, cy: y, r }); c.append(svg('title', {}, about)); g.append(c)
+  if (text) g.append(svg('text', { class: 'in', x, y: y + 4, 'text-anchor': 'middle' }, text))
+}
+function quartiles(values) {
+  const v = [...values].sort((a, b) => a - b)
+  const at = p => { const i = p * (v.length - 1), k = Math.floor(i); return v[k] + (i - k) * ((v[k + 1] ?? v[k]) - v[k]) }
+  const [q1, middle, q3] = [at(.25), at(.5), at(.75)], reach = 1.5 * (q3 - q1)
+  return { q1, middle, q3, low: v.find(a => a >= q1 - reach), high: v.findLast(a => a <= q3 + reach) }
+}
+function boxPlot(g, x, y, values) {
+  const b = quartiles(values), line = (x1, x2, y1, y2) => g.append(svg('line', { class: 'mean', x1, x2, y1, y2 }))
+  line(x(b.low), x(b.q1), y, y); line(x(b.q3), x(b.high), y, y)
+  for (const end of [b.low, b.high]) line(x(end), x(end), y - 6, y + 6)
+  g.append(svg('rect', { class: 'box', x: x(b.q1), y: y - 11, width: Math.max(1, x(b.q3) - x(b.q1)), height: 22, rx: 2 }))
+  line(x(b.middle), x(b.middle), y - 11, y + 11)
+}
+function limits(values, sds = 0, mean = values[0], sd = 0) {
+  const low = Math.min(...values, mean - sds * sd), high = Math.max(...values, mean + sds * sd), more = (high - low) * .06 || 1
+  return [low - more, high + more]
+}
+
+function orderPlot(shots, [name, unitName, get, digits], s) {
+  const values = shots.map(get), mean = values.reduce((a, b) => a + b) / values.length, sd = s.sd * get({ speed: 1, angle: 1 })
+  const [f, g] = picture(`${name} in shot order`, `${name} of each shot in order`, 230), [low, high] = limits(values, 1, mean, sd)
+  const y = scale(low, high, 180, 10), x = i => LEFT + 18 + i * (RIGHT - LEFT - 36) / Math.max(1, shots.length - 1)
+  g.append(svg('rect', { class: 'shade', x: LEFT, width: RIGHT - LEFT, y: y(mean + sd), height: y(mean - sd) - y(mean + sd) }))
+  for (const [v, text] of ticks(low, high)) g.append(svg('line', { class: 'grid', x1: LEFT, x2: RIGHT, y1: y(v), y2: y(v) }), svg('text', { x: LEFT - 6, y: y(v) + 4, 'text-anchor': 'end' }, text))
+  g.append(svg('line', { class: 'mean', x1: LEFT, x2: RIGHT, y1: y(mean), y2: y(mean) }))
+  const every = Math.ceil(shots.length / 18)
+  shots.forEach((shot, i) => {
+    dot(g, x(i), y(values[i]), 6, '', `Shot ${shot.n}: ${num(values[i], digits)} ${unitName}`)
+    if (i % every == 0) g.append(svg('text', { x: x(i), y: 198, 'text-anchor': 'middle' }, shot.n))
+  })
+  g.append(svg('text', { x: (LEFT + RIGHT) / 2, y: 218, 'text-anchor': 'middle' }, `Shot number (up is ${unitName})`))
+  return f
+}
+
+// numbered dots piled up where the shots landed, the bell curve with the same mean and standard deviation, and a box plot
+function curvePlot(shots, [name, unitName, get, digits], s) {
+  const values = shots.map(get), mean = values.reduce((a, b) => a + b) / values.length, sd = s.sd * get({ speed: 1, angle: 1 })
+  const [f, g] = picture(`${name}: bell curve and box plot`, `Distribution of ${name.toLowerCase()}`, 262), [low, high] = limits(values, 3, mean, sd)
+  const x = scale(low, high, LEFT, RIGHT), base = 160, up = v => base - 145 * Math.exp(-(((v - mean) / sd) ** 2) / 2)
+  bottomAxis(g, x, low, high, 10, 220, unitName)
+  const curve = (from, to) => Array.from({ length: 81 }, (_, i) => from + (to - from) * i / 80).map(v => `${x(v)},${up(v)}`).join(' ')
+  g.append(svg('polygon', { class: 'shade', points: `${x(mean - sd)},${base} ${curve(mean - sd, mean + sd)} ${x(mean + sd)},${base}` }),
+    svg('polyline', { class: 'curve', points: curve(low, high) }))
+  const placed = []
+  shots.map((shot, i) => [values[i], shot]).sort((a, b) => a[0] - b[0]).forEach(([v, shot]) => {
+    let row = 0
+    while (placed.some(p => p.row == row && Math.abs(p.x - x(v)) < 19)) row++
+    placed.push({ x: x(v), row, text: shot.n, about: `Shot ${shot.n}: ${num(v, digits)} ${unitName}` })
+  })
+  const rise = Math.min(19, 140 / Math.max(1, ...placed.map(p => p.row)))
+  placed.forEach(p => dot(g, p.x, base - 10 - p.row * rise, 10, p.text, p.about))
+  boxPlot(g, x, 192, values)
+  return f
+}
+
+function shotPlots(groups) {
+  const box = el('div')
+  for (const g of groups) {
+    if (groups.length > 1) box.append(el('h3', settingName(g)))
+    if (!g.speed.sd || !g.angle.sd) { box.append(el('p', 'Plots need at least 2 shots.', 'soft')); continue }
+    const plots = el('div', null, 'plots')
+    for (const plot of [orderPlot, curvePlot]) MEASURES.forEach((m, i) => plots.append(plot(g.each, m, i ? g.angle : g.speed)))
+    box.append(plots)
+  }
+  box.append(el('p', 'Numbers on the dots are shot numbers. The shaded part is within one standard deviation of the mean. In the box plot, the box holds the middle half of the shots and the line in it is the median.', 'soft'))
+  return box
+}
+
+// one box plot for every flywheel target and hood position, to compare them
+function comparePlots(groups) {
+  const plots = el('div', null, 'plots')
+  for (const [name, unitName, get, digits] of MEASURES) {
+    const end = groups.length * 56 + 6, [f, g] = picture(name, `${name} at each setting`, end + 40), [low, high] = limits(groups.flatMap(p => p.each.map(get)))
+    const x = scale(low, high, LEFT, RIGHT)
+    bottomAxis(g, x, low, high, 4, end, unitName)
+    groups.forEach((p, i) => {
+      const y = i * 56 + 36
+      g.append(svg('text', { x: LEFT, y: y - 18 }, settingName(p)))
+      if (p.shots > 1) boxPlot(g, x, y, p.each.map(get))
+      p.each.forEach(s => { dot(g, x(get(s)), y, 4.5, '', `${s.video ? s.video + star(s) + ', s' : 'S'}hot ${s.n}: ${num(get(s), digits)} ${unitName}`); markDot(g, x(get(s)), y, s) })
+    })
+    plots.append(f)
+  }
+  return plots
+}
+
+// one dot for every shot, with whatever was picked on each axis. the colors are the hood positions
+const AXES = {
+  velocity: ['Flywheel speed before the shot', 'ticks/s', s => s.velocity, 0], target: ['Flywheel target', 'ticks/s', s => s.target, 0],
+  hood: ['Hood position', 'servo setting', s => s.hood, 2], kp: ['kP', 'kP', s => s.kp, 4],
+  ball: ['Ball number in a burst', '1 is the first ball, or a single one', s => s.ball, 0], since: ['Time since the last shot', 's', s => s.since, 2],
+  battery: ['Battery', 'V', s => s.battery, 2], n: ['Shot number', 'shot number', s => s.n, 0],
+  speed: ['Exit speed', 'ft/s', s => ft(s.speed), 2], angle: ['Exit angle', 'degrees', s => s.angle, 1], dip: ['Flywheel speed drop', 'ticks/s', s => s.dip, 0] }
+const axes = { across: 'velocity', up: 'speed' }
+function axisPlot(groups) {
+  const box = el('div')
+  const draw = () => {
+    const [nameX, unitX, getX, digitsX] = AXES[axes.across], [nameY, unitY, getY, digitsY] = AXES[axes.up]
+    const shots = groups.flatMap(g => g.each.map(s => ({ ...s, target: g.target, hood: g.hood, kp: g.kp }))).filter(s => getX(s) != null && getY(s) != null)
+    const pick = (label, key, choices) => {
+      const l = el('label', label, 'field'), select = el('select')
+      for (const c of choices) { const o = el('option', AXES[c][0]); o.value = c; select.append(o) }
+      select.value = axes[key]; select.onchange = () => { axes[key] = select.value; draw(); box.querySelectorAll('select')[key == 'across' ? 0 : 1].focus() }; l.append(select); return l
+    }
+    const chosen = el('div'); chosen.append(pick('Across', 'across', Object.keys(AXES)), pick('Up', 'up', ['speed', 'angle', 'dip']))
+    if (!shots.length) { box.replaceChildren(chosen, el('p', "The robot didn't record that for these shots.", 'soft')); return }
+    const [f, g] = picture(`${nameY} against ${nameX == 'kP' ? nameX : nameX.toLowerCase()}`, `${nameY} against ${nameX}`, 290)
+    const [lowX, highX] = limits(shots.map(getX)), [lowY, highY] = limits(shots.map(getY)), x = scale(lowX, highX, LEFT, RIGHT), y = scale(lowY, highY, 240, 10)
+    for (const [v, text] of ticks(lowY, highY)) g.append(svg('line', { class: 'grid', x1: LEFT, x2: RIGHT, y1: y(v), y2: y(v) }), svg('text', { x: LEFT - 6, y: y(v) + 4, 'text-anchor': 'end' }, text))
+    bottomAxis(g, x, lowX, highX, 240, 240, unitX)
+    const hoods = [...new Set(shots.map(s => s.hood))].sort((a, b) => a - b), split = hoods.length > 1 && hoods.length < 4 && axes.across != 'hood'
+    const facts = el('div')
+    for (const [i, hood] of (split ? hoods : [null]).entries()) {
+      const some = split ? shots.filter(s => s.hood === hood) : shots, color = 'c' + (i + 1), fit = bestLine(some.map(s => [getX(s), getY(s)]))
+      if (fit) {
+        const ends = [Math.min(...some.map(getX)), Math.max(...some.map(getX))]
+        g.append(svg('line', { class: 'line ' + color, x1: x(ends[0]), x2: x(ends[1]), y1: y(fit.at(ends[0])), y2: y(fit.at(ends[1])) }))
+      }
+      some.forEach(s => { dot(g, x(getX(s)), y(getY(s)), 5, '', `${s.video ? s.video + star(s) + ', s' : 'S'}hot ${s.n}: ${nameX.toLowerCase()} ${num(getX(s), digitsX)}, ${nameY.toLowerCase()} ${num(getY(s), digitsY)}`); g.lastChild.classList.add(color); markDot(g, x(getX(s)), y(getY(s)), s) })
+      facts.append(el('p', (split ? `Hood ${hood == null ? 'not known' : num(hood, 2)}: ` : '') + `${some.length} shots, ` + (fit ? `correlation ${num(fit.r, 2)}` : 'too few different values for a line'), split ? 'key ' + color : null))
+    }
+    f.append(facts, el('p', `Up is ${unitY == 'degrees' ? 'exit angle in degrees' : `${nameY.toLowerCase()} in ${unitY}`}. A correlation near 1 or -1 means the dots follow the line closely, and near 0 means they don't. Use the filters above to keep the other settings the same.`, 'soft'))
+    const wide = el('div', null, 'one'); wide.append(f); box.replaceChildren(chosen, wide)
+  }
+  draw(); return box
+}
+// the straight line closest to the points, and their correlation. null if they don't have a direction
+function bestLine(points) {
+  const n = points.length, mx = points.reduce((a, p) => a + p[0], 0) / n, my = points.reduce((a, p) => a + p[1], 0) / n
+  let xx = 0, yy = 0, xy = 0
+  for (const [a, b] of points) { xx += (a - mx) ** 2; yy += (b - my) ** 2; xy += (a - mx) * (b - my) }
+  return n < 3 || xx < 1e-12 || yy < 1e-12 ? null : { at: v => my + xy / xx * (v - mx), r: xy / Math.sqrt(xx * yy) }
+}
+
+// videos from an old camera position get an asterisk
+let otherSpot = new Set()
+const star = s => otherSpot.has(s.video) ? '*' : ''
+const OTHER_SPOT_NOTE = "* Filmed from an old camera position. These speeds were not corrected with the current camera's scale, so they can be several percent off from the rest. They still count."
+function markDot(g, x, y, s) { if (star(s)) g.append(svg('text', { class: 'star', x: x + 4, y: y - 1 }, '*')) }
+function section(title, ...inside) { const d = el('details'); d.append(el('summary', title), ...inside); return d }
+
+// a button for every shot, to stop counting a false one or count it again
+function countedShots(job) {
+  const row = el('div', null, 'row'); row.append(el('span', 'Shots counted (click one to stop or start counting it):', 'soft'))
+  const all = [...job.result.shots.map(s => s.n), ...job.left_out].sort((a, b) => a - b)
+  for (const n of all) {
+    const b = leaveOutButton(job, n), counted = !job.left_out.includes(n)
+    b.textContent = n; b.className = 'button plain count'; b.title = counted ? "Don't count this shot" : 'Count this shot again'
+    b.setAttribute('aria-pressed', counted); row.append(b)
+  }
+  return row
+}
+function measureButton(job) {
+  const b = el('button', job.result || job.error ? 'Measure again' : 'Measure', 'button plain')
+  b.onclick = () => { b.disabled = true; post('/api/measure', JSON.stringify({ id: job.id })) }
+  return b
+}
+function leaveOutButton(job, n) {
+  const b = el('button', job.left_out.includes(n) ? 'Count it' : "Don't count", 'button plain')
+  b.setAttribute('aria-label', `${b.textContent}: shot ${n}`)
+  b.onclick = () => { b.disabled = true; post('/api/leave_out', JSON.stringify({ id: job.id, shot: n })) }
+  return b
+}
+const timeLeft = s => s == null ? 'Working out how long it takes…' : s < 60 ? `About ${Math.max(1, Math.round(s))} s left` : `About ${Math.floor(s / 60)} min ${Math.round(s % 60)} s left`
+
+function show(job) {
+  const card = el('div', null, 'card'); card.append(el('h2', job.name + (otherSpot.has(job.name) ? '*' : '')))
+  if (otherSpot.has(job.name)) card.append(el('p', OTHER_SPOT_NOTE, 'soft'))
+  if (['done', 'error', 'waiting', 'kept'].includes(job.status) && job.copy != 'making') card.prepend(deleteButton(job))
+  if (job.status == 'error') { card.append(el('p', job.error, 'error')); if (job.video) card.append(measureButton(job), player(job)); return card }
+  if (job.status == 'kept') { card.append(el('p', "From last time, not measured yet.", 'soft'), measureButton(job), player(job)); return card }
+  if (job.status != 'done') {
+    card.append(el('p', { uploading: 'Receiving video…', copying: 'Copying the video from the phone…', waiting: 'Waiting…', loading: 'Loading the results from last time…', deleting: 'Deleting…', working: job.step + '…' }[job.status], 'soft'))
+    if (job.status == 'working') card.append(el('p', `${Math.round(100 * job.progress)}% done. ${timeLeft(job.left)}`, 'soft'))
+    const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying') card.append(p); if (job.video) card.append(player(job)); return card
+  }
+  const r = job.result
+  card.append(player(job), mainNumbers(r.groups), countedShots(job), el('p', r.sync, 'soft'))
+  if (job.robot_logs?.length) card.append(el('p', `Robot log${job.robot_logs.length > 1 ? 's' : ''}: ${job.robot_logs.map(l => l + '.wpilog').join(', ')}`, 'soft'))
+  if (r.notes.length) { const ul = el('ul'); r.notes.forEach(n => ul.append(el('li', n))); card.append(ul) }
+  const paths = section('Paths of the shots', players[job.id].picture)
+  paths.ontoggle = () => { if (paths.open) players[job.id].openPicture() }
+  const shots = [table(['Shot', 'Ball', 'Exit speed, ft/s', 'Exit angle', 'Flywheel, ticks/s', 'Target', 'Speed drop', 'Since last shot', 'Battery', 'Turret moved', ''], r.shots.map(s => [s.n, s.color,
+    num(ft(s.speed), 2), num(s.angle, 1) + '°', num(s.robot?.velocity, 0), num(s.robot?.target, 0), num(s.robot?.dip, 0),
+    unit(s.robot?.since, 1, ' s'), unit(s.robot?.battery, 2, ' V'), unit(s.robot?.turret_moved, 1, '°'), leaveOutButton(job, s.n)]))]
+  if (job.left_out.length) { const p = el('p', 'Not counted: '); job.left_out.forEach(n => p.append(`shot ${n} `, leaveOutButton(job, n), ' ')); shots.push(p) }
+  const a = el('a', 'Download CSV'); a.href = `/result/${job.id}/shots.csv`; a.download = 'shots.csv'
+  const details = r.groups.filter(g => g.velocity).map(g => el('p', `${settingName(g)}: the flywheel was at ${num(g.velocity.mean, 0)} ticks/s just before each shot on average` + (g.velocity.sd == null ? '.' : `, standard deviation ${num(g.velocity.sd, 0)}.`)))
+  details.push(el('p', `${r.info.fps} fps video. In it the balls fell at ${num(r.info.gravity, 0)} in/s², and about 425 is right. If yours is far off, check the ball size and that the phone was level.`),
+    el('p', Object.entries(r.info.shared_px).map(([color, px]) => `The ${color} ball looked ${num(r.info.ball_px[color], 1)} pixels wide in this video. ` + (r.info.px_per_inch ? `The speeds use ${num(px, 1)}, from an object of a known size filmed from the same spot.` : (r.info.px_per_inch === 0 ? "Something of a known size was filmed from this spot, but with it the balls would fall at the wrong speed. It was probably held too close or too far away, so it isn't used. " : '') + (r.info.same_spot > 1 ? `The speeds use ${num(px, 1)}, the middle value of the ${r.info.same_spot} videos filmed from the same spot, because the light changes how wide it looks.` : 'No other video was filmed from the same spot.'))).join(' ')),
+    el('p', `Measuring took ${num(r.info.look_seconds + r.info.measure_seconds, 0)} s.`), measureButton(job))
+  card.append(section('Plots', shotPlots(r.groups)), paths, section('Table of every shot', ...shots, a), section('Details', ...details))
+  return card
+}
+
+// the picture is one screenshot after another, enough to aim the camera with. slower on wifi to leave room for the robot
+let recording = false, wireless = false, turn = +(localStorage.turn ?? 3)
+const wait = ms => new Promise(r => setTimeout(r, ms))
+async function live() {
+  const r = await fetch('/phone.jpg?turn=' + turn).catch(() => null), img = $('live')
+  if (recording) return  // started while this picture was on its way
+  if (r?.ok) {
+    const old = img.src; img.src = URL.createObjectURL(await r.blob()); if (old) URL.revokeObjectURL(old)
+    img.hidden = false; $('phonemsg').textContent = ''
+  } else {
+    img.hidden = true; $('phonemsg').textContent = r ? (await r.json()).error : "Can't reach Shot Lab."
+  }
+  $('phonemsg').hidden = !$('phonemsg').textContent
+  if (r?.ok && !$('pairing').hidden && $('live').dataset.off) showPairing(false)  // it just connected
+  $('live').dataset.off = r?.ok ? '' : 1
+  $('record').disabled = !r?.ok
+}
+async function watchPhone() { for (;;) { if (recording || document.hidden) await wait(500); else { await live(); await wait($('live').hidden ? 1500 : wireless ? 1000 : 100) } } }
+function showRecording(on) {
+  recording = on; $('record').textContent = on ? 'Stop recording' : 'Record'
+  $('camera').disabled = $('turn').disabled = $('connect').disabled = on
+  if (on) { $('record').disabled = false; $('phonemsg').hidden = false; $('phonemsg').textContent = 'Recording. The picture is paused so the phone keeps up. Shoot now.' }
+}
+$('record').onclick = async () => { $('record').disabled = true; await post(recording ? '/api/finish' : '/api/record'); $('record').disabled = false }
+function showPairing(show) {
+  $('pairing').hidden = !show; $('connect').setAttribute('aria-expanded', show)
+  document.querySelector('.send').hidden = show  // so nobody scans the wrong code
+}
+$('connect').onclick = () => {
+  const show = $('pairing').hidden
+  showPairing(show)
+  if (show) $('paircode').src = '/pair.png?' + Date.now()  // a new code every time
+}
+$('typed').onsubmit = e => { e.preventDefault(); post('/api/pair', JSON.stringify(Object.fromEntries(new FormData(e.target)))) }
+$('camera').onclick = () => post('/api/camera')
+$('turn').onclick = () => { turn = (turn + 1) % 4; localStorage.turn = turn }
+if (['localhost', '127.0.0.1'].includes(location.hostname)) { $('phone').hidden = false; watchPhone() }
+
+// every video in one card. the filters are for the table and the plots, and picking nothing in a row shows everything
+const FILTERS = [['Flywheel target', 'target', String], ['Hood position', 'hood', v => num(v, 2)], ['kP', 'kp', String]]
+const picked = { target: new Set(), hood: new Set(), kp: new Set() }
+let openAll = []
+// the videos a row's shots came from. clicking one goes to its card
+function videoButtons(group) {
+  const row = el('div', null, 'row'), counts = new Map()
+  for (const s of group.each) counts.set(s.video, (counts.get(s.video) ?? 0) + 1)
+  row.append(el('span', 'Videos:', 'soft'))
+  for (const [name, count] of counts) {
+    const b = el('button', `${name}${otherSpot.has(name) ? '*' : ''} (${count} shot${count > 1 ? 's' : ''})`, 'button plain filter')
+    b.onclick = () => {
+      const card = Object.values(cards).find(c => c.name == name)?.node; if (!card) return
+      card.scrollIntoView({ block: 'start' }); card.classList.add('found'); setTimeout(() => card.classList.remove('found'), 2000)
+    }
+    row.append(b)
+  }
+  return row
+}
+const openRows = new Set()  // the settings whose videos are listed
+function numbersWithVideos(groups) {
+  const box = el('div'), numbers = mainNumbers(groups); box.append(numbers)
+  if (groups.length == 1) { box.append(videoButtons(groups[0])); return box }
+  numbers.querySelectorAll('tr').forEach((tr, i) => {
+    if (!i) return
+    const group = groups[i - 1], name = settingName(group), cell = tr.firstChild, b = el('button', cell.textContent, 'rowbutton')
+    const list = el('tr'), inside = el('td'); inside.colSpan = tr.children.length; inside.append(videoButtons(group)); list.append(inside); tr.after(list)
+    const set = open => { list.hidden = !open; b.setAttribute('aria-expanded', open); open ? openRows.add(name) : openRows.delete(name) }
+    b.title = 'Show which videos these shots are from'; cell.replaceChildren(b); tr.classList.add('clickable'); tr.onclick = () => set(list.hidden); set(openRows.has(name))
+  })
+  box.append(el('p', 'Click a row to see its videos.', 'soft')); return box
+}
+function showAll(all) {
+  const card = $('all'), a =  el('a', 'Download CSV'); a.href = '/all.csv'; a.download = 'all-shots.csv'
+  if (card.querySelector('details')) openAll = openSections(card)
+  const rows = FILTERS.map(([name, key, text]) => {
+    const values = [...new Set(all.groups.map(g => g[key]))].sort((x, y) => x - y)
+    for (const v of picked[key]) if (!values.includes(v)) picked[key].delete(v)  // its video was deleted
+    if (values.length < 2) { picked[key].clear(); return '' }
+    const row = el('div', null, 'row filters'); row.append(el('span', name + ':', 'soft'))
+    const button = (label, on, click) => {
+      const b = el('button', label, 'button plain filter'); b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', `${name}: ${label}`)
+      b.onclick = () => { click(); showAll(all); card.querySelector(`[aria-label="${name}: ${label}"]`).focus() }; row.append(b)
+    }
+    button('All', !picked[key].size, () => picked[key].clear())
+    for (const v of values) button(v == null ? 'Not known' : text(v), picked[key].has(v), () => picked[key].delete(v) || picked[key].add(v))
+    return row
+  })
+  const groups = all.groups.filter(g => FILTERS.every(([, key]) => !picked[key].size || picked[key].has(g[key])))
+  const shown = groups.length ? [numbersWithVideos(groups), el('p', groups.some(g => g.each.some(s => otherSpot.has(s.video))) ? OTHER_SPOT_NOTE : '', 'soft'), section('Plots', comparePlots(groups)), section('Compare any two things', axisPlot(groups)), section('Shots that go in the hive', hiveTable(groups))]
+    : [el('p', "None of your shots used these settings together.", 'soft')]
+  card.replaceChildren(el('h2', `All ${all.videos} videos together`), ...rows, ...shown, a)
+  openAll.forEach(i => { const d = card.querySelectorAll('details')[i]; if (d) d.open = true })
+}
+
+const openSections = node => [...node.querySelectorAll('details')].flatMap((d, i) => d.open ? [i] : [])
+
+async function refresh() {
+  const r = await fetch('/api/state').catch(() => null); if (!r) return
+  const s = await r.json()
+  if (s.recording != recording) showRecording(s.recording)
+  wireless = s.wireless; $('pairnote').textContent = s.pair
+  $('url').textContent = 'or open ' + s.url
+  $('log').textContent = s.log.when ? 'Robot log fetched ' + new Date(s.log.when * 1000).toLocaleTimeString()
+    : s.log.source ? 'Using a log file' : 'No robot log yet. It is fetched by itself when a video arrives.'
+  if (!filled) { for (const [k, v] of Object.entries(s.settings)) $('settings').elements[k].value = v; filled = true }
+  exitHeight = s.exit_height
+  otherSpot = new Set(s.all?.other_spot)
+  const together = JSON.stringify([s.all, exitHeight])
+  if (together != lastAll) {
+    lastAll = together; $('all').hidden = !s.all
+    if (s.all) showAll(s.all)
+  }
+  const now = JSON.stringify([s.jobs, s.all?.other_spot])
+  if (now == last) return
+  last = now
+  for (const id in cards) {
+    if (!s.jobs.some(job => job.id == id)) { cards[id].node.remove(); delete cards[id]; delete players[id] }
+  }
+  // only redraw the cards that changed
+  s.jobs.forEach((job, i) => {
+    const text = JSON.stringify([job, otherSpot.has(job.name)]), old = cards[job.id]
+    if (old?.text != text) {
+      const playing = players[job.id] && !players[job.id].video.paused, open = old ? openSections(old.node) : []
+      const node = show(job)
+      open.forEach(i => { const d = node.querySelectorAll('details')[i]; if (d) d.open = true })
+      if (old) old.node.replaceWith(node)
+      cards[job.id] = { text, node, name: job.name }
+      if (playing) players[job.id].video.play().catch(() => {})
+    }
+    if ($('jobs').children[i] != cards[job.id].node) $('jobs').insertBefore(cards[job.id].node, $('jobs').children[i] ?? null)
+  })
+}
+refresh(); setInterval(refresh, 1000)
+</script>
+</html>
