@@ -341,9 +341,12 @@ class KeepResultsTest(PageTest):
                 self.assertEqual(sum("robot" in s for s in result["shots"]), 4, result["sync"])
             url = f"http://127.0.0.1:{self.server.server_port}/api/leave_out"
             urllib.request.urlopen(url, json.dumps(dict(id=job["id"], shot=2)).encode(), timeout=10).close()
+            self.assertEqual(len(shotlab.jobs[job["id"]]["result"]["shots"]), 3)  # right away
             shotlab.jobs.clear()
             shotlab.load_videos()
+            shotlab.fetch_log.reset_mock()
             shotlab.compare(shotlab.jobs[job["id"]])
+            shotlab.fetch_log.assert_not_called()  # it has its log, and asking a robot that's off takes seconds
         self.assertEqual([s["n"] for s in shotlab.jobs[job["id"]]["result"]["shots"]], [1, 3, 4])
 
 

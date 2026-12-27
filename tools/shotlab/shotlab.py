@@ -33,6 +33,7 @@ MAX_UPLOAD = 4 * 1024 ** 3
 KEEP_LOGS = 50  # robot runs
 
 lock = threading.Lock()
+comparing = threading.Lock()
 jobs = {}           # id -> job dict, newest last. all of it goes to the page
 measured = {}       # id -> dict(shots, info), before the robot log is added
 work = queue.Queue()
@@ -122,8 +123,14 @@ def copy_from_phone(job):
 def compare(job):
     """Matches a measured video to the robot's log. The log it was matched to is kept with the video, because the
     robot only has its newest one."""
+    with comparing:  # one at a time, so quick clicks can't finish in the wrong order
+        compare_now(job)
+
+
+def compare_now(job):
     folder, data = Path(job["path"]).parent, measured[job["id"]]
-    fetch_log()
+    if not (folder / "log.json").exists():
+        fetch_log()  # takes seconds when the robot is off
     with lock:
         logs = [dict(log)]
         left_out = list(job["left_out"])
@@ -213,6 +220,7 @@ def load_videos():
             if (folder / "left_out.json").exists():
                 job["left_out"] = json.loads((folder / "left_out.json").read_text())
             measured[folder.name] = data
+            job["status"] = "loading"
             work.put((folder.name, False))
         except (OSError, ValueError, KeyError):
             pass  # never measured, so it waits for the button
@@ -455,7 +463,9 @@ class Handler(BaseHTTPRequestHandler):
                 for k, v in values.items():
                     setattr(settings, k, v)
                 remeasure = True
-            elif url.path != "/api/rerun":
+            elif url.path == "/api/rerun":
+                fetch_log()
+            else:
                 return self.reply({"error": "not found"}, code=404)
         except ShotError as e:
             return self.reply({"error": str(e)}, code=400)
@@ -486,7 +496,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 job["left_out"] = sorted(set(job["left_out"]) ^ {shot})
             Path(job["path"]).with_name("left_out.json").write_text(json.dumps(job["left_out"]))
-            work.put((job["id"], False))
+            compare(job)  # not in the queue, or it would wait for a video that's being measured
         self.reply({"ok": True})
 
     def use_phone(self, path, body):

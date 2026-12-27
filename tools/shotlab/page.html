@@ -437,7 +437,7 @@ function show(job) {
   if (job.status == 'error') { card.append(el('p', job.error, 'error')); if (job.video) card.append(measureButton(job), player(job)); return card }
   if (job.status == 'kept') { card.append(el('p', "From last time, not measured yet.", 'soft'), measureButton(job), player(job)); return card }
   if (job.status != 'done') {
-    card.append(el('p', { uploading: 'Receiving video…', copying: 'Copying the video from the phone…', waiting: 'Waiting…', deleting: 'Deleting…', working: job.step + '…' }[job.status], 'soft'))
+    card.append(el('p', { uploading: 'Receiving video…', copying: 'Copying the video from the phone…', waiting: 'Waiting…', loading: 'Loading the results from last time…', deleting: 'Deleting…', working: job.step + '…' }[job.status], 'soft'))
     if (job.status == 'working') card.append(el('p', `${Math.round(100 * job.progress)}% done. ${timeLeft(job.left)}`, 'soft'))
     const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying') card.append(p); if (job.video) card.append(player(job)); return card
   }
