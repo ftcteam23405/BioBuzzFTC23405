@@ -13,6 +13,7 @@ import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.lang.reflect.Field;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
@@ -40,6 +41,7 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
 
     private final Alliance alliance;
     private WpiLogWriter writer = null; // null = not logging
+    private volatile boolean started = false;
 
     public RobotLogger(Alliance alliance) {
         this.alliance = alliance;
@@ -62,8 +64,21 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
             // AdvantageScope looks for these two names to color auto and teleop on the timeline
             bool("DS:enabled", false);
             bool("DS:autonomous", opMode != null && opMode.getClass().isAnnotationPresent(Autonomous.class));
+            if (started || alreadyStarted(opMode)) bool("DS:enabled", true);
         } catch (Exception e) {
             RobotLog.ee(TAG, e, "couldn't start the log, running without it");
+        }
+    }
+
+    // init() runs on its own thread, so start can be pressed before Robot exists, and then onOpModePreStart() was
+    // called too early to reach us. the sdk has no getter for this
+    private static boolean alreadyStarted(OpMode opMode) {
+        try {
+            Field field = OpMode.class.getSuperclass().getDeclaredField("isStarted");
+            field.setAccessible(true);
+            return field.getBoolean(opMode);
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -113,6 +128,7 @@ public class RobotLogger implements OpModeManagerNotifier.Notifications {
 
     @Override
     public void onOpModePreStart(OpMode opMode) {
+        started = true;
         bool("DS:enabled", true);
     }
 
