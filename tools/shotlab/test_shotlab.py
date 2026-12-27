@@ -15,8 +15,8 @@ import imageio_ffmpeg
 import numpy as np
 
 import shotlab
-from analyze import G, Settings, Track, analyze, explain, first_look, landing, measure, read_log, robot_values, \
-    spread, summarize, sync
+from analyze import G, Settings, Track, analyze, average, first_look, measure, read_log, robot_values, \
+    summarize, sync
 
 PX = 14          # px per inch
 DRAG = 0.0014    # 1/in, about right for a holey ball
@@ -123,7 +123,7 @@ class ShotLabTest(unittest.TestCase):
             self.assertAlmostEqual(shot["robot"]["velocity"], fly, delta=6)
 
 
-class SpreadTest(unittest.TestCase):
+class AverageTest(unittest.TestCase):
     @staticmethod
     def shots(rng, settings=(1300, 1450, 1600), each=5, follows=True):
         """Shots whose exit speed follows the flywheel (or doesn't), at a few settings."""
@@ -133,34 +133,20 @@ class SpreadTest(unittest.TestCase):
                 speed = 0.14 * (v if follows else target) + rng.normal(0, 0.4 if follows else 2)
                 robot = dict(target=target, hood=0.8, velocity=v, dip=rng.normal(90, 5), battery=rng.normal(12.6, 0.05),
                              since=rng.uniform(1, 3), turret_moved=0.0, distance=None)
-                out.append(dict(speed=speed, angle=60 + rng.normal(), noise=0.1, angle_noise=0.05, land=None,
-                                robot=robot))
+                out.append(dict(n=len(out) + 1, speed=speed, angle=60 + rng.normal(), noise=0.1, angle_noise=0.05, robot=robot))
         return out
 
-    def test_five_shots_are_a_rough_guess(self):
-        s = spread([10, 11, 12, 13, 14])
+    def test_mean_and_standard_deviation(self):
+        s = average([10, 11, 12, 13, 14])
+        self.assertAlmostEqual(s["mean"], 12)
         self.assertAlmostEqual(s["sd"], 1.581, places=3)
-        # from the chi squared and t tables for 4 degrees of freedom
-        self.assertAlmostEqual(s["sd_low"], 1.581 * math.sqrt(4 / 11.143), delta=0.01)
-        self.assertAlmostEqual(s["sd_high"], 1.581 * math.sqrt(4 / 0.4844), delta=0.05)
-        self.assertAlmostEqual(s["mean_error"], 2.776 * 1.581 / math.sqrt(5), delta=0.02)
+        self.assertIsNone(average([10])["sd"])
 
     def test_settings_are_not_mixed(self):
         groups = summarize(self.shots(np.random.default_rng(1)))
         self.assertEqual([(g["target"], g["shots"]) for g in groups], [(1300, 5), (1450, 5), (1600, 5)])
         for g in groups:
             self.assertLess(g["speed"]["sd"], 5)  # 21 in/s apart, so mixing them would show
-
-    def test_finds_what_the_spread_goes_with(self):
-        found = lucky = 0
-        for seed in range(100):
-            rng = np.random.default_rng(seed)
-            causes = {c["name"]: c for c in explain(self.shots(rng))}
-            self.assertNotIn("Turret movement", causes)  # it never moved
-            found += causes["Flywheel speed before the shot"]["speed"]["clear"]
-            lucky += any(c["speed"]["clear"] for c in explain(self.shots(rng, follows=False)))
-        self.assertGreater(found, 95)
-        self.assertLess(lucky, 12)
 
 
 def real_log(balls, rng, seconds=None, current=True):
@@ -335,7 +321,7 @@ class KeepResultsTest(PageTest):
         rows = ["# start_ms=0", ",".join(log)] + [",".join(map(str, row)) for row in zip(*log.values())]
         other = ["# start_ms=0", ",".join(log)] + [r.replace("1550.0", "1300.0") for r in rows[2:200]]
         shots = [dict(n=i + 1, color="yellow", video_t=b - 4, speed=200 + i, angle=60, noise=0.1, angle_noise=0.1,
-                      land=80, frames=100, path=[], path_frames=[]) for i, b in enumerate(balls)]
+                      frames=100, path=[], path_frames=[]) for i, b in enumerate(balls)]
         info = dict(clock=None, duration=9, fps=240, file_fps=30, bounces=0, slow=0, small=0, gravity=425, shaky=False)
         job = self.video("done")
         saved = json.dumps(dict(name="a.mp4", shots=shots, info=info))
@@ -375,7 +361,7 @@ class RobotRunsTest(PageTest):
         job = self.video("done")
         info = dict(clock=clock + 13, duration=9, fps=240, file_fps=30, bounces=0, slow=0, small=0, gravity=425,
                     shaky=False)
-        shots = [dict(n=i + 1, color="yellow", video_t=b - 4, speed=200, angle=60, noise=0.1, angle_noise=0.1, land=80,
+        shots = [dict(n=i + 1, color="yellow", video_t=b - 4, speed=200, angle=60, noise=0.1, angle_noise=0.1,
                       frames=100, path=[], path_frames=[]) for i, b in enumerate(balls)]
         shotlab.measured[job["id"]] = dict(shots=shots, info=info)
         self.addCleanup(shotlab.measured.clear)
@@ -563,6 +549,22 @@ class VideoTest(unittest.TestCase):
                 get("bytes=99999-")
             self.assertEqual(past_the_end.exception.code, 416)
             past_the_end.exception.close()
+
+
+THROW_DRAG = 0.0013  # 1/in, estimate for a 2.8 in ball with holes
+
+
+def landing(speed, angle_deg, height):
+    """How far out the ball comes back down through this height, inches. None if it never gets that high."""
+    vx, vy = speed * math.cos(math.radians(angle_deg)), speed * math.sin(math.radians(angle_deg))
+    x, y, dt = 0.0, 0.0, 0.001
+    while vy > 0 or y > height:
+        v = math.hypot(vx, vy)
+        vx, vy = vx - THROW_DRAG * v * vx * dt, vy - (G + THROW_DRAG * v * vy) * dt
+        if vy <= 0 and y < height:
+            return None
+        x, y = x + vx * dt, y + vy * dt
+    return x
 
 
 class RealThrowsTest(unittest.TestCase):

@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 
-from analyze import Settings, ShotError, explain, frame_count, match_log, measure_video, read_log, summarize, \
+from analyze import Settings, ShotError, frame_count, match_log, measure_video, read_log, summarize, \
     summary, to_csv
 from phone import Phone, PhoneError
 
@@ -125,7 +125,7 @@ def compare(job):
     folder, data = Path(job["path"]).parent, measured[job["id"]]
     fetch_log()
     with lock:
-        logs, cfg = [dict(log)], Settings(**asdict(settings))
+        logs = [dict(log)]
         left_out = list(job["left_out"])
     if data["info"]["clock"]:  # without the phone's clock there's no telling the runs apart
         kept = sorted((DATA / "logs").glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
@@ -142,7 +142,7 @@ def compare(job):
             note = "" if one["source"] == "robot" else f" (log: {one['source']})"
             (folder / "log.json").write_text(json.dumps(one), "utf-8")
             break
-    result = summary(shots, data["info"], message + note, cfg)
+    result = summary(shots, data["info"], message + note)
     # not write_text, it doubles the line ends on Windows
     (folder / "shots.csv").write_bytes(to_csv([(job["name"], shots)]).encode())
     result["shots"] = [{k: v for k, v in s.items() if k not in ("path", "path_frames")} for s in shots]
@@ -262,8 +262,8 @@ def all_together():
     videos = matched_videos()
     if len(videos) < 2:
         return None
-    shots = [s for _, video in videos for s in video]
-    return dict(videos=len(videos), groups=summarize(shots), causes=explain(shots))
+    shots = [dict(s, video=name) for name, video in videos for s in video]
+    return dict(videos=len(videos), groups=summarize(shots))
 
 
 def delete_job(job):

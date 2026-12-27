@@ -42,7 +42,17 @@ label.wide input { width: 260px }
 .plain[aria-pressed=true] { border-color: var(--pink); color: var(--pink) }
 .player .row { gap: 8px; margin-bottom: 8px } .player select { font: inherit; font-size: 14px; padding: 7px; border: 1px solid var(--line);
   border-radius: 8px; background: transparent; color: inherit }
-h3 { font-size: 16px; margin: 20px 0 -6px }
+h3 { font-size: 16px; margin: 20px 0 0 }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin: 12px 0 }
+.card > details { border-top: 1px solid var(--line); padding: 10px 0 } .card > details:last-child { padding-bottom: 0 }
+summary { cursor: pointer; font-weight: 600 }
+.plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 24px }
+.plots figure { margin: 8px 0 } .plots figcaption { font-size: 14px; font-weight: 600 } .plots svg { width: 100%; display: block }
+svg text { font: 12px system-ui; fill: var(--soft) } svg .dot { fill: #2a78d6; stroke: var(--card); stroke-width: 2 }
+svg .in { fill: #fff; font-weight: 600; font-size: 11px; pointer-events: none } svg .grid { stroke: var(--line) }
+svg .shade { fill: #2a78d6; opacity: .14 } svg .mean, svg .curve { stroke: #2a78d6; stroke-width: 2; fill: none }
+svg .box { fill: light-dark(#cfe0f6, #24405f); stroke: #2a78d6; stroke-width: 1.5 }
+button.count { min-width: 38px; padding: 5px 8px } button.count[aria-pressed=false] { opacity: .6; text-decoration: line-through }
 .delete { float: right; margin-left: 12px }
 .error { color: light-dark(#b3261e, #ff8a80) }
 @media (max-width: 600px), (pointer: coarse) { .send img, .desktop { display: none } }
@@ -97,10 +107,9 @@ h3 { font-size: 16px; margin: 20px 0 -6px }
   <form id="settings">
     <label class="field">Yellow ball (in)<input name="yellow_in" type="number" step="0.01" min="0.5"></label>
     <label class="field">Blue ball (in)<input name="blue_in" type="number" step="0.01" min="0.5"></label>
-    <label class="field">Goal above shooter (in)<input name="goal_height_in" type="number" step="0.5"></label>
     <label class="field">Real frame rate<select name="real_fps"><option value="0">Automatic</option><option>60</option>
       <option>120</option><option>240</option><option>480</option><option>960</option></select></label>
-    <p><button class="button plain">Save and redo newest video</button></p>
+    <p><button class="button plain">Save and measure the newest video again</button></p>
   </form>
   <p class="soft" id="log"></p>
   <button class="button plain" id="rerun">Get robot log again</button>
@@ -270,34 +279,153 @@ function deleteButton(job) {
 }
 
 const unit = (value, digits, name) => value == null ? '–' : num(value, digits) + name
-const range = (s, scale, digits) => s?.sd == null ? '–' : `${num(s.sd_low / scale, digits)} to ${num(s.sd_high / scale, digits)}`
-function spreads(groups, causes) {
-  const box = el('div')
-  const name = g => g.target == null ? 'All shots' : `${g.target}, hood ${num(g.hood, 2)}`
-  const average = (s, scale, digits) => num(s.mean / scale, digits) + (s.mean_error == null ? '' : ` ± ${num(s.mean_error / scale, digits)}`)
-  const part = (title, head, rows) => box.append(el('h3', title), table(head, rows))
-  part('Exit speed, ft/s', ['Setting', 'Shots', 'Average', 'Spread', 'Spread %', 'Real spread is likely', 'Camera error'], groups.map(g => [name(g), g.shots,
-    average(g.speed, 12, 2), num(ft(g.speed.sd), 2), g.speed.sd == null ? '–' : num(100 * g.speed.sd / g.speed.mean, 1), range(g.speed, 12, 2), num(ft(g.speed_noise), 2)]))
-  part('Exit angle, degrees', ['Setting', 'Shots', 'Average', 'Spread', 'Real spread is likely', 'Camera error', 'Landing spread, in'], groups.map(g => [name(g), g.shots,
-    average(g.angle, 1, 1), num(g.angle.sd, 2), range(g.angle, 1, 2), num(g.angle_noise, 2), num(g.land_sd, 1)]))
-  if (groups.some(g => g.velocity)) part('Flywheel, ticks/s', ['Setting', 'Shots', 'Before the shot', 'Spread', 'Spread %', 'Dip', 'Battery'], groups.map(g => [name(g), g.shots,
-    num(g.velocity?.mean, 0), num(g.velocity?.sd, 0), g.velocity?.sd == null ? '–' : num(100 * g.velocity.sd / g.velocity.mean, 1), num(g.dip?.mean, 0), unit(g.battery?.mean, 2, ' V')]))
-  if (causes.length) {
-    const share = c => `${num(100 * c.share, 0)}%` + (c.clear ? '' : ', could be luck')
-    part('What the spread goes with', ['', 'Shots', 'Exit speed', 'Exit angle'], causes.map(c => [c.name, c.shots, share(c.speed), share(c.angle)]))
-  }
-  box.append(el('p', "Spread is one standard deviation between shots at the same setting. Fewer shots make it less certain, so the likely range is 95% sure. Camera error is the tracking error that's already inside the spread. It doesn't include a ball drifting toward or away from the phone.", 'soft'))
+const settingName = g => g.target == null ? 'All shots' : `Flywheel target ${g.target}` + (g.hood == null ? '' : `, hood ${num(g.hood, 2)}`)
+const percent = s => s.sd == null ? '' : ` (${num(100 * s.sd / s.mean, 1)}%)`
+
+// mean and standard deviation: big numbers for one setting, a table for several
+function mainNumbers(groups) {
+  if (groups.length > 1) return table(['', 'Shots', 'Exit speed, ft/s', 'Standard deviation', 'Exit angle', 'Standard deviation'], groups.map(g => [settingName(g), g.shots,
+    num(ft(g.speed.mean), 1), num(ft(g.speed.sd), 2) + percent(g.speed), num(g.angle.mean, 1) + '°', unit(g.angle.sd, 1, '°')]))
+  const g = groups[0], box = el('div', null, 'stats')
+  const one = (name, mean, sd) => { const d = el('div'); d.append(el('div', name, 'soft'), el('div', mean, 'big'), el('div', 'Standard deviation ' + sd)); box.append(d) }
+  one(`Exit speed, mean of ${g.shots} shot${g.shots > 1 ? 's' : ''}`, num(ft(g.speed.mean), 1) + ' ft/s', unit(ft(g.speed.sd), 2, ' ft/s') + percent(g.speed))
+  one('Exit angle, mean', num(g.angle.mean, 1) + '°', unit(g.angle.sd, 1, '°'))
   return box
 }
 
+const MEASURES = [['Exit speed', 'ft/s', s => ft(s.speed), 2], ['Exit angle', 'degrees', s => s.angle, 1]]
+const WIDE = 440, LEFT = 44, RIGHT = WIDE - 12
+function svg(tag, set, text) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag)
+  for (const k in set) e.setAttribute(k, set[k])
+  if (text != null) e.textContent = text
+  return e
+}
+function picture(title, label, height) {
+  const f = el('figure'), g = svg('svg', { viewBox: `0 0 ${WIDE} ${height}`, role: 'img', 'aria-label': label })
+  f.append(el('figcaption', title), g); return [f, g]
+}
+function ticks(low, high) {
+  const rough = (high - low) / 5, ten = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 5, 10].find(m => m * ten >= rough) * ten, out = []
+  for (let i = Math.ceil(low / step); i * step <= high; i++) out.push(i * step)
+  return out.map(v => [v, v.toFixed(Math.max(0, -Math.floor(Math.log10(step) + 1e-9)))])
+}
+const scale = (low, high, from, to) => v => from + (v - low) / (high - low) * (to - from)
+function bottomAxis(g, x, low, high, top, y, unitName) {
+  for (const [v, text] of ticks(low, high)) g.append(svg('line', { class: 'grid', x1: x(v), x2: x(v), y1: top, y2: y }), svg('text', { x: x(v), y: y + 16, 'text-anchor': 'middle' }, text))
+  g.append(svg('text', { x: (LEFT + RIGHT) / 2, y: y + 34, 'text-anchor': 'middle' }, unitName))
+}
+function dot(g, x, y, r, text, about) {
+  const c = svg('circle', { class: 'dot', cx: x, cy: y, r }); c.append(svg('title', {}, about)); g.append(c)
+  if (text) g.append(svg('text', { class: 'in', x, y: y + 4, 'text-anchor': 'middle' }, text))
+}
+function quartiles(values) {
+  const v = [...values].sort((a, b) => a - b)
+  const at = p => { const i = p * (v.length - 1), k = Math.floor(i); return v[k] + (i - k) * ((v[k + 1] ?? v[k]) - v[k]) }
+  const [q1, middle, q3] = [at(.25), at(.5), at(.75)], reach = 1.5 * (q3 - q1)
+  return { q1, middle, q3, low: v.find(a => a >= q1 - reach), high: v.findLast(a => a <= q3 + reach) }
+}
+function boxPlot(g, x, y, values) {
+  const b = quartiles(values), line = (x1, x2, y1, y2) => g.append(svg('line', { class: 'mean', x1, x2, y1, y2 }))
+  line(x(b.low), x(b.q1), y, y); line(x(b.q3), x(b.high), y, y)
+  for (const end of [b.low, b.high]) line(x(end), x(end), y - 6, y + 6)
+  g.append(svg('rect', { class: 'box', x: x(b.q1), y: y - 11, width: Math.max(1, x(b.q3) - x(b.q1)), height: 22, rx: 2 }))
+  line(x(b.middle), x(b.middle), y - 11, y + 11)
+}
+function limits(values, sds = 0, mean = values[0], sd = 0) {
+  const low = Math.min(...values, mean - sds * sd), high = Math.max(...values, mean + sds * sd), more = (high - low) * .06 || 1
+  return [low - more, high + more]
+}
+
+function orderPlot(shots, [name, unitName, get, digits], s) {
+  const values = shots.map(get), mean = values.reduce((a, b) => a + b) / values.length, sd = s.sd * get({ speed: 1, angle: 1 })
+  const [f, g] = picture(`${name} in shot order`, `${name} of each shot in order`, 230), [low, high] = limits(values, 1, mean, sd)
+  const y = scale(low, high, 180, 10), x = i => LEFT + 18 + i * (RIGHT - LEFT - 36) / Math.max(1, shots.length - 1)
+  g.append(svg('rect', { class: 'shade', x: LEFT, width: RIGHT - LEFT, y: y(mean + sd), height: y(mean - sd) - y(mean + sd) }))
+  for (const [v, text] of ticks(low, high)) g.append(svg('line', { class: 'grid', x1: LEFT, x2: RIGHT, y1: y(v), y2: y(v) }), svg('text', { x: LEFT - 6, y: y(v) + 4, 'text-anchor': 'end' }, text))
+  g.append(svg('line', { class: 'mean', x1: LEFT, x2: RIGHT, y1: y(mean), y2: y(mean) }))
+  const every = Math.ceil(shots.length / 18)
+  shots.forEach((shot, i) => {
+    dot(g, x(i), y(values[i]), 6, '', `Shot ${shot.n}: ${num(values[i], digits)} ${unitName}`)
+    if (i % every == 0) g.append(svg('text', { x: x(i), y: 198, 'text-anchor': 'middle' }, shot.n))
+  })
+  g.append(svg('text', { x: (LEFT + RIGHT) / 2, y: 218, 'text-anchor': 'middle' }, `Shot number (up is ${unitName})`))
+  return f
+}
+
+// numbered dots piled up where the shots landed, the bell curve with the same mean and standard deviation, and a box plot
+function curvePlot(shots, [name, unitName, get, digits], s) {
+  const values = shots.map(get), mean = values.reduce((a, b) => a + b) / values.length, sd = s.sd * get({ speed: 1, angle: 1 })
+  const [f, g] = picture(`${name}: bell curve and box plot`, `Distribution of ${name.toLowerCase()}`, 262), [low, high] = limits(values, 3, mean, sd)
+  const x = scale(low, high, LEFT, RIGHT), base = 160, up = v => base - 145 * Math.exp(-(((v - mean) / sd) ** 2) / 2)
+  bottomAxis(g, x, low, high, 10, 220, unitName)
+  const curve = (from, to) => Array.from({ length: 81 }, (_, i) => from + (to - from) * i / 80).map(v => `${x(v)},${up(v)}`).join(' ')
+  g.append(svg('polygon', { class: 'shade', points: `${x(mean - sd)},${base} ${curve(mean - sd, mean + sd)} ${x(mean + sd)},${base}` }),
+    svg('polyline', { class: 'curve', points: curve(low, high) }))
+  const placed = []
+  shots.map((shot, i) => [values[i], shot]).sort((a, b) => a[0] - b[0]).forEach(([v, shot]) => {
+    let row = 0
+    while (placed.some(p => p.row == row && Math.abs(p.x - x(v)) < 19)) row++
+    placed.push({ x: x(v), row, text: shot.n, about: `Shot ${shot.n}: ${num(v, digits)} ${unitName}` })
+  })
+  const rise = Math.min(19, 140 / Math.max(1, ...placed.map(p => p.row)))
+  placed.forEach(p => dot(g, p.x, base - 10 - p.row * rise, 10, p.text, p.about))
+  boxPlot(g, x, 192, values)
+  return f
+}
+
+function shotPlots(groups) {
+  const box = el('div')
+  for (const g of groups) {
+    if (groups.length > 1) box.append(el('h3', settingName(g)))
+    if (!g.speed.sd || !g.angle.sd) { box.append(el('p', 'Plots need at least 2 shots.', 'soft')); continue }
+    const plots = el('div', null, 'plots')
+    for (const plot of [orderPlot, curvePlot]) MEASURES.forEach((m, i) => plots.append(plot(g.each, m, i ? g.angle : g.speed)))
+    box.append(plots)
+  }
+  box.append(el('p', 'Numbers on the dots are shot numbers. The shaded part is within one standard deviation of the mean. In the box plot, the box holds the middle half of the shots and the line in it is the median.', 'soft'))
+  return box
+}
+
+// one box plot for every flywheel target and hood position, to compare them
+function comparePlots(groups) {
+  const plots = el('div', null, 'plots')
+  for (const [name, unitName, get, digits] of MEASURES) {
+    const end = groups.length * 56 + 6, [f, g] = picture(name, `${name} at each setting`, end + 40), [low, high] = limits(groups.flatMap(p => p.each.map(get)))
+    const x = scale(low, high, LEFT, RIGHT)
+    bottomAxis(g, x, low, high, 4, end, unitName)
+    groups.forEach((p, i) => {
+      const y = i * 56 + 36
+      g.append(svg('text', { x: LEFT, y: y - 18 }, settingName(p)))
+      if (p.shots > 1) boxPlot(g, x, y, p.each.map(get))
+      p.each.forEach(s => dot(g, x(get(s)), y, 4.5, '', `${s.video ? s.video + ', s' : 'S'}hot ${s.n}: ${num(get(s), digits)} ${unitName}`))
+    })
+    plots.append(f)
+  }
+  return plots
+}
+
+function section(title, ...inside) { const d = el('details'); d.append(el('summary', title), ...inside); return d }
+
+// a button for every shot, to stop counting a false one or count it again
+function countedShots(job) {
+  const row = el('div', null, 'row'); row.append(el('span', 'Shots counted (click one to stop or start counting it):', 'soft'))
+  const all = [...job.result.shots.map(s => s.n), ...job.left_out].sort((a, b) => a - b)
+  for (const n of all) {
+    const b = leaveOutButton(job, n), counted = !job.left_out.includes(n)
+    b.textContent = n; b.className = 'button plain count'; b.title = counted ? "Don't count this shot" : 'Count this shot again'
+    b.setAttribute('aria-pressed', counted); row.append(b)
+  }
+  return row
+}
 function measureButton(job) {
   const b = el('button', job.result || job.error ? 'Measure again' : 'Measure', 'button plain')
   b.onclick = () => { b.disabled = true; post('/api/measure', JSON.stringify({ id: job.id })) }
   return b
 }
 function leaveOutButton(job, n) {
-  const b = el('button', job.left_out.includes(n) ? 'Put back' : 'Leave out', 'button plain')
-  b.setAttribute('aria-label', b.textContent + ' shot ' + n)
+  const b = el('button', job.left_out.includes(n) ? 'Count it' : "Don't count", 'button plain')
+  b.setAttribute('aria-label', `${b.textContent}: shot ${n}`)
   b.onclick = () => { b.disabled = true; post('/api/leave_out', JSON.stringify({ id: job.id, shot: n })) }
   return b
 }
@@ -314,25 +442,18 @@ function show(job) {
     const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying') card.append(p); if (job.video) card.append(player(job)); return card
   }
   const r = job.result
-  if (r.groups.length == 1 && r.groups[0].speed.sd != null) {
-    const g = r.groups[0].speed
-    card.append(el('p', `${num(ft(g.mean), 1)} ft/s ± ${num(ft(g.sd), 2)} (${num(100 * g.sd / g.mean, 1)}%)`, 'big'))
-    card.append(el('p', 'Exit speed and shot-to-shot spread. Lower is more consistent.', 'soft'))
-  }
-  card.append(el('p', r.sync))
+  card.append(player(job), mainNumbers(r.groups), countedShots(job), el('p', r.sync, 'soft'))
   if (r.notes.length) { const ul = el('ul'); r.notes.forEach(n => ul.append(el('li', n))); card.append(ul) }
-  card.append(player(job))
-  card.append(spreads(r.groups, r.causes))
-  card.append(el('p', "Landing spread is an estimate of short/long misses at goal height. A side view can't see left/right misses.", 'soft'))
-  const img = el('img', null, 'shot'); img.src = `/result/${job.id}/paths.jpg?${job.version}`; img.alt = 'Tracked path of every shot'; card.append(img)
-  const d = el('details'); d.append(el('summary', 'Every shot'))
-  d.append(table(['Shot', 'Ball', 'Exit ft/s', 'Angle°', 'Flywheel', 'Target', 'Dip', 'Since last', 'Battery', 'Turret moved', ''], r.shots.map(s => [s.n, s.color,
-    num(ft(s.speed), 2), num(s.angle, 1), num(s.robot?.velocity, 0), num(s.robot?.target, 0), num(s.robot?.dip, 0),
-    unit(s.robot?.since, 1, ' s'), unit(s.robot?.battery, 2, ' V'), unit(s.robot?.turret_moved, 1, '°'), leaveOutButton(job, s.n)])))
-  if (job.left_out.length) { const p = el('p', 'Left out by you: '); job.left_out.forEach(n => p.append(`shot ${n} `, leaveOutButton(job, n), ' ')); d.append(p); d.open = true }
-  card.append(d)
-  const a = el('a', 'Download CSV'); a.href = `/result/${job.id}/shots.csv`; a.download = 'shots.csv'; card.append(a)
-  card.append(el('p', `${r.info.fps} fps, gravity check ${num(r.info.gravity, 0)} in/s² (about 425 is right). Measured in ${num(r.info.look_seconds + r.info.measure_seconds, 0)} s.`, 'soft'), measureButton(job))
+  const img = el('img', null, 'shot'); img.src = `/result/${job.id}/paths.jpg?${job.version}`; img.alt = 'Path of every shot'
+  const shots = [table(['Shot', 'Ball', 'Exit speed, ft/s', 'Exit angle', 'Flywheel, ticks/s', 'Target', 'Speed drop', 'Since last shot', 'Battery', 'Turret moved', ''], r.shots.map(s => [s.n, s.color,
+    num(ft(s.speed), 2), num(s.angle, 1) + '°', num(s.robot?.velocity, 0), num(s.robot?.target, 0), num(s.robot?.dip, 0),
+    unit(s.robot?.since, 1, ' s'), unit(s.robot?.battery, 2, ' V'), unit(s.robot?.turret_moved, 1, '°'), leaveOutButton(job, s.n)]))]
+  if (job.left_out.length) { const p = el('p', 'Not counted: '); job.left_out.forEach(n => p.append(`shot ${n} `, leaveOutButton(job, n), ' ')); shots.push(p) }
+  const a = el('a', 'Download CSV'); a.href = `/result/${job.id}/shots.csv`; a.download = 'shots.csv'
+  const details = r.groups.filter(g => g.velocity).map(g => el('p', `${settingName(g)}: the flywheel was at ${num(g.velocity.mean, 0)} ticks/s just before each shot on average` + (g.velocity.sd == null ? '.' : `, standard deviation ${num(g.velocity.sd, 0)}.`)))
+  details.push(el('p', `${r.info.fps} fps video. In it the balls fell at ${num(r.info.gravity, 0)} in/s², and about 425 is right. If yours is far off, check the ball size and that the phone was level.`),
+    el('p', `Measuring took ${num(r.info.look_seconds + r.info.measure_seconds, 0)} s.`), measureButton(job))
+  card.append(section('Plots', shotPlots(r.groups)), section('Path of every shot', img), section('Table of every shot', ...shots, a), section('Details', ...details))
   return card
 }
 
@@ -374,6 +495,8 @@ $('camera').onclick = () => post('/api/camera')
 $('turn').onclick = () => { turn = (turn + 1) % 4; localStorage.turn = turn }
 if (['localhost', '127.0.0.1'].includes(location.hostname)) { $('phone').hidden = false; watchPhone() }
 
+const openSections = node => [...node.querySelectorAll('details')].flatMap((d, i) => d.open ? [i] : [])
+
 async function refresh() {
   const r = await fetch('/api/state').catch(() => null); if (!r) return
   const s = await r.json()
@@ -388,7 +511,9 @@ async function refresh() {
     lastAll = together; $('all').hidden = !s.all
     if (s.all) {
       const a = el('a', 'Download CSV'); a.href = '/all.csv'; a.download = 'all-shots.csv'
-      $('all').replaceChildren(el('h2', `All ${s.all.videos} videos together`), spreads(s.all.groups, s.all.causes), a)
+      const open = openSections($('all'))
+      $('all').replaceChildren(el('h2', `All ${s.all.videos} videos together`), mainNumbers(s.all.groups), section('Plots', comparePlots(s.all.groups)), a)
+      open.forEach(i => $('all').querySelectorAll('details')[i].open = true)
     }
   }
   const now = JSON.stringify(s.jobs)
@@ -401,9 +526,9 @@ async function refresh() {
   s.jobs.forEach((job, i) => {
     const text = JSON.stringify(job), old = cards[job.id]
     if (old?.text != text) {
-      const playing = players[job.id] && !players[job.id].video.paused, open = old?.node.querySelector('details')?.open
+      const playing = players[job.id] && !players[job.id].video.paused, open = old ? openSections(old.node) : []
       const node = show(job)
-      if (open && node.querySelector('details')) node.querySelector('details').open = true
+      open.forEach(i => { const d = node.querySelectorAll('details')[i]; if (d) d.open = true })
       if (old) old.node.replaceWith(node)
       cards[job.id] = { text, node }
       if (playing) players[job.id].video.play().catch(() => {})

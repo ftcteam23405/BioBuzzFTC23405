@@ -12,7 +12,6 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -20,7 +19,6 @@ import numpy as np
 G = 386.1  # in/s^2
 # holey balls have a lot of drag, which pulls down on the way up and makes gravity look a bit bigger
 EXPECTED_G = G * 1.1
-DRAG = 0.0013  # 1/in, slowdown = DRAG * speed^2. estimate for a 2.8 in holey ball
 REAL_FPS = [30, 60, 120, 240, 480, 960]
 FIT_SECONDS = 0.2  # only fit the start of the flight, drag bends the path after that (0.4% error at 0.2 s)
 MAX_SIDE = 1280
@@ -50,7 +48,6 @@ class ShotError(Exception):
 class Settings:
     yellow_in: float = 2.8      # ball diameters, inches
     blue_in: float = 3.0
-    goal_height_in: float = 35  # goal opening above the shooter's exit
     real_fps: float = 0         # 0 = work it out from gravity
 
 
@@ -539,19 +536,6 @@ def ball_width(track, s, e):
     return float(np.percentile(widths, 75))
 
 
-def landing(speed, angle_deg, height):
-    """How far out the ball comes back down through this height, inches. None if it never gets that high."""
-    vx, vy = speed * math.cos(math.radians(angle_deg)), speed * math.sin(math.radians(angle_deg))
-    x, y, dt = 0.0, 0.0, 0.001
-    while vy > 0 or y > height:
-        v = math.hypot(vx, vy)
-        vx, vy = vx - DRAG * v * vx * dt, vy - (G + DRAG * v * vy) * dt
-        if vy <= 0 and y < height:
-            return None
-        x, y = x + vx * dt, y + vy * dt
-    return x
-
-
 def join_split(flights, times):
     """Joins the parts of a flight that the tracker lost for a moment, like where the background changes behind it."""
     joined = []
@@ -642,7 +626,6 @@ def measure(tracks, times, cfg):
         shots.append(dict(
             n=len(shots) + 1, color=t.color, video_t=float(real[t.frames[s]]), speed=speed, angle=angle,
             noise=noise, angle_noise=angle_noise, width_px=width, frames=int(e - s),
-            land=landing(speed, angle, cfg.goal_height_in),
             path=[t.pts[i] for i in range(s, e)], path_frames=t.frames[s:e]))
     return shots, dict(fps=fps, file_fps=float(stamped), bounces=len(bounces), slow=slow, small=small,
                        gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
@@ -797,25 +780,9 @@ def sync(shots, log, clock_offset=None):
 
 # ---------------------------------------------------------------- result
 
-@lru_cache
-def chance(kind, df, p):
-    """Where a share p of random draws falls below, for the usual small-sample statistics."""
-    rng = np.random.default_rng(0)
-    return float(np.quantile(rng.chisquare(df, 400_000) if kind == "chi2" else rng.standard_t(df, 400_000), p))
-
-
-def spread(values):
-    """Average and shot-to-shot spread (standard deviation), each with the range it's 95% sure to be in.
-
-    A few shots say little about the spread: with 5, the real one can be anywhere from 0.6 to 2.9 times what's measured.
-    """
-    n, mean = len(values), float(np.mean(values))
-    if n < 2:
-        return dict(mean=mean, mean_error=None, sd=None, sd_low=None, sd_high=None)
-    sd = float(np.std(values, ddof=1))
-    return dict(mean=mean, mean_error=chance("t", n - 1, 0.975) * sd / math.sqrt(n), sd=sd,
-                sd_low=sd * math.sqrt((n - 1) / chance("chi2", n - 1, 0.975)),
-                sd_high=sd * math.sqrt((n - 1) / chance("chi2", n - 1, 0.025)))
+def average(values):
+    """Mean and standard deviation, which needs at least 2 values."""
+    return dict(mean=float(np.mean(values)), sd=float(np.std(values, ddof=1)) if len(values) > 1 else None)
 
 
 def setting(shot):
@@ -832,58 +799,16 @@ def by_setting(shots):
 
 
 def summarize(shots):
-    """One row per flywheel target + hood position (or one row for everything if there's no robot data)."""
-    out = []
-    for key, g in by_setting(shots):
-        land = [s["land"] for s in g if s["land"] is not None]
-        robot = {k: [s["robot"][k] for s in g] if key else [] for k in ("velocity", "dip", "battery")}
-        out.append(dict(
-            target=key[0] if key else None, hood=key[1] if key else None, shots=len(g),
-            speed=spread([s["speed"] for s in g]), angle=spread([s["angle"] for s in g]),
-            # what the camera adds to the spread by itself. the real spread is a bit smaller than the measured one
-            speed_noise=float(np.sqrt(np.mean([s["noise"] ** 2 for s in g]))),
-            angle_noise=float(np.sqrt(np.mean([s["angle_noise"] ** 2 for s in g]))),
-            land_sd=spread(land)["sd"] if len(land) == len(g) else None,
-            **{k: spread(v) if v else None for k, v in robot.items()}))
-    return out
+    """One entry per flywheel target + hood position (or one for everything if there's no robot data)."""
+    return [dict(target=key and key[0], hood=key and key[1], shots=len(g),
+                 speed=average([s["speed"] for s in g]), angle=average([s["angle"] for s in g]),
+                 speed_noise=float(np.sqrt(np.mean([s["noise"] ** 2 for s in g]))),
+                 velocity=average([s["robot"]["velocity"] for s in g]) if key else None,
+                 each=[dict(n=s["n"], video=s.get("video"), speed=s["speed"], angle=s["angle"]) for s in g])
+            for key, g in by_setting(shots)]
 
 
-CAUSES = {
-    "velocity": "Flywheel speed before the shot",
-    "dip": "How far the flywheel dipped",
-    "battery": "Battery voltage",
-    "since": "Time since the last shot",
-    "turret_moved": "Turret movement",
-}
-
-
-def explain(shots):
-    """How much of the spread goes along with each thing the robot measured, comparing only within a setting.
-
-    "clear" allows for trying several things at once, because one of them would often fit by luck.
-    """
-    shots, out = [s for s in shots if s.get("robot")], []
-    for key, name in CAUSES.items():
-        groups = [[s for s in g if s["robot"][key] is not None] for _, g in by_setting(shots)]
-        groups = [g for g in groups if len(g) >= 2]
-        n = sum(map(len, groups))
-        df = n - len(groups) - 1
-        if df < 3:
-            continue
-        row = dict(name=name, shots=n)
-        x = np.concatenate([(v := np.array([s["robot"][key] for s in g])) - v.mean() for g in groups])
-        if np.abs(x).max() < 1e-6:
-            continue  # it never changed
-        for what in ("speed", "angle"):
-            y = np.concatenate([(v := np.array([s[what] for s in g])) - v.mean() for g in groups])
-            r = float(x @ y / math.sqrt(max((x @ x) * (y @ y), 1e-30)))
-            t = abs(r) * math.sqrt(df / max(1 - r * r, 1e-9))
-            row[what] = dict(share=r * r, rises=r > 0, clear=t > chance("t", df, 1 - 0.025 / len(CAUSES)))
-        out.append(row)
-    return out
-
-
-def notes(shots, groups, info, cfg):
+def notes(shots, groups, info):
     out = []
     off = info["gravity"] / EXPECTED_G
     if not 0.87 < off < 1.15:
@@ -901,21 +826,15 @@ def notes(shots, groups, info, cfg):
         out.append(f"Left out {info['small']} ball{'s' * (info['small'] > 1)} that looked much smaller than the rest, "
                    "like a reflection or one far behind.")
     if info["slow"]:
-        out.append(f"Left out {info['slow']} slow movement{'s' * (info['slow'] > 1)}, less than half as fast as the "
-                   "fastest shot. That's usually a ball carried by hand.")
+        out.append(f"Left out {info['slow']} ball{'s' * (info['slow'] > 1)} that moved less than half as fast as the "
+                   "fastest shot. That's usually one carried by hand.")
     if info["fps"] < 120:
         out.append(f"This looks like {info['fps']:.0f} fps video. Use 240 fps slow-mo for better numbers.")
     if any(g["shots"] < 5 for g in groups):
-        out.append("Some settings have fewer than 5 shots, so their spread is a very rough guess.")
+        out.append("With fewer than 5 shots, the standard deviation is only a rough guess.")
     if any(g["speed"]["sd"] is not None and g["speed_noise"] > 0.7 * g["speed"]["sd"] for g in groups):
-        out.append("The measurement noise is about as big as the spread for some settings. "
-                   "The shooter may be better than it looks here.")
-    flywheel = next((c for c in explain(shots) if c["name"] == CAUSES["velocity"]), None)
-    if flywheel and flywheel["speed"]["clear"] and flywheel["speed"]["rises"]:
-        out.append(f"Uneven flywheel speed goes with about {100 * flywheel['speed']['share']:.0f}% of the exit speed "
-                   "spread. Wait longer between shots or raise kP.")
-    if any(s["land"] is None for s in shots):
-        out.append(f"Some shots wouldn't reach {cfg.goal_height_in:.0f} in up, so they have no landing estimate.")
+        out.append("The camera's own error is about as big as the standard deviation, so the shooter may be more "
+                   "consistent than this shows.")
     return out
 
 
@@ -992,18 +911,17 @@ def match_log(shots, info, log_text, now=None):
     return shots, message
 
 
-def summary(shots, info, message, cfg):
+def summary(shots, info, message):
     """What the page shows."""
     groups = summarize(shots)
-    return dict(shots=shots, groups=groups, causes=explain(shots), info=info, sync=message,
-                notes=notes(shots, groups, info, cfg))
+    return dict(shots=shots, groups=groups, info=info, sync=message, notes=notes(shots, groups, info))
 
 
 def analyze(video, log_text=None, cfg=None, now=None):
     cfg = cfg or Settings()
     measured = measure_video(video, cfg)
     shots, message = match_log(measured["shots"], measured["info"], log_text, now)
-    return summary(shots, measured["info"], message, cfg) | dict(image=measured["image"], overlay=measured["overlay"])
+    return summary(shots, measured["info"], message) | dict(image=measured["image"], overlay=measured["overlay"])
 
 
 ROBOT_COLUMNS = {"target": "target", "velocity": "flywheel", "dip": "flywheel_dip", "since": "s_since_last_shot",

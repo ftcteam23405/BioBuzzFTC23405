@@ -43,19 +43,19 @@ A USB cable works too, with USB debugging turned on. It's faster. If it isn't fo
 Android Studio's SDK Manager.
 
 ## Reading it
-- **Spread** is how much shots at the same setting differ (one standard deviation). Lower is better.
-- **Real spread is likely** is the range the true spread is 95% sure to be in. With 5 shots that's wide: 0.6 to 2.9
-  times what was measured. 10 shots narrow it to 0.7 to 1.8 times.
-- **Camera error** is how much of the spread comes from tracking the ball in the video, not from the shooter.
-- **What the spread goes with** compares shots with the flywheel speed, dip, battery, time since the last shot and
-  turret movement. "Could be luck" means there aren't enough shots to say. It shows what goes together, not the cause.
+- Each video shows the mean and **standard deviation** of the exit speed and exit angle. A lower standard deviation
+  means a more consistent shooter. With fewer than 5 shots it's only a rough guess.
+- Shots with a different flywheel target or hood position are never averaged together.
+- **Plots** shows every shot in order (to see if later shots drift), a bell curve with the same mean and standard
+  deviation, and a box plot. The numbers on the dots are shot numbers.
 - With 2 or more matched videos, a card at the top puts all their shots together. Keep the phone in the same place.
-- **Leave out** under Every shot takes a false shot out of the numbers. Put back undoes it.
+- Under the main numbers there's a button for every shot. Click a false one to stop counting it, and click it again to
+  count it. The numbers and plots update by themselves.
 - Every run is copied off the robot while Shot Lab is open, so you can do several runs before measuring.
 - Videos stay on the page after a restart, each with the robot log it was matched to. **Measure again** redoes one.
-- **Landing spread** estimates how much shots spread short/long at goal height, with a rough guess for drag.
 - A side view can't see left/right misses.
-- **Gravity check** should be near 425 in/s² (386 plus drag). If it's far off, check the ball size and phone angle.
+- **Details** says how fast the balls fell in the video. It should be near 425 in/s² (386 plus air drag). If it's far
+  off, check the ball size and that the phone was level.
 
 Set the exact ball diameters under Settings. A wrong size shifts every speed by the same percent.
 
