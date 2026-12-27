@@ -17,6 +17,9 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
+import org.firstinspires.ftc.teamcode.commandbase.util.ComplementaryPoseFilter;
+import org.firstinspires.ftc.teamcode.commandbase.util.PoseTracker;
+import org.firstinspires.ftc.teamcode.commandbase.util.RobotLogger;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 import java.util.ArrayList;
@@ -35,6 +38,8 @@ public class Robot {
     public final Light light;
     public final FlowerIntake flowerMech;
     public final Transfer transfer;
+    public final RobotLogger log;
+    public final PoseTracker poses; // odometry vs limelight vs filter, only logged (and shown live) for now
     public Alliance alliance;
 
     private final List<LynxModule> hubs;
@@ -45,7 +50,8 @@ public class Robot {
 
     // ms each part of the last periodic() took, for finding what's slow. a hub's bulk read is counted in
     // whichever part reads from that hub first (sensors / shooter / turret), the pinpoint read is in drive
-    private double driveMs, sensorsMs, limelightMs, shooterMs, turretMs, periodicMs;
+    private double driveMs, sensorsMs, limelightMs, shooterMs, turretMs, logMs, periodicMs;
+    private double loopMs; // start of the last periodic() to the start of this one
     private double worstLoopMs = 0, worstLoopWindowMs = 0; // longest loop in the last averaging window
     private long lastPeriodicNanos = 0;
 
@@ -73,6 +79,9 @@ public class Robot {
             hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
         }
 
+        log = new RobotLogger(alliance);
+        poses = new PoseTracker(alliance, new ComplementaryPoseFilter()); // swap the filter here
+
         loopTimer.reset();
 
         periodic();
@@ -87,8 +96,10 @@ public class Robot {
             hub.clearBulkCache();
         }
 
-        if (lastPeriodicNanos != 0)
-            worstLoopWindowMs = Math.max(worstLoopWindowMs, (start - lastPeriodicNanos) / 1e6);
+        if (lastPeriodicNanos != 0) {
+            loopMs = (start - lastPeriodicNanos) / 1e6;
+            worstLoopWindowMs = Math.max(worstLoopWindowMs, loopMs);
+        }
         lastPeriodicNanos = start;
 
         loops++;
@@ -136,7 +147,7 @@ public class Robot {
         t = t2;
 
         // one goal, picked once per loop so the shooter and turret always agree. only that goal's tags go to
-        // the filters. the limelight picks it when one of our cells is in view (only one can be at a time), so
+        // the filters. the limelight picks it when one of our cells is in view (the raised one if both are), so
         // a wrong pedro pose can't make the filters ignore the tags. pedro's pick is only the fallback with no
         // tag in view. ODOMETRY (pedro-only testing) always uses pedro's pick
         Pose pose = follower.pose();
@@ -158,14 +169,87 @@ public class Robot {
         turret.periodic();
         t2 = System.nanoTime();
         turretMs = (t2 - t) / 1e6;
+        t = t2;
+
+        poses.update(System.nanoTime(), pose, turret.getAngle(),
+                limelight.hasNewTagFrame() ? limelight.tagReadings() : null, limelight.hasTarget(),
+                limelight.getFrameCaptureNanos());
+        logEverything(pose);
+        t2 = System.nanoTime();
+        logMs = (t2 - t) / 1e6;
         periodicMs = (t2 - start) / 1e6;
     }
 
-    // "drive 4.1 | sens 2.0 | ll 0.1 | shoot 1.2 | turret 2.3 | total 9.7" in ms, from the last periodic()
+    // everything here is already cached for this loop, so it's cheap. the exceptions are the battery (a hub read
+    // every 0.1 s, the shooter does the same one while it's spinning) and the shooter velocity, which can cost
+    // a bulk read while the shooter is off. don't add motor currents here, each one is its own hub command
+    private void logEverything(Pose pose) {
+        poses.log(log);
+
+        log.pose("Drive/Pose", pose);
+        log.number("Drive/X", pose.x());
+        log.number("Drive/Y", pose.y());
+        log.number("Drive/HeadingDeg", Math.toDegrees(pose.heading()));
+        log.text("Drive/Mode", String.valueOf(follower.mode()));
+        log.number("Drive/PathCompletion", follower.completion());
+        log.number("Drive/PathRemaining", follower.remainingDistance());
+
+        log.bool("Shooter/Tracking", shooter.isTracking());
+        log.number("Shooter/Target", shooter.getTargetVelocity());
+        log.number("Shooter/Velocity", shooter.getVelocity());
+        log.number("Shooter/Power", shooter.getPower());
+        log.bool("Shooter/AtTarget", shooter.atTarget());
+        log.number("Shooter/GoalDistance", shooter.getGoalDistance());
+        log.number("Shooter/HoodPos", shooter.getHoodPos());
+        log.number("Shooter/kP", Shooter.kP);
+        log.number("Shooter/kS", Shooter.kS);
+        log.number("Shooter/kV", Shooter.kV);
+
+        // the robot's position with the turret's heading, so the field view shows where the shooter points
+        log.pose("Turret/Pose", pose.withHeading(pose.heading() + Math.toRadians(turret.getAngle())));
+        log.pose("Turret/Goal", goal);
+        log.bool("Turret/Tracking", turret.isTracking());
+        log.bool("Turret/Killed", turretKilled);
+        log.number("Turret/AngleDeg", turret.getAngle());
+        log.number("Turret/TargetDeg", turret.getTargetDegrees());
+        log.number("Turret/ErrorTicks", turret.getError());
+        log.number("Turret/VelocityTicks", turret.getVelocity());
+        log.number("Turret/Power", turret.getPower());
+        log.bool("Turret/AtTarget", turret.atTarget());
+        log.bool("Turret/Clamped", turret.isClamped());
+        log.number("Turret/Wraps", turret.getWraps());
+        log.number("Turret/OdometryDeg", turret.getOdometryAngle());
+        log.number("Turret/LimelightDeg", turret.getLimelightAngle());
+        log.number("Turret/FusedDeg", turret.getFusedAngle());
+        log.number("Turret/FilterRejects", turret.getFilterRejects());
+
+        log.text("Limelight/Tags", limelight.visibleTagIds().toString());
+        log.number("Limelight/Frames", limelight.getTagFrames());
+        log.number("Limelight/LatencyMs", limelight.getFrameLatencyMs());
+        log.number("Limelight/GoalDistance", limelight.distanceToGoal());
+        log.number("Limelight/GoalAngleDeg", limelight.angle());
+
+        log.number("Intake/Power", intake.getPower());
+        log.number("Transfer/Power", transfer.getPower());
+        log.bool("Transfer/Full", transfer.isFull());
+        log.bool("Latch/Open", latch.isOpen());
+        log.number("FlowerIntake/Pos", flowerMech.getPos());
+
+        log.number("Robot/BatteryVolts", shooter.getBatteryVoltage());
+        log.number("Loop/TotalMs", loopMs);
+        log.number("Loop/DriveMs", driveMs);
+        log.number("Loop/SensorsMs", sensorsMs);
+        log.number("Loop/LimelightMs", limelightMs);
+        log.number("Loop/ShooterMs", shooterMs);
+        log.number("Loop/TurretMs", turretMs);
+        log.number("Loop/LogMs", logMs); // last loop's, this one isn't done yet
+    }
+
+    // "drive 4.1 | sens 2.0 | ll 0.1 | shoot 1.2 | turret 2.3 | log 0.1 | total 9.8" in ms, from the last periodic()
     public String getLoopBreakdown() {
         return String.format(java.util.Locale.US,
-                "drive %.1f | sens %.1f | ll %.1f | shoot %.1f | turret %.1f | total %.1f",
-                driveMs, sensorsMs, limelightMs, shooterMs, turretMs, periodicMs);
+                "drive %.1f | sens %.1f | ll %.1f | shoot %.1f | turret %.1f | log %.1f | total %.1f",
+                driveMs, sensorsMs, limelightMs, shooterMs, turretMs, logMs, periodicMs);
     }
 
     // ms the robot's own periodic() took last loop. loop time - this = time spent in the opmode + telemetry
@@ -190,6 +274,7 @@ public class Robot {
     public void resetHeading() {
         follower.setPose(follower.pose().withHeading(0));
         turret.resetFilter();
+        poses.reset();
     }
 
     // call after moving the robot's position with follower.setPose(), or the filters read the jump as motion
@@ -197,6 +282,7 @@ public class Robot {
         follower.setPose(pose);
         goal = null; // pick the closest goal fresh from the new pose
         turret.resetFilter();
+        poses.reset();
     }
 
     public void relocalizeCorner() {
@@ -229,14 +315,35 @@ public class Robot {
         return goal != null ? goal : Shooter.closestGoal(follower.pose());
     }
 
-    // whichever of our 2 cells has a tag in view, null if none of our tags are. both cells can't be in
-    // frame at once, so there's nothing to choose between
+    // whichever of our 2 cells has a tag in view, null if none of our tags are. from the raised cell's side the
+    // lowered cell's tags can be in view too, and then it's the raised one
     private Pose visibleGoal() {
+        return visibleGoal(limelight.tagReadings(), alliance);
+    }
+
+    // same thing without a Robot, for tuners that build their own subsystems
+    public static Pose visibleGoal(List<Limelight.TagReading> tags, Alliance alliance) {
         Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY);
-        if (anyVisible(cellTags(audience))) return audience;
         Pose far = new Pose(Shooter.goalX, Shooter.farGoalY);
-        if (anyVisible(cellTags(far))) return far;
-        return null;
+        double audienceError = raisedCellError(tags, cellTags(audience, alliance));
+        double farError = raisedCellError(tags, cellTags(far, alliance));
+
+        if (Double.isNaN(audienceError)) return Double.isNaN(farError) ? null : far;
+        return farError < audienceError ? far : audience; // false if farError is NaN
+    }
+
+    // in, how far a cell's tags are on average from where they'd be if it was up. NaN if none are in view
+    private static double raisedCellError(List<Limelight.TagReading> tags, int[] cell) {
+        double sum = 0;
+        int n = 0;
+        for (Limelight.TagReading tag : tags) {
+            for (int id : cell) {
+                if (tag.id != id) continue;
+                sum += Limelight.sight(tag).tagPositionError;
+                n++;
+            }
+        }
+        return n > 0 ? sum / n : Double.NaN;
     }
 
     private boolean anyVisible(int[] cell) {

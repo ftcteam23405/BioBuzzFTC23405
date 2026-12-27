@@ -24,9 +24,17 @@ public class FlowerIntake {
        // leftFlowerServo = hardwareMap.get(Servo.class, "leftFlower");
     }
 
+    private double lastPos = Double.NaN;
+
     public void setPos(double pos) {
+        lastPos = pos;
         rightFlowerServo.setPosition(pos);
         // leftFlowerServo.setPosition(pos);
+    }
+
+    // last position sent, NaN if it hasn't been set yet
+    public double getPos() {
+        return lastPos;
     }
 
     public void toUp() {

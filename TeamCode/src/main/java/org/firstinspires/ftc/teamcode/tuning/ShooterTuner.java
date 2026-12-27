@@ -187,22 +187,11 @@ public class ShooterTuner extends OpMode {
         telemetry.update();
     }
 
-    // the cell the limelight sees if there is one (it can't see both), otherwise the closest by pinpoint
+    // the cell the limelight sees if there is one, otherwise the closest by pinpoint
     // same as Robot, so the table is built against the same goal the robot will aim at
     private Pose pickGoal(Pose pose) {
-        Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY);
-        if (anyVisible(Robot.cellTags(audience, alliance))) return audience;
-        Pose far = new Pose(Shooter.goalX, Shooter.farGoalY);
-        if (anyVisible(Robot.cellTags(far, alliance))) return far;
-        return Shooter.closestGoal(pose, goal);
-    }
-
-    private boolean anyVisible(int[] cell) {
-        List<Integer> visible = limelight.visibleTagIds();
-        for (int id : cell) {
-            if (visible.contains(id)) return true;
-        }
-        return false;
+        Pose seen = Robot.visibleGoal(limelight.tagReadings(), alliance);
+        return seen != null ? seen : Shooter.closestGoal(pose, goal);
     }
 
     private void resetPose() {
