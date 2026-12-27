@@ -24,7 +24,7 @@ REAL_FPS = [30, 60, 120, 240, 480, 960]
 FIT_SECONDS = 0.2  # only fit the start of the flight, drag bends the path after that (0.4% error at 0.2 s)
 MAX_SIDE = 1280
 TURRET_DEG_PER_TICK = 360 / (145.1 * 97 / 53)  # same as Turret.java
-SAME_SIZE, SAME_SPOT = 0.01, 0.02  # how far off the background can be when the phone was in the same spot
+SAME_SIZE, SAME_SPOT = 0.02, 0.02  # how far off the background can be when the phone was in the same spot
 NOMINAL_VOLTS = 12  # same as Shooter.java
 BEFORE = 0.2, 0.04  # s before a shot, where its flywheel speed is read. the ball isn't slowing it yet
 BALL_SEEN = 2  # times the noise, how clearly a shot shows up in the robot log
@@ -699,10 +699,17 @@ def measure(tracks, times, cfg):
             color=t.color, video_t=float(real[t.frames[s]] + (early if late else 0)), speed=speed, angle=angle,
             noise=noise, angle_noise=angle_noise, width_px=width, frames=int(e - s), late=late,
             path=[t.pts[i] for i in range(s, e)], path_frames=t.frames[s:e]))
+    # the robot shoots from one place, so a ball that starts far from all the others is something else
+    starts = np.array([s["path"][0] for s in shots])
+    away = np.hypot(*(starts - np.median(starts, axis=0)).T) / [s["width_px"] for s in shots]
+    elsewhere = 0
+    if len(shots) >= 5 and np.mean(away < 1.5) >= 0.7:
+        kept = [s for s, a in zip(shots, away) if a < 5 or s["late"]]
+        elsewhere, shots = len(shots) - len(kept), kept
     shots.sort(key=lambda s: s["video_t"])
     shots = [dict(n=i + 1, **s) for i, s in enumerate(shots)]
     return shots, dict(fps=fps, file_fps=float(stamped), bounces=len(bounces), slow=slow, small=small,
-                       gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
+                       elsewhere=elsewhere, gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
 
 
 # ---------------------------------------------------------------- robot log
@@ -937,6 +944,9 @@ def notes(shots, groups, info):
     if info["small"]:
         out.append(f"Left out {info['small']} ball{'s' * (info['small'] > 1)} that looked much smaller than the rest, "
                    "like a reflection or one far behind.")
+    if info.get("elsewhere"):  # videos measured before this was added don't have it
+        out.append(f"Left out {info['elsewhere']} ball{'s' * (info['elsewhere'] > 1)} that started far from where the "
+                   "other shots start.")
     if info["slow"]:
         out.append(f"Left out {info['slow']} ball{'s' * (info['slow'] > 1)} that moved less than half as fast as the "
                    "fastest shot. That's usually one carried by hand.")

@@ -478,7 +478,7 @@ class SameSpotTest(PageTest):
         return [round(j["result"]["groups"][0]["speed"]["mean"], 1) for j in jobs]
 
     def test_same_spot_shares_a_width_and_a_moved_phone_does_not(self):
-        jobs = [self.filmed(30, self.background()), self.filmed(31.2, self.background(light=0.8)),
+        jobs = [self.filmed(30, self.background()), self.filmed(31.2, self.background(zoom=1.012, light=0.8)),
                 self.filmed(28.6, self.background(shift=2)), self.filmed(33, self.background(zoom=1.1))]
         self.assertEqual(self.speeds(*jobs), [200, 200, 200, 181.8])
         self.assertAlmostEqual(jobs[1]["result"]["info"]["gravity"], 400, delta=0.1)
@@ -686,6 +686,14 @@ class BounceTest(unittest.TestCase):
         up = self.ball(0, 0, 40, 40, 190, 25)
         back = self.join(self.ball(213, 36, 40, 40, -100, 48), self.ball(261, 44, 12, 10, 85, 120))
         self.assertEqual(self.count(up, back), (1, 1))
+
+    def test_ball_that_starts_far_from_the_shots_is_left_out(self):
+        tracks = [self.ball(200 * i, 0, 20, 68, 186, 150) for i in range(5)] + [self.ball(1100, 40, 20, 90, 150, 120)]
+        shots, info = measure(tracks, np.arange(1600) / 30, Settings(yellow_in=2.8))
+        self.assertEqual((len(shots), info["elsewhere"]), (5, 1))
+        # with only a few shots there's no telling which one is wrong
+        shots, info = measure(tracks[3:], np.arange(1600) / 30, Settings(yellow_in=2.8))
+        self.assertEqual((len(shots), info["elsewhere"]), (3, 0))
 
     def test_shot_and_bounces_followed_as_one_ball(self):
         whole = self.join(self.ball(0, 0, 20, 68, 186, 250), self.ball(250, 71, 2, 25, 120, 148),
