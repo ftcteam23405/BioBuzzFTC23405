@@ -27,6 +27,9 @@ connect to it after every practice.
 - The window shows the newest 20. Type a number and a note, like `1 new turret P`, and the note is
   added to that list.
 
+- **Shot Lab video** has the name of the video that was filmed during that run, if there is one. Shot Lab
+  (`tools/shotlab`) fills it in. The video itself stays on the computer.
+
 `lt a1b2c3d +edits` under Code means commit `a1b2c3d` on branch `lt`, plus changes that weren't committed yet.
 
 ## Opening several at once

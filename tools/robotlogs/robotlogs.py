@@ -18,7 +18,7 @@ from pathlib import Path
 
 REPO = Path(os.environ.get("ROBOTLOGS_DIR", Path.home() / "RobotLogs"))
 LOGS = REPO / "logs"  # one flat folder, so logs from different days can be picked together in AdvantageScope
-INFO = REPO / "info"  # one small .json per log: what it was, plus your note
+INFO = REPO / "info"  # one small .json per log: what it was, your note, and its videos (tools/shotlab adds those)
 PULLED = REPO / ".git" / "robotlogs-pulled.json"  # name -> size, so a log you delete doesn't come back
 
 HUB = os.environ.get("ROBOTLOGS_HUB", "192.168.43.1:5555")
@@ -115,8 +115,9 @@ def pull(adb):
     if device is None:
         return 0
     listing = run(adb, "-s", device, "shell",
-                  f"cd {HUB_FOLDER} && date +%s && stat -c '%s %Y %n' *.wpilog 2>/dev/null || true").split("\n")
-    robot_now = int(listing[0])
+                  f"cd {HUB_FOLDER} && date '+%s %z' && stat -c '%s %Y %n' *.wpilog 2>/dev/null || true").split("\n")
+    robot_now, zone = listing[0].split()
+    robot_now = int(robot_now)
     logs = []
     for line in listing[1:]:
         size, changed, name = line.strip().split(" ", 2)
@@ -140,7 +141,7 @@ def pull(adb):
             if part.stat().st_size != size:
                 continue  # it changed while copying, next time
             part.replace(LOGS / name)
-            describe(name)
+            describe(name, zone)
         except (RuntimeError, OSError) as e:
             if find_robot(adb) != device:
                 return count  # disconnected, so it isn't this log's fault
@@ -153,6 +154,7 @@ def pull(adb):
         pulled[name] = size
         write_json(PULLED, pulled)
         count += 1
+    fill_started(zone)
     return count
 
 
@@ -187,13 +189,23 @@ def read_log(path):
             entries[struct.unpack_from("<I", value, 1)[0]] = (value[9:9 + n].decode(), value[13 + n:13 + n + t].decode())
 
 
-def describe(name):
-    """Writes info/<log>.json. Keeps the note if there already is one."""
+def downloaded(name):
+    """False if the log isn't on this computer, or is only the few lines of text git keeps until LFS gets it."""
+    try:
+        with open(LOGS / name, "rb") as log:
+            return log.read(6) == b"WPILOG"
+    except OSError:
+        return False
+
+
+def describe(name, zone):
+    """Writes info/<log>.json. Keeps the note and the Shot Lab videos if there already are any.
+    zone = the robot's time zone, like "-0600". Logs are named in it, and it can differ from this computer's."""
     path = INFO / (name[:-len(".wpilog")] + ".json")
-    if path.exists() and (LOGS / name).stat().st_size < 1000:
-        return  # not downloaded from GitHub yet
+    if path.exists() and not downloaded(name):
+        return
     texts, battery, match = {}, [], None
-    enabled_at, last, ran = None, 0, 0
+    started, enabled_at, last, ran = None, None, 0, 0
     try:
         for seconds, key, kind, value in read_log(LOGS / name):
             last = seconds
@@ -208,6 +220,8 @@ def describe(name):
             elif key == "DS:enabled":
                 if value[0]:
                     enabled_at = seconds
+                    if started is None:
+                        started = seconds
                 elif enabled_at is not None:
                     ran += seconds - enabled_at
                     enabled_at = None
@@ -215,16 +229,37 @@ def describe(name):
         pass  # damaged log. list it with whatever was readable
     if enabled_at is not None:
         ran += last - enabled_at
+    # newer logs say their own time zone
+    offset = re.search(r"[+-]\d{4}$", texts.get("Started", "")) or re.fullmatch(r"[+-]\d{4}", zone)
+    if started is not None:
+        created = when(name)
+        if created and offset:
+            created = datetime.strptime(f"{created:%Y%m%d%H%M%S}{offset[0]}", "%Y%m%d%H%M%S%z")
+            started = round((created.timestamp() + started) * 1000)
+        else:
+            started = None
+    before = read_json(path, {})
     write_json(path, {
         "opmode": texts.get("OpMode", ""),
         "alliance": texts.get("Alliance", ""),
         "match": match,
+        # when Start was pressed, in unix ms. Shot Lab finds a video's log with it. up to 1 s early, because the
+        # name of the log has no fractions of a second
+        "started": started,
         "ran_seconds": round(ran),
         "battery_start": round(battery[0], 1) if battery else None,
         "battery_lowest": round(min(battery), 1) if battery else None,
         "code": texts.get("Code", ""),
-        "note": read_json(path, {}).get("note", ""),
+        "note": before.get("note", ""),
+        "shot_lab": before.get("shot_lab", []),
     })
+
+
+def fill_started(zone):
+    """Logs described before "started" existed don't have it. Adds it to the ones that are on this computer."""
+    for name, info in all_logs():
+        if "started" not in info and downloaded(name + ".wpilog"):
+            describe(name + ".wpilog", zone)
 
 
 def all_logs():
@@ -256,12 +291,12 @@ def write_index(skip=()):
         this_day = f"{t:%A, %B} {t.day}, {t.year}" if t else "Unknown date"
         if this_day != day:
             day = this_day
-            lines += ["", f"## {day}", "", "| Time | Op mode | Alliance | Match | Ran | Battery (start, lowest) | Code | Note |",
-                      "|---|---|---|---|---|---|---|---|"]
+            lines += ["", f"## {day}", "", "| Time | Op mode | Alliance | Match | Ran | Battery (start, lowest) | Code | "
+                      "Shot Lab video | Note |", "|---|---|---|---|---|---|---|---|---|"]
         volts = f"{info['battery_start']} V, {info['battery_lowest']} V" if info.get("battery_start") else ""
         cells = [f"[{t:%H:%M:%S}](logs/{name}.wpilog)" if t else f"[{name}](logs/{name}.wpilog)",
                  info.get("opmode"), info.get("alliance"), info.get("match"), ran_for(info), volts,
-                 info.get("code"), info.get("note")]
+                 info.get("code"), ", ".join(info.get("shot_lab") or []), info.get("note")]
         lines.append("| " + " | ".join(str(c or "").replace("|", "\\|") for c in cells) + " |")
     (REPO / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -287,13 +322,26 @@ def github_reachable():
     return host is None or reachable(host[1], 443)
 
 
-def keep_notes():
-    """A computer that copied the same log writes a blank note for it. Don't let that replace one typed elsewhere."""
+def keep_typed(base):
+    """The merge can drop a note or a Shot Lab video that another computer added to the same log. Puts it back.
+    base = the last commit both computers had, which tells what was added from what was removed."""
+    def at(commit, name):
+        try:
+            return json.loads(git("show", f"{commit}:{name}"))
+        except RuntimeError:
+            return {}  # the log wasn't there yet
+
     for name in git("diff", "--name-only", "--diff-filter=M", "@{u}", "--", "info").splitlines():
-        ours = read_json(REPO / name, {})
-        note = json.loads(git("show", f"@{{u}}:{name}")).get("note")
-        if note and not ours.get("note"):
-            write_json(REPO / name, {**ours, "note": note})
+        ours, theirs, old = read_json(REPO / name, {}), at("@{u}", name), at(base, name)
+        kept = dict(ours)
+        for key, empty in (("note", ""), ("shot_lab", [])):
+            mine, other, was = (info.get(key) or empty for info in (ours, theirs, old))
+            if mine == was:
+                kept[key] = other
+            elif other != was and key == "shot_lab":
+                kept[key] = mine + [video for video in other if video not in mine]
+        if kept != ours:
+            write_json(REPO / name, kept)
 
 
 def send_logs():
@@ -325,6 +373,7 @@ def upload():
     """Sends everything new to GitHub, and gets what other computers sent. Returns the logs GitHub refused, and why."""
     commit("Add robot logs")
     git("fetch", timeout=300)
+    base = git("merge-base", "HEAD", "@{u}")
     try:
         # if two computers changed the same note or the index, keep ours. the logs themselves can't conflict
         git("merge", "--no-edit", "-X", "ours", "@{u}", timeout=300)
@@ -333,7 +382,7 @@ def upload():
             raise
         # one computer deleted a log and another changed its note. git keeps the note, the loop below removes it
         commit("Merge logs from another computer")
-    keep_notes()
+    keep_typed(base)
     git("lfs", "pull", timeout=3600)
     for info in INFO.glob("*.json"):
         if not (LOGS / (info.stem + ".wpilog")).exists():
@@ -418,8 +467,10 @@ def window():
         logs = all_logs()[:20]
         for i, (name, info) in enumerate(logs, 1):
             t = when(name)
+            videos = ", ".join(info.get("shot_lab") or [])
             print(f"{i:3}  {f'{t:%a %b %d %H:%M}' if t else name:17} {info.get('opmode', '')[:24]:24} "
-                  f"{info.get('alliance', ''):5} {ran_for(info):>9}  {info.get('note', '')}")
+                  f"{info.get('alliance', ''):5} {ran_for(info):>9}  {info.get('note', '')}"
+                  + (f"  [Shot Lab video: {videos}]" if videos else ""))
         if not logs:
             print("No logs yet. Connect to the robot's WiFi or plug it in.")
         print("\nTo add a note, type a log's number and the note, like  1 new turret P   (Enter = refresh)")

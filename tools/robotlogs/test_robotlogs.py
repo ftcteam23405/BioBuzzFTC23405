@@ -1,5 +1,6 @@
 """Runs the whole path with a fake robot and a real git + LFS repository in a temp folder.  python -m unittest"""
 import hashlib
+import json
 import os
 import shutil
 import struct
@@ -7,6 +8,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 import robotlogs as rl
@@ -83,7 +85,7 @@ class RobotLogsTest(unittest.TestCase):
         if "echo yes" in args[4]:
             return "yes"
         now = 1_000_000
-        return "\r\n".join([str(now)] + [f"{len(data)} {now - age} {n}" for n, (data, age) in self.robot.items()])
+        return "\r\n".join([f"{now} -0600"] + [f"{len(data)} {now - age} {n}" for n, (data, age) in self.robot.items()])
 
     def computer(self, name):
         """Switches to another computer, setting it up the first time."""
@@ -114,7 +116,7 @@ class RobotLogsTest(unittest.TestCase):
         self.assertIn("git-lfs", self.on_github(f"logs/{name}"))
         index = self.on_github("README.md")
         self.assertIn("## Thursday, December 24, 2026", index)
-        self.assertIn(f"| [15:42:07](logs/{name}) | Teleop | RED | 12 | 2:05 | 13.1 V, 11.8 V | lt abc1234 |  |", index)
+        self.assertIn(f"| [15:42:07](logs/{name}) | Teleop | RED | 12 | 2:05 | 13.1 V, 11.8 V | lt abc1234 |  |  |", index)
 
     def test_setup_with_an_empty_repository(self):
         self.remote = self.dir / "empty.git"
@@ -164,6 +166,101 @@ class RobotLogsTest(unittest.TestCase):
         rl.upload()
         self.assertIn("new turret P", self.on_github(f"info/{name}.json"))
         self.assertIn("new turret P", self.on_github("README.md"))
+
+    def edit(self, name, **changes):
+        path = rl.INFO / (name + ".json")
+        rl.write_json(path, {**rl.read_json(path, {}), **changes})
+
+    def test_started_is_when_start_was_pressed(self):
+        self.computer("a")
+        name = "2026-12-24_15-00-00_Auto_RED"
+        never = "2026-12-24_16-00-00_Auto_RED"
+        self.robot = {name + ".wpilog": (log_bytes(), 60),
+                      never + ".wpilog": (log_bytes().replace(record(4, 5_000_000, b"\1"), b""), 60)}
+        rl.pull("adb")
+        # the robot is at -0600, and Start was pressed 5 s into the log
+        expected = datetime(2026, 12, 24, 21, 0, 5, tzinfo=timezone.utc).timestamp() * 1000
+        self.assertEqual(rl.read_json(rl.INFO / (name + ".json"), {})["started"], expected)
+        self.assertIsNone(rl.read_json(rl.INFO / (never + ".json"), {})["started"])
+
+    def test_started_uses_the_logs_own_time_zone_if_it_has_one(self):
+        self.computer("a")
+        name = "2026-12-24_15-00-00_Auto_RED"
+        zone = (record(0, 0, b"\0" + struct.pack("<II", 7, 12) + b"Info/Started" + struct.pack("<I", 6) + b"string"
+                       + struct.pack("<I", 0)) + record(7, 0, b"2026-12-24T15:00:00-0800"))
+        self.robot[name + ".wpilog"] = (log_bytes() + zone, 60)
+        rl.pull("adb")
+        expected = datetime(2026, 12, 24, 23, 0, 5, tzinfo=timezone.utc).timestamp() * 1000
+        self.assertEqual(rl.read_json(rl.INFO / (name + ".json"), {})["started"], expected)
+
+    def test_older_logs_get_started_once_and_keep_what_was_added(self):
+        self.computer("a")
+        here, elsewhere = "2026-12-24_15-00-00_Auto_RED", "2026-12-24_16-00-00_Auto_RED"
+        self.robot = {name + ".wpilog": (log_bytes(), 60) for name in (here, elsewhere)}
+        rl.pull("adb")
+        for name in (here, elsewhere):
+            path = rl.INFO / (name + ".json")
+            info = {**rl.read_json(path, {}), "note": "good run", "shot_lab": ["a.mp4"]}
+            del info["started"]
+            rl.write_json(path, info)
+        (rl.LOGS / (elsewhere + ".wpilog")).write_text("version https://git-lfs.github.com/spec/v1")
+        rl.pull("adb")
+        info = rl.read_json(rl.INFO / (here + ".json"), {})
+        self.assertIsNotNone(info["started"])
+        self.assertEqual((info["note"], info["shot_lab"]), ("good run", ["a.mp4"]))
+        self.assertNotIn("started", rl.read_json(rl.INFO / (elsewhere + ".json"), {}))
+
+    def test_shot_lab_video_uploads_and_can_be_removed(self):
+        self.computer("a")
+        name = "2026-12-24_15-00-00_Auto_RED"
+        self.robot[name + ".wpilog"] = (log_bytes(), 60)
+        rl.pull("adb")
+        rl.upload()
+        self.edit(name, shot_lab=["a.mp4", "b.mp4"])
+        self.assertTrue(rl.pending())
+        rl.upload()
+        self.assertIn("| a.mp4, b.mp4 |  |", self.on_github("README.md"))
+        self.edit(name, shot_lab=[])
+        rl.upload()
+        self.assertNotIn("a.mp4", self.on_github("README.md"))
+
+    def test_note_and_videos_from_different_computers(self):
+        name = "2026-12-24_15-00-00_Auto_RED"
+        self.robot[name + ".wpilog"] = (log_bytes(), 60)
+        self.computer("a")
+        rl.pull("adb")
+        rl.upload()
+        self.computer("b")
+        self.edit(name, note="new turret P")
+        self.computer("a")
+        self.edit(name, shot_lab=["a.mp4"])
+        rl.upload()
+        self.computer("b")
+        rl.upload()
+        info = json.loads(self.on_github(f"info/{name}.json"))
+        self.assertEqual((info["note"], info["shot_lab"]), ("new turret P", ["a.mp4"]))
+
+        self.edit(name, shot_lab=["a.mp4", "b.mp4"])
+        self.computer("a")
+        self.edit(name, shot_lab=["a.mp4", "c.mp4"])
+        rl.upload()
+        self.computer("b")
+        rl.upload()
+        self.assertEqual(set(json.loads(self.on_github(f"info/{name}.json"))["shot_lab"]), {"a.mp4", "b.mp4", "c.mp4"})
+
+    def test_copying_a_log_again_does_not_drop_its_video(self):
+        name = "2026-12-24_15-00-00_Auto_RED"
+        self.robot[name + ".wpilog"] = (log_bytes(), 60)
+        self.computer("a")
+        self.computer("b")
+        self.computer("a")
+        rl.pull("adb")
+        self.edit(name, shot_lab=["a.mp4"])
+        rl.upload()
+        self.computer("b")  # copies the same log before it hears about the video
+        rl.pull("adb")
+        rl.upload()
+        self.assertEqual(json.loads(self.on_github(f"info/{name}.json"))["shot_lab"], ["a.mp4"])
 
     def test_deleted_on_one_computer_and_noted_on_another(self):
         name = "2026-12-24_15-00-00_Auto_RED"
