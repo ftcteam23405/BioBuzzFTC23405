@@ -15,7 +15,7 @@ import imageio_ffmpeg
 import numpy as np
 
 import shotlab
-from analyze import G, Settings, Track, analyze, explain, find_dips, landing, measure, read_log, spread, summarize, \
+from analyze import G, Settings, Track, analyze, explain, landing, measure, read_log, robot_values, spread, summarize, \
     sync, track_balls
 
 PX = 14          # px per inch
@@ -122,31 +122,6 @@ class ShotLabTest(unittest.TestCase):
         for shot, fly in zip(self.result["shots"], FLYWHEEL):
             self.assertAlmostEqual(shot["robot"]["velocity"], fly, delta=6)
 
-    def test_wrong_log_is_not_matched(self):
-        log, _ = read_log(make_log())
-        dips = [d for d in find_dips(log) if d["t"] < 4 or d["t"] > 15]
-        self.assertEqual(sync(self.result["shots"], dips)[0], {})
-
-    def test_even_shots_need_the_clock(self):
-        shots = [dict(video_t=float(t)) for t in range(0, 20, 5)]
-        dips = [dict(t=float(t)) for t in range(3, 60, 5)]
-        self.assertEqual(sync(shots, dips)[0], {})
-        self.assertEqual(sync(shots, dips, clock_offset=13.5)[0], {0: 2, 1: 3, 2: 4, 3: 5})
-
-
-    def test_another_run_is_not_matched(self):
-        rng = np.random.default_rng(0)
-        near = far = unknown = 0
-        for _ in range(100):
-            shots = [dict(video_t=float(t)) for t in np.cumsum(rng.uniform(0.5, 2.5, 5))]
-            other = [dict(t=float(t)) for t in 5 + np.cumsum(rng.uniform(0.5, 6, 25))]
-            far += bool(sync(shots, other, clock_offset=600)[0])
-            unknown += bool(sync(shots, other)[0])
-            right = [dict(t=s["video_t"] + 40) for s in shots]
-            near += len(sync(shots, right, clock_offset=45)[0]) == 5
-        self.assertEqual((near, far), (100, 0))
-        self.assertLess(unknown, 10)  # no clock to go by, so luck can't be ruled out completely
-
 
 class SpreadTest(unittest.TestCase):
     @staticmethod
@@ -188,33 +163,90 @@ class SpreadTest(unittest.TestCase):
         self.assertLess(lucky, 12)
 
 
+def real_log(balls, rng, seconds=None, current=True):
+    """Like sohum's ShooterTester runs: speed in steps of 20 that a ball only drops by about 30, a flywheel that
+    overshoots and wanders, and a motor current that goes up by about 0.2 A."""
+    t = np.cumsum(rng.uniform(0.014, 0.026, int((seconds or max(balls) + 4) / 0.02)))
+    v = 1550 * (1 - np.exp(-t / 0.4)) + 45 * np.exp(-(t - 2) ** 2 / 0.3) + 12 * np.sin(1.3 * t + rng.uniform(0, 6))
+    amps = 1.55 + 6 * np.exp(-t / 0.4) + 0.05 * np.sin(0.9 * t)
+    for ball in balls:
+        after = np.maximum(t - ball, 0)
+        hit = np.minimum(after / 0.08, 1) * np.exp(-after / 0.6)
+        v, amps = v - rng.uniform(30, 50) * hit, amps + rng.uniform(0.2, 0.32) * hit
+    v = 20 * np.round((v + rng.normal(0, 9, len(t))) / 20)
+    amps = amps + rng.normal(0, 0.06, len(t))
+    rows = ["# start_ms=0", "t,target,velocity,power,battery,hood,distance,shooting,turret,current"]
+    rows += [f"{a:.4f},1550,{b:.0f},0.75,11.6,0.8,nan,1,0,{c if current else math.nan:.2f}" for a, b, c in
+             zip(t, v, amps)]
+    return read_log("\n".join(rows))[0]
+
+
 class ShotLogTest(unittest.TestCase):
     def test_values_of_each_shot(self):
         """A ShooterTester run: no goal distance, and the turret gets knocked by the second shot."""
         rows = ["# start_ms=0", "t,target,velocity,power,battery,hood,distance,shooting,turret"]
         for t in np.arange(0, 6, 0.02):
-            v = 1450 - sum(100 * (1 - (t - e) / 0.35) for e in (2, 4.5) if 0 < t - e < 0.35)
+            v = 1450 - sum(60 for e in (2, 4.5) if 0 < t - e < 0.35)
             rows.append(f"{t:.4f},1450,{v:.0f},0.7,12.5,0.8,nan,1,{10 if t > 4.55 else 0}")
-        first, second = find_dips(read_log("\n".join(rows))[0])
+        log = read_log("\n".join(rows))[0]
+        first, second = robot_values(log, 2.0, None), robot_values(log, 4.5, 2.0)
         self.assertEqual((first["since"], first["distance"], first["turret_moved"]), (None, None, 0))
-        self.assertAlmostEqual(second["since"], 2.5, delta=0.05)
-        self.assertAlmostEqual(first["dip"], 94, delta=6)
+        self.assertAlmostEqual(first["velocity"], 1450, delta=1)
+        self.assertAlmostEqual(second["since"], 2.5, delta=0.01)
+        self.assertAlmostEqual(first["dip"], 60, delta=2)
         self.assertAlmostEqual(second["turret_moved"], 13.6, delta=0.1)
         json.dumps([first, second], allow_nan=False)  # the page can't read nan
 
+    def runs(self, gaps, **kwargs):
+        """How often 5 filmed shots end up at the right and at a wrong time in a log with a few more balls in it."""
+        rng, right, wrong = np.random.default_rng(0), 0, 0
+        for _ in range(60):
+            balls = 4 + np.cumsum(rng.uniform(*gaps, 7))
+            shots = [dict(video_t=float(b - balls[1] + 1 + rng.normal(0, 0.01))) for b in balls[1:6]]
+            truth = balls[1] - 1
+            found, _ = sync(shots, real_log(balls, rng, **kwargs), clock_offset=truth + rng.uniform(-2, 2))
+            if found:
+                good = abs(found[0] - shots[0]["video_t"] - truth) < 0.12
+                right, wrong = right + good, wrong + (not good)
+        return right, wrong
 
-    def test_wandering_flywheel(self):
-        """Overshoots, settles, wanders and reads in steps of 20 like the real one. Only the balls count."""
-        rng = np.random.default_rng(2)
-        shots = [3.0, 3.8, 5.1, 5.7, 7.2]
-        rows = ["# start_ms=0", "t,target,velocity,power,battery,hood,distance,shooting"]
-        for t in np.arange(0, 9, 0.015):
-            v = 1450 * (1 - math.exp(-t / 0.3)) + 45 * math.exp(-(t - 1.5) ** 2 / 0.3) + 14 * math.sin(2 * t)
-            v -= sum(100 * min((t - e) / 0.06, 1) * math.exp(-(t - e) / 0.25) for e in shots if t > e)
-            rows.append(f"{t:.4f},1450,{20 * round((v + rng.normal(0, 4)) / 20)},0.7,12.5,0.8,60,1")
-        dips = find_dips(read_log("\n".join(rows))[0])
-        self.assertEqual(len(dips), 5)
-        np.testing.assert_allclose([d["t"] for d in dips], shots, atol=0.06)
+    def test_real_flywheel(self):
+        right, wrong = self.runs((1, 3))
+        self.assertGreater(right, 55)
+        self.assertEqual(wrong, 0)
+
+    def test_without_motor_current(self):
+        right, wrong = self.runs((1, 3), current=False)
+        self.assertGreater(right, 40)
+        self.assertLess(wrong, 2)
+
+    def test_rapid_fire_after_single_shots(self):
+        """Four balls 0.1 s apart look like one in the log. The single shots before them tell when they were."""
+        rng = np.random.default_rng(1)
+        balls = [5.5, 7.4, 9.6, 12, 12.1, 12.2, 12.3]
+        found, _ = sync([dict(video_t=b - 4) for b in balls], real_log(balls, rng), clock_offset=5)
+        self.assertEqual(len(found), 7)
+        np.testing.assert_allclose(list(found.values()), balls, atol=0.06)
+
+    def test_even_shots_need_the_clock(self):
+        rng = np.random.default_rng(0)
+        log = real_log(np.arange(3, 60, 5), rng)
+        shots = [dict(video_t=float(t)) for t in range(0, 20, 5)]
+        self.assertEqual(sync(shots, log)[0], {})
+        self.assertAlmostEqual(sync(shots, log, clock_offset=13.5)[0][0], 13, delta=0.12)
+
+    def test_another_run_is_not_matched(self):
+        rng = np.random.default_rng(0)
+        near = far = unknown = 0
+        for _ in range(60):
+            shots = [dict(video_t=float(t)) for t in np.cumsum(rng.uniform(0.5, 2.5, 5))]
+            log = real_log(5 + np.cumsum(rng.uniform(0.5, 6, 12)), rng)
+            far += bool(sync(shots, log, clock_offset=600)[0])
+            near += bool(sync(shots, log, clock_offset=10)[0])
+            unknown += bool(sync(shots, log)[0])
+        self.assertEqual(far, 0)
+        self.assertLess(near, 3)
+        self.assertLess(unknown, 3)
 
 
 class HandheldTest(unittest.TestCase):

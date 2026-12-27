@@ -20,7 +20,9 @@ REAL_FPS = [30, 60, 120, 240, 480, 960]
 FIT_SECONDS = 0.2  # only fit the start of the flight, drag bends the path after that (0.4% error at 0.2 s)
 MAX_SIDE = 1280
 TURRET_DEG_PER_TICK = 360 / (145.1 * 97 / 53)  # same as Turret.java
-DIP_SECONDS = 0.2  # a ball slows the flywheel at least this fast
+BEFORE = 0.2, 0.04  # s before a shot, where its flywheel speed is read. the ball isn't slowing it yet
+BALL_SEEN = 2  # times the noise, how clearly a shot shows up in the robot log
+TOO_CLOSE = 3.5  # two ways to line up the shots that differ less than this can't be told apart
 SHORT_FLIGHT = 0.12  # seconds. less than this is too little of the path to trust the speed
 MIN_BALL_PX = 10
 CLOCKS_AGREE = 30  # s, how far apart the phone's, computer's and robot's idea of when the shots were can be
@@ -497,8 +499,8 @@ def read_log(text):
                ("t", "target", "velocity", "battery", "hood", "distance", "shooting")}
     except (KeyError, TypeError, ValueError):
         raise ShotError("That isn't a shot log from the robot.")
-    # logs from before the turret was recorded don't have it
-    log["turret"] = np.array([float(r.get("turret") or "nan") for r in table])
+    for k in ("turret", "current"):  # older logs don't have these, and teleop doesn't read the current
+        log[k] = np.array([float(r.get(k) or "nan") for r in table])
     if len(log["t"]) < 10:
         raise ShotError("The robot's shot log is empty. Run teleop, shoot, then press Stop.")
     return log, meta
@@ -509,39 +511,51 @@ def known(value):
     return None if math.isnan(value) else float(value)
 
 
-def find_dips(log):
-    """Each ball steals speed from the flywheel. Returns the times when the velocity starts dropping."""
-    t, v, target, shooting, turret = (log[k] for k in ("t", "velocity", "target", "shooting", "turret"))
-    dips, armed, low, since = [], True, 0.0, 0
-    for i in range(len(t)):
-        if i and (t[i] - t[i - 1] > 0.5 or target[i] < target[i - 1] - 30):
-            armed, since = True, i  # shooter was off or told to slow down, not a ball
-        need = max(25, 0.02 * target[i])
-        if not armed:
-            low = min(low, v[i])
-            if v[i] > low + need / 2:
-                armed, since = True, i
+def mean_between(t, values, start, end):
+    """Mean of the rows between each start and end time. nan with fewer than 3 rows."""
+    total = np.concatenate([[0], np.cumsum(values)])
+    i, j = np.searchsorted(t, start), np.searchsorted(t, end)
+    return np.where(j - i >= 3, (total[j] - total[i]) / np.maximum(j - i, 1), np.nan)
+
+
+def ball_signal(log):
+    """How much each moment looks like a ball hitting the flywheel, in units of the noise: the motor current goes up
+    and the speed goes down. One ball is often too small to be sure of, so sync() adds up all the shots.
+    Returns (times, signal)."""
+    t = log["t"]
+    times = np.arange(t[0], t[-1], 0.01)
+
+    def jump(values):
+        return mean_between(t, values, times, times + 0.2) - mean_between(t, values, times - 0.3, times)
+
+    off = (np.diff(t, prepend=t[0]) > 0.3) | (np.diff(log["target"], prepend=log["target"][0]) != 0)
+    spinning_up = off | (log["velocity"] < 0.85 * log["target"])
+    steady = mean_between(t, spinning_up.astype(float), times - 0.3, times + 0.2) == 0
+
+    signal, used = np.zeros(len(times)), 0
+    for values, sign, least_noise in ((log["current"], 1, 0.02), (log["velocity"], -1, 5)):
+        change = sign * jump(values)
+        good = steady & np.isfinite(change)
+        if good.sum() < 50:
             continue
-        # only look a moment back. a ball is sudden, and a flywheel that settles or wanders isn't
-        recent = np.arange(max(since, int(np.searchsorted(t, t[i] - DIP_SECONDS))), i + 1)
-        top = v[recent].max()
-        if top - v[i] <= need or top <= 0.6 * target[i]:
-            continue
-        armed, low = False, v[i]
-        if not np.any(shooting[(t > t[i] - 0.4) & (t <= t[i])]):
-            continue
-        # the ball comes where it falls off. the hub can report speed in steps of 20, so one step isn't the fall yet
-        start = int(recent[v[recent] >= top - max(0.4 * need, 21)][-1])
-        before = (t > t[start] - 0.15) & (t <= t[start])
-        around = turret[(t > t[start] - 0.3) & (t < t[start] + 0.1)]
-        dips.append(dict(t=float(t[start]), velocity=float(v[before].mean()), target=float(target[start]),
-                         hood=known(log["hood"][start]), battery=known(log["battery"][start]),
-                         distance=known(log["distance"][start]),
-                         since=float(t[start]) - dips[-1]["t"] if dips else None,
-                         turret_moved=known(np.ptp(around) * TURRET_DEG_PER_TICK)))
-    for d, later in zip(dips, [d["t"] for d in dips[1:]] + [math.inf]):
-        d["dip"] = d["velocity"] - float(v[(t >= d["t"]) & (t < min(d["t"] + 0.4, later))].min())
-    return dips
+        middle = np.median(change[good])
+        noise = max(1.4826 * np.median(abs(change[good] - middle)), least_noise)
+        signal += np.where(good, (change - middle) / noise, 0)
+        used += 1
+    return times, signal / math.sqrt(max(used, 1))
+
+
+def robot_values(log, when, last):
+    """What the robot was doing at a shot. last is when the one before it was, None for the first."""
+    t, v = log["t"], log["velocity"]
+    row = min(int(np.searchsorted(t, when)), len(t) - 1)
+    before = float(mean_between(t, v, when - BEFORE[0], when - BEFORE[1]))
+    around = log["turret"][(t > when - 0.3) & (t < when + 0.1)]
+    return dict(t=float(when), velocity=before, target=float(log["target"][row]), hood=known(log["hood"][row]),
+                battery=known(log["battery"][row]), distance=known(log["distance"][row]),
+                since=None if last is None else float(when - last),
+                turret_moved=known(np.ptp(around) * TURRET_DEG_PER_TICK),
+                dip=known(before - float(mean_between(t, v, when + 0.05, when + 0.25))))
 
 
 def video_clock(path):
@@ -560,62 +574,52 @@ def video_clock(path):
     return None
 
 
-def sync(shots, dips, clock_offset=None, tol=0.12):
-    """Slide the video along the log until the shots line up with the flywheel dips.
+def sync(shots, log, clock_offset=None):
+    """Slide the video along the log until the shots line up with what the balls did to the flywheel.
 
     clock_offset: rough guess from the phone and hub clocks. Breaks ties and rules out other runs.
-    Returns (matches as {shot index: dip index}, message). No matches if it isn't sure.
+    Returns ({shot index: when it was in the log}, message). Empty if it isn't sure.
     """
-    if not dips:
-        return {}, "The robot log has no shots in it."
-    tv, tl = np.array([s["video_t"] for s in shots]), np.array([d["t"] for d in dips])
-
-    def match(offset):
-        pairs = {}
-        for i, x in enumerate(tv + offset):
-            j = int(np.argmin(abs(tl - x)))
-            if abs(tl[j] - x) < tol and j not in pairs.values():
-                pairs[i] = j
-        return pairs
-
-    options = []
-    for offset in (tl[:, None] - tv[None, :]).ravel():
-        pairs = match(offset)
-        offset = float(np.mean([tl[j] - tv[i] for i, j in pairs.items()]))  # center it, then match again
-        pairs = match(offset)
-        if pairs:
-            err = float(np.sqrt(np.mean([(tl[j] - tv[i] - offset) ** 2 for i, j in pairs.items()])))
-            options.append((len(pairs), err, offset, pairs))
-    if not options:
-        return {}, "Couldn't line the video up with the robot log."
-    most = max(o[0] for o in options)
-    if most < 0.6 * len(shots):
-        return {}, "The shots in the video don't match this robot log. It's probably from a different run."
-
-    # keep one of each distinct alignment that is about as good as the best
-    best_err = min(o[1] for o in options if o[0] == most)
-    ties = []
-    for o in sorted((o for o in options if o[0] == most and o[1] < best_err * 2 + 0.02), key=lambda o: o[1]):
-        if all(abs(o[2] - k[2]) > 0.15 for k in ties):
-            ties.append(o)
-    # a few shots can fit a run they aren't from by luck, like the last one, which the robot hands out until Stop
-    if clock_offset is None:
-        sure = most >= max(4, 0.8 * len(shots))
-    else:
-        ties = [o for o in ties if abs(o[2] - clock_offset) < CLOCKS_AGREE]
-        sure = most >= 3
-        if not ties:
+    video = np.array([s["video_t"] for s in shots])
+    times, signal = ball_signal(log)
+    offsets = np.arange(times[0] - video[-1], times[-1] - video[0], 0.01)
+    if clock_offset is not None:
+        offsets = offsets[abs(offsets - clock_offset) < CLOCKS_AGREE]
+        if not len(offsets):
             return {}, ("The robot log is from a different time than the video. If you haven't pressed Stop yet, do "
                         "that. If you have, check that the phone's and computer's clocks are right.")
-    if len(ties) == 1 and sure:
-        return ties[0][3], f"Matched {most} of {len(shots)} shots to the robot log."
-    if clock_offset is not None:
-        ties.sort(key=lambda o: abs(o[2] - clock_offset))
-        gaps = [abs(o[2] - clock_offset) for o in ties]
-        if gaps[0] < 4 and (len(gaps) == 1 or gaps[1] - gaps[0] > 3):
-            return ties[0][3], f"Matched {most} of {len(shots)} shots to the robot log using the clocks."
-    return {}, ("Couldn't tell which robot shots these are, so flywheel data is left out. "
-                "Film at least 3 shots with uneven gaps between them.")
+    each = np.interp(offsets[:, None] + video, times, signal, left=0, right=0)  # a row per offset, a column per shot
+    # one huge change, like the intake turning on, can't count for more than a ball does
+    seen, score = (each > BALL_SEEN).sum(axis=1), np.clip(each, -3, 5).sum(axis=1)
+
+    fits = []  # the best of each distinct way to line them up, the best one first
+    for i in np.argsort(-score):
+        if score[i] < 0.7 * score.max():
+            break
+        if all(abs(offsets[i] - offsets[k]) > 0.3 for k in fits):
+            fits.append(i)
+    best = fits[0]
+    # a few shots can fit a run they aren't from by luck, like the last one, which the robot hands out until Stop
+    if seen[best] < max(3 if clock_offset is not None else 4, 0.7 * len(shots)) or \
+            score[best] < BALL_SEEN * len(shots):
+        return {}, ("Couldn't find these shots in the robot log, so flywheel data is left out. Film at least "
+                    f"{4 if clock_offset is None else 3} shots, a second or two apart, and press Stop after them.")
+
+    clear, how = len(fits) == 1 or score[best] - score[fits[1]] > TOO_CLOSE, ""
+    if len(fits) > 1 and clock_offset is not None:
+        fits.sort(key=lambda i: abs(offsets[i] - clock_offset))
+        gaps = [abs(offsets[i] - clock_offset) for i in fits[:2]]
+        if gaps[0] < 4 and gaps[1] - gaps[0] > 3:
+            best, clear, how = fits[0], True, " using the clocks"
+    if not clear:
+        return {}, ("Couldn't tell which robot shots these are, so flywheel data is left out. "
+                    "Film at least 3 shots with uneven gaps between them.")
+    near = np.flatnonzero(abs(offsets - offsets[best]) < 0.2)
+    best = near[np.argmax(np.clip(each[near], -3, 15).sum(axis=1))]  # the exact time, from how sharp the changes are
+    when = video + offsets[best]
+    known_speed = np.isfinite(mean_between(log["t"], log["velocity"], when - BEFORE[0], when - BEFORE[1]))
+    found = {i: float(w) for i, w in enumerate(when) if known_speed[i]}
+    return found, f"Matched {len(found)} of {len(shots)} shots to the robot log{how}."
 
 
 # ---------------------------------------------------------------- result
@@ -778,10 +782,10 @@ def analyze(video, log_text=None, cfg=None, now=None, progress=lambda p: None):
             if clock and now and "hub_now_ms" in meta and "start_ms" in meta:
                 log_start = now - (meta["hub_now_ms"] - meta["start_ms"]) / 1000
                 guess = clock - info["duration"] - log_start  # android stamps the end of the clip
-            dips = find_dips(log)
-            matches, message = sync(shots, dips, guess)
-            for i, j in matches.items():
-                shots[i]["robot"] = dips[j]
+            when, message = sync(shots, log, guess)
+            for i, t in when.items():
+                shots[i]["robot"] = robot_values(log, t, t - shots[i]["video_t"] + shots[i - 1]["video_t"]
+                                                 if i else None)
         except ShotError as e:
             message = str(e)
 
