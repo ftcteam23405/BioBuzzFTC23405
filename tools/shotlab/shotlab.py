@@ -27,6 +27,7 @@ import cv2
 
 from analyze import EXPECTED_G, Settings, ShotError, background_points, ball_widths, first_picture, frame_count, join_runs, \
     match_log, measure_video, read_log, same_place, summarize, summary, to_csv, with_width
+from hive import distances_in, rest_of_path
 from links import mark_logs, read_json, runs_of
 from move import load_all, save_all
 from phone import Phone, PhoneError
@@ -247,8 +248,8 @@ def share_widths(changed=None):
                 shared = size
             else:
                 scale = 0
-        if job is changed or data.get("shared") != (shared, len(spot)):
-            data["shared"] = shared, len(spot)
+        if job is changed or data.get("shared") != (shared, len(spot), exit_height()):
+            data["shared"] = shared, len(spot), exit_height()
             show_result(job, data, shared, len(spot), scale)
 
 
@@ -271,10 +272,38 @@ def same_spot(a, b):
     return compared[a, b]
 
 
+def exit_height():
+    """How high the ball is above the floor when it leaves the shooter, in inches. It starts as the height of the
+    Limelight's lens, which is about as high."""
+    return read_json(DATA / "hive.json", {}).get("exit_height", 14.3)
+
+
+def add_hive(shots, info):
+    """How far away the hive can be for each shot to go in, and where to draw it on the video."""
+    size = {c: getattr(settings, c + "_in") / px for c, px in info["shared_px"].items()}
+    seen = [s for s in shots if not s.get("late")] or shots
+    if not seen or not all(s["path"] for s in shots):
+        return
+    x, y = (statistics.median(s["path"][0][k] for s in seen) for k in (0, 1))
+    side = 1 if statistics.median(s["path"][-1][0] - s["path"][0][0] for s in seen) > 0 else -1
+    info["hive"] = dict(start=[x, y], side=side, px_per_inch=1 / next(iter(size.values())), exit_height=exit_height())
+    for s in shots:
+        inch = size[s["color"]]
+        path = [((px - x) * side * inch, (y - py) * inch) for px, py in s["path"]]
+        ball = getattr(settings, s["color"] + "_in")
+        s["hive"] = distances_in(path, info["fps"], exit_height(), ball)
+        rest = rest_of_path(path, info["fps"])
+        if rest is not None:  # to draw it, down to a bit below the opening
+            rest = [p for p in rest[::5].tolist() if p[1] > 45 - exit_height() or len(path) < 2 or p[1] > path[-1][1]]
+            s["rest"] = [[round(x + side * f / inch, 1), round(y - u / inch, 1)] for f, u in rest]
+        s["hive_higher"] = distances_in(path, info["fps"], exit_height() + 1, ball)
+
+
 def show_result(job, data, shared, videos, scale):
     folder, (shots, message) = Path(job["path"]).parent, data["matched"]
     shots, info = with_width(shots, data["info"], data["own"], shared)
     info.update(ball_px=data["own"], shared_px=shared, same_spot=videos, px_per_inch=scale)
+    add_hive(shots, info)
     result = summary(shots, info, message)
     # not write_text, it doubles the line ends on Windows
     (folder / "shots.csv").write_bytes(to_csv([(job["name"], shots)]).encode())
@@ -399,15 +428,19 @@ def all_together():
     if len(videos) < 2:
         return None
     shots = [dict(s, video=name) for name, video in videos for s in video]
-    widths = {}
     with lock:
-        done = [j["result"]["info"] for j in jobs.values() if j["status"] == "done"]
-    for info in done:
-        for color, px in info["shared_px"].items():
-            widths.setdefault(color, []).append(px)
-    # with a known size at every spot, they can be compared anyway
-    moved = any(max(w) > 1.04 * min(w) for w in widths.values()) and not all(i.get("px_per_inch") for i in done)
-    return dict(videos=len(videos), groups=summarize(shots), moved=moved)
+        finished = [j for j in jobs.values() if j["status"] == "done" and j["result"]["info"]["shared_px"]]
+    return dict(videos=len(videos), groups=summarize(shots), other_spot=other_spot(finished))
+
+
+def other_spot(finished):
+    """The names of videos from an old camera position, whose speeds can't be compared well with the rest."""
+    infos = {j["name"]: j["result"]["info"] for j in sorted(finished, key=lambda j: j["id"])}
+    if any(i.get("px_per_inch") for i in infos.values()):  # an object of a known size was filmed for some of them
+        return [name for name, i in infos.items() if not i.get("px_per_inch")]
+    newest = list(infos.values())[-1]["shared_px"] if infos else {}
+    return [name for name, i in infos.items()
+            if any(abs(px / newest[c] - 1) > 0.04 for c, px in i["shared_px"].items() if c in newest)]
 
 
 def delete_job(job):
@@ -556,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 info = dict(when=log["when"], source=log["source"])
             shown = [{k: v for k, v in j.items() if k != "path"} for j in reversed(list(jobs.values()))]
-            return self.reply(dict(jobs=shown, all=all_together(), settings=asdict(settings), log=info, url=self.server.phone_url,
+            return self.reply(dict(jobs=shown, all=all_together(), settings=asdict(settings), exit_height=exit_height(), log=info, url=self.server.phone_url,
                                    recording=phone.recording, wireless=phone.wireless, pair=phone.pair_note))
         if path == "/all.csv":
             return self.reply(to_csv(matched_videos()).encode(), "text/csv")
@@ -640,6 +673,15 @@ class Handler(BaseHTTPRequestHandler):
                 for k, v in values.items():
                     setattr(settings, k, v)
                 remeasure = True
+            elif url.path == "/api/exit_height":
+                height = float(body)
+                if not 2 <= height <= 50:
+                    raise ValueError
+                with comparing:
+                    DATA.mkdir(parents=True, exist_ok=True)
+                    (DATA / "hive.json").write_text(json.dumps(dict(exit_height=height)))
+                    share_widths()
+                return self.reply({"ok": True})
             elif url.path == "/api/rerun":
                 fetch_log()
             else:

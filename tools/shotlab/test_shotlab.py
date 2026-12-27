@@ -20,6 +20,7 @@ import move
 import shotlab
 from analyze import G, LOOK_EVERY, Settings, Track, analyze, average, first_look, flying_parts, join_runs, \
     match_log, measure, read_log, robot_values, shooter_kp, summarize, sync
+from hive import distances_in
 
 PX = 14          # px per inch
 DRAG = 0.0014    # 1/in, about right for a holey ball
@@ -446,14 +447,16 @@ class KeepResultsTest(PageTest):
 
 
 class TogetherTest(PageTest):
-    def test_says_when_the_phone_was_moved(self):
-        for widths, moved in (((25.2, 25.6), False), ((25.2, 29.4), True)):
+    def test_marks_videos_from_an_old_camera_position(self):
+        for widths, known, marked in (((25.2, 25.6), None, []), ((25.2, 29.4), None, ["0.mp4"]),
+                                      ((25.2, 25.6), 10, ["0.mp4"])):
             shotlab.jobs.clear()
             for i, w in enumerate(widths):
                 shots = AverageTest.shots(np.random.default_rng(i), settings=(1500,))
-                job = dict(name=f"{i}.mp4", status="done", result=dict(shots=shots, info=dict(shared_px=dict(yellow=w))))
+                info = dict(shared_px=dict(yellow=w), px_per_inch=known if i else None)
+                job = dict(id=str(i), name=f"{i}.mp4", status="done", result=dict(shots=shots, info=info))
                 shotlab.jobs[str(i)] = job
-            self.assertEqual(shotlab.all_together()["moved"], moved)
+            self.assertEqual(shotlab.all_together()["other_spot"], marked)
 
 
 class SameSpotTest(PageTest):
@@ -528,6 +531,58 @@ class SameSpotTest(PageTest):
         first["status"] = "working"
         self.filmed(31.2, self.background())
         self.assertEqual(first["status"], "working")
+
+
+class HiveTest(unittest.TestCase):
+    @staticmethod
+    def shot(speed, angle, seconds=2.0):
+        """No drag, so the answer can be worked out."""
+        t, a = np.arange(0, seconds, 1 / 240), math.radians(angle)
+        return np.column_stack([speed * math.cos(a) * t, speed * math.sin(a) * t - G / 2 * t * t])
+
+    def test_which_distances_go_in(self):
+        speed, angle, height = 235, 70, 16
+        near, far = distances_in(self.shot(speed, angle), 240, height, 2.8)
+        # where the middle of the ball is when it's level with the middle of the opening, on the way down
+        vx, vy, up = speed * math.cos(math.radians(angle)), speed * math.sin(math.radians(angle)), 59.56 - height
+        middle = vx * (vy + math.sqrt(vy ** 2 - 2 * G * up)) / G - 3.5  # and that's 3.5 in behind the bottom edge
+        self.assertTrue(near < middle < far)
+        self.assertAlmostEqual((near + far) / 2, middle, delta=1.5)
+        self.assertTrue(4 < far - near < 12)
+        smaller = distances_in(self.shot(speed, angle), 240, height, 0.1)
+        self.assertGreater(smaller[1] - smaller[0], far - near + 2)
+
+    def test_a_path_that_ends_early_goes_on(self):
+        whole = distances_in(self.shot(235, 70), 240, 16, 2.8)
+        for seen, all_of_it in zip(distances_in(self.shot(235, 70, 0.55), 240, 16, 2.8), whole):
+            self.assertAlmostEqual(seen, all_of_it, delta=2)  # drag, which this test's path doesn't have
+        self.assertIsNone(distances_in(self.shot(235, 70, 0.1), 240, 16, 2.8))
+
+    def test_only_counts_on_the_way_down(self):
+        near, _ = distances_in(self.shot(235, 62), 240, 16, 2.8)
+        self.assertGreater(near, 60)  # it can also go in from 28 in away, going up
+
+    def test_too_slow_never_goes_in(self):
+        self.assertEqual(distances_in(self.shot(150, 70), 240, 16, 2.8), [])
+
+
+class HiveOnVideosTest(PageTest):
+    def test_exit_height_changes_every_video(self):
+        inch = 2.8 / 30
+        path = [[640 - x / inch, 600 - y / inch] for x, y in HiveTest.shot(245, 70, 0.8)]  # flies to the left
+        info = dict(shared_px=dict(yellow=30), fps=240)
+        shots = [dict(late=False, path=path, color="yellow")]
+        shotlab.add_hive(shots, info)
+        self.assertEqual(info["hive"]["side"], -1)
+        self.assertEqual(shots[0]["hive"], distances_in(HiveTest.shot(245, 70, 0.8), 240, 14.3, 2.8))
+        self.assertGreater(shots[0]["rest"][0][1], shots[0]["path"][-1][1])
+        url = f"http://127.0.0.1:{self.server.server_port}/api/exit_height"
+        urllib.request.urlopen(url, b"15.3", timeout=10).close()
+        higher = shots[0]["hive_higher"]
+        shotlab.add_hive(shots, info)
+        self.assertEqual(shots[0]["hive"], higher)
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(url, b"nan", timeout=10)
 
 
 class MoveTest(PageTest):

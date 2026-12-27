@@ -71,6 +71,13 @@ Android Studio's SDK Manager.
 
 Set the exact ball diameters under Settings. A wrong size shifts every speed by the same percent.
 
+## Shots that go in the hive
+**Show hive** on a video draws the raised cell from the side, and says which shots go in from the distance you pick.
+Under **All videos together** there's the same for every setting, with the best distance. The hive's size is from the
+game manual (section 9, version TU06). It can't see misses to the left or right, and doesn't count bounces.
+
+Type in how high the ball is when it leaves the shooter. It starts at 14.3 in, the height of the Limelight's lens.
+
 ## Move to another computer
 Open **Move to another computer** on the page, press **Save everything**, and copy the file over, for example on a USB
 drive. On the other computer, set Shot Lab up as above and press **Load a saved file** in the same place. The phone has to

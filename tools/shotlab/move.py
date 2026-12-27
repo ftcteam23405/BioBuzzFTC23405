@@ -7,7 +7,7 @@ import zipfile
 
 # play.mp4 is left out, because it's only a copy of the video that gets made again when it's needed
 VIDEO_FILE = re.compile(r"(\d+)/(video\.mp4|start\.jpg|(measured|left_out|log|overlay)\.json|shots\.csv)")
-OTHER_FILE = re.compile(r"logs/[\w.-]+\.json|scales/[\w .-]+\.(json|jpg)|linked_logs\.json")
+OTHER_FILE = re.compile(r"logs/[\w.-]+\.json|scales/[\w .-]+\.(json|jpg)|(linked_logs|hive)\.json")
 
 
 def save_all(data, out, busy=()):

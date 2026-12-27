@@ -56,6 +56,11 @@ svg .box { fill: light-dark(#cfe0f6, #24405f); stroke: #2a78d6; stroke-width: 1.
 button.pick { min-width: 38px; padding: 5px 8px; border-bottom: 4px solid var(--path) }
 .player button.pick[aria-pressed=true], button.pick[aria-pressed=true] { color: inherit; font-weight: 600; border-color: var(--soft); border-bottom-color: var(--path) }
 button.pick[aria-pressed=false] { opacity: .5; border-bottom-color: transparent }
+input.slide { width: 260px; max-width: 100%; vertical-align: middle; accent-color: var(--pink) } input.height { width: 80px; font: inherit; padding: 5px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit }
+svg text.star { font-size: 15px; font-weight: 700; fill: currentColor }
+tr.clickable { cursor: pointer } tr.clickable:hover { background: color-mix(in srgb, currentColor 6%, transparent) } td .row { white-space: normal }
+.rowbutton { all: unset; cursor: pointer } .rowbutton::before { content: '▸ ' } .rowbutton[aria-expanded=true]::before { content: '▾ ' } .rowbutton:focus-visible { outline: 2px solid var(--pink); outline-offset: 2px }
+.card.found { outline: 3px solid var(--pink) }
 button.filter { padding: 5px 10px } .filters { margin-top: 8px }
 .dot.c1, .line.c1, .key.c1 { --c: light-dark(#257de0, #338ced) } .dot.c2, .line.c2, .key.c2 { --c: light-dark(#f47230, #e76624) } .dot.c3, .line.c3, .key.c3 { --c: light-dark(#00b894, #00a888) }
 svg .dot[class*=" c"] { fill: var(--c) } svg .line { stroke: var(--c); stroke-width: 2 }
@@ -188,6 +193,50 @@ function table(head, rows) {
   box.append(t); return box
 }
 
+// whether shots go in the hive. a shot's range is [nearest, furthest] the hive can be, empty if it never goes in
+const HIVE_NOTE = "This is seen from the side, with the robot facing the raised cell straight on. A shot counts if the whole ball clears the top and bottom of the opening. Misses to the left or right and balls that bounce in or out can't be seen from here. If a path ends before the hive, the dashed part is worked out from how it was moving, so it's less certain."
+const goesIn = (range, distance) => range.length > 0 && distance >= range[0] && distance <= range[1]
+// the distance where most shots go in, in the middle of the longest stretch of those
+function bestDistance(ranges) {
+  let best = null, run = null
+  for (let d = 20; d <= 200; d += .5) {
+    const count = ranges.filter(r => goesIn(r, d)).length
+    if (run && run.count == count) run.to = d; else run = { count, from: d, to: d }
+    if (count && (!best || count > best.count || count == best.count && run.to - run.from > best.to - best.from)) best = { ...run }
+  }
+  return best && { ...best, at: Math.round(best.from + best.to) / 2 }
+}
+function distanceSlider(ranges, value, change) {
+  const row = el('div', null, 'row'), label = el('label', 'Distance to the hive: ', 'soft'), text = el('b'), slide = el('input'), best = bestDistance(ranges)
+  slide.type = 'range'; slide.min = 20; slide.max = 160; slide.step = .5; slide.className = 'slide'
+  const set = d => { slide.value = d; text.textContent = num(+slide.value, 1) + ' in'; change(+slide.value) }
+  slide.oninput = () => set(slide.value); slide.value = value; text.textContent = num(value, 1) + ' in'
+  label.append(slide); row.append(label, text)
+  if (best) { const b = el('button', `Best: ${num(best.at, 1)} in`, 'button plain filter'); b.title = `${best.count} go in from ${best.from} to ${best.to} in`; b.onclick = () => set(best.at); row.append(b) }
+  row.append(el('span', 'From where the ball leaves the shooter to the bottom edge of the opening', 'soft')); return row
+}
+let exitHeight = null
+function exitHeightForm() {
+  const f = el('form', null, 'row'), label = el('label', 'How high above the floor is the middle of the ball when it leaves the shooter, in inches? ', 'soft'), input = el('input')
+  input.type = 'number'; input.step = .1; input.min = 2; input.max = 50; input.required = true; input.className = 'height'; if (exitHeight) input.value = exitHeight
+  label.append(input); f.append(label, el('button', 'Save', 'button plain')); f.onsubmit = e => { e.preventDefault(); post('/api/exit_height', input.value) }
+  return f
+}
+let hiveDistance = 0
+function hiveTable(groups) {
+  const box = el('div'), ranges = groups.flatMap(g => g.each).flatMap(s => s.hive ? [s.hive] : [])
+  hiveDistance ||= bestDistance(ranges)?.at ?? 60
+  const spot = el('div'), part = (r, d) => { const n = r.filter(a => goesIn(a, d)).length; return r.length ? `${n} of ${r.length} (${Math.round(100 * n / r.length)}%)` : '–' }
+  const draw = d => {
+    hiveDistance = d
+    spot.replaceChildren(table(['Target', 'Hood', 'kP', `Go in at ${num(d, 1)} in`, 'Best distance', 'Go in there', 'Best if the ball leaves 1 in higher'], groups.map(g => {
+      const r = g.each.flatMap(s => s.hive ? [s.hive] : []), best = bestDistance(r), higher = bestDistance(g.each.flatMap(s => s.hive_higher ? [s.hive_higher] : []))
+      return [(g.target ?? 'Not matched to the robot') + (g.each.some(star) ? '*' : ''), num(g.hood, 2), g.kp ?? '–', part(r, d), best ? num(best.at, 1) + ' in' : 'None', best ? part(r, best.at) : '–', higher ? num(higher.at, 1) + ' in' : 'None']
+    })))
+  }
+  draw(hiveDistance); box.append(distanceSlider(ranges, hiveDistance, draw), spot, el('p', HIVE_NOTE, 'soft'), exitHeightForm()); return box
+}
+
 // one player per video, kept while its card is redrawn so it doesn't jump back to the start
 const players = {}
 function player(job) {
@@ -219,11 +268,17 @@ function makePlayer(id) {
   // the ball's path, drawn over the video
   let overlay = null, version = 0, showPath = false, seconds = 0
   const hidden = new Set()  // shots whose path isn't drawn. they still count
+  let hive = null, shots = [], showHive = false, distance = 0  // where to draw the hive, and how far away it is
   let start = null  // when the first frame shows. the sound can start before the picture
   const pathButton = button('Show path', "Show the ball's path", async () => {
     showPath = !showPath; pathButton.setAttribute('aria-pressed', showPath); await loadPath(); drawAll()
   })
   pathButton.setAttribute('aria-pressed', false); pathButton.hidden = true
+  const hiveButton = button('Show hive', 'Show where the hive would be', async () => {
+    showHive = !showHive; hiveButton.setAttribute('aria-pressed', showHive); drawHiveRow()
+    if (showHive && !showPath) pathButton.click(); else drawAll()
+  })
+  hiveButton.setAttribute('aria-pressed', false); hiveButton.hidden = true
   async function loadPath() {
     if (overlay?.version == version || !showPath && !picture.isConnected) return
     const wanted = version, r = await fetch(`/result/${id}/overlay.json?${wanted}`)
@@ -232,7 +287,7 @@ function makePlayer(id) {
   function drawPath() {
     const c = canvas.getContext('2d'), dpr = devicePixelRatio, w = canvas.clientWidth, h = canvas.clientHeight
     canvas.width = w * dpr; canvas.height = h * dpr  // also clears it
-    if (!showPath || !overlay || !v.videoWidth) return
+    if (!showPath && !showHive || !overlay || !v.videoWidth) return
     // the video is centered in its box with black bars around it
     const scale = Math.min(w / v.videoWidth, h / v.videoHeight) * v.videoWidth / overlay.width * dpr
     let frame = overlay.times.findIndex(t => t > seconds + .5 / fileFps) - 1
@@ -240,7 +295,8 @@ function makePlayer(id) {
     const [a, b, tx, d, e, ty] = overlay.moves?.[Math.min(frame, overlay.moves.length - 1)] ?? [1, 0, 0, 0, 1, 0]
     const left = (canvas.width - overlay.width * scale) / 2, top = (canvas.height - overlay.height * scale) / 2
     const place = ([x, y]) => [left + (a * x + b * y + tx) * scale, top + (d * x + e * y + ty) * scale]
-    drawShots(c, place, frame, dpr)
+    if (showHive && hive) drawHive(c, place, dpr)
+    if (showPath) drawShots(c, place, frame, dpr)
   }
   const colorOf = n => `hsl(${n * 94 % 360} 100% 67%)`
   function drawShots(c, place, frame, dpr) {
@@ -254,10 +310,44 @@ function makePlayer(id) {
       const flown = points.slice(0, s.frames.filter(f => f <= frame).length)
       c.globalAlpha = .45; line(points, '#000', 4); line(points, color, 2)  // the whole path
       c.globalAlpha = 1; line(flown, '#000', 6); line(flown, color, 3.5)    // where the ball has been so far
-      const [x, y] = points.at(-1)
-      c.strokeStyle = '#000'; c.lineWidth = 4 * dpr; c.strokeText(s.n, x + 6 * dpr, y - 6 * dpr)
-      c.fillStyle = color; c.fillText(s.n, x + 6 * dpr, y - 6 * dpr)
+      const [x, y] = points.at(-1), result = showHive && hive ? shots.find(o => o.n == s.n)?.hive : null
+      const label = result ? `${s.n}${goesIn(result, distance) ? '' : ' misses'}` : s.n
+      c.strokeStyle = '#000'; c.lineWidth = 4 * dpr; c.strokeText(label, x + 6 * dpr, y - 6 * dpr)
+      c.fillStyle = color; c.fillText(label, x + 6 * dpr, y - 6 * dpr)
     }
+  }
+
+  // the hive from the side, in the sizes from the manual. forward and up are inches from the bottom of the opening
+  function drawHive(c, place, dpr) {
+    const inch = hive.px_per_inch, at = (forward, up) => place([hive.start[0] + hive.side * (distance + forward) * inch, hive.start[1] - (53.5 + up - hive.exit_height) * inch])
+    const line = (points, color, width) => { c.beginPath(); points.forEach(p => c.lineTo(...at(...p))); c.strokeStyle = '#000'; c.lineWidth = (width + 3) * dpr; c.stroke(); c.strokeStyle = color; c.lineWidth = width * dpr; c.stroke() }
+    c.globalAlpha = 1; c.lineCap = c.lineJoin = 'round'
+    const [px, py] = [hive.start[0] + hive.side * distance * inch, hive.start[1] - (53.5 - hive.exit_height) * inch]
+    hiveOutside.textContent = px < 0 || py < 0 || px > overlay.width ? "The opening is outside the picture at this distance, so you can't see all of the hive." : ''
+    const top = [7, 12.12], back = [10.43, -6.02], pivot = [19.26, -9.55]
+    line([[pivot[0] - 19.5, -53.5], pivot, [pivot[0] + 19.5, -53.5]], '#aaa', 3)
+    line([back, pivot], '#aaa', 3)
+    line([[0, 0], back, [back[0] + top[0], back[1] + top[1]], top], '#ff5a5a', 3)
+    c.setLineDash([6 * dpr, 7 * dpr]); line([[0, 0], top], '#fff', 2)
+    for (const s of shots) {  // where the ball went after it was last seen, worked out
+      const seen = overlay.shots.find(o => o.n == s.n)?.path
+      if (!s.rest?.length || !seen || hidden.has(s.n)) continue
+      c.beginPath(); [seen.at(-1), ...s.rest].forEach(p => c.lineTo(...place(p))); c.strokeStyle = goesIn(s.hive ?? [], distance) ? '#fff' : '#ff9d9d'; c.lineWidth = 1.5 * dpr; c.stroke()
+    }
+    c.setLineDash([])
+  }
+  const hiveRow = el('div'), hiveOutside = el('p', '', 'soft'); hiveRow.hidden = true
+  function drawHiveRow() {
+    hiveRow.hidden = !showHive
+    if (!showHive) return
+    if (!hive) { hiveRow.replaceChildren(el('p', 'There is no path to compare with the hive.', 'soft')); return }
+    const known = shots.filter(s => s.hive), said = el('p')
+    const say = () => {
+      const out = known.filter(s => !goesIn(s.hive, distance)).map(s => s.n), missing = shots.length - known.length
+      said.textContent = `${known.length - out.length} of ${known.length} shots go in${known.length ? ` (${Math.round(100 - 100 * out.length / known.length)}%)` : ''}.` + (out.length ? ` Shot${out.length > 1 ? 's' : ''} ${out.join(', ')} would miss.` : '') + (missing ? ` ${missing} couldn't be followed for long enough to tell.` : '')
+    }
+    const slide = distanceSlider(known.map(s => s.hive), distance, d => { distance = d; say(); drawAll() }); say()
+    hiveRow.replaceChildren(slide, said, hiveOutside, el('p', HIVE_NOTE, 'soft'), exitHeightForm())
   }
 
   // the same paths on a still picture, and buttons to pick which ones to draw in both places
@@ -265,14 +355,16 @@ function makePlayer(id) {
   const pickers = [el('div', null, 'row'), el('div', null, 'row')]
   still.alt = 'The start of the video with the paths of the shots'
   still.onload = () => drawAll(); still.style.margin = 0
-  stillScreen.append(still, stillCanvas); picture.append(pickers[1], stillScreen); box.append(pickers[0])
+  stillScreen.append(still, stillCanvas); picture.append(pickers[1], stillScreen); box.append(pickers[0], hiveRow)
   function drawAll() {
     drawPath(); drawPickers()
     const c = stillCanvas.getContext('2d'), dpr = devicePixelRatio
     stillCanvas.width = stillCanvas.clientWidth * dpr; stillCanvas.height = stillCanvas.clientHeight * dpr
     if (!overlay || !stillCanvas.width) return
     const size = stillCanvas.width / overlay.width
-    drawShots(c, ([x, y]) => [x * size, y * size], Infinity, dpr)
+    const place = ([x, y]) => [x * size, y * size]
+    if (showHive && hive) drawHive(c, place, dpr)
+    drawShots(c, place, Infinity, dpr)
   }
   function drawPickers() {
     pickers[0].hidden = !showPath
@@ -298,12 +390,12 @@ function makePlayer(id) {
   const eachFrame = (now, shown) => {
     if (start == null && shown) start = v.currentTime == 0 ? shown.mediaTime : 0
     seconds = (shown?.mediaTime ?? v.currentTime) - (start ?? 0)
-    if (showPath) drawPath()
+    if (showPath || showHive) drawPath()
     v.requestVideoFrameCallback ? v.requestVideoFrameCallback(eachFrame) : requestAnimationFrame(eachFrame)
   }
   eachFrame()
   new ResizeObserver(drawPath).observe(canvas); new ResizeObserver(drawAll).observe(stillCanvas)
-  row.append(pathButton)
+  row.append(pathButton, hiveButton)
   if (box.requestFullscreen) {  // the video's own full screen button would leave the path behind
     v.setAttribute('controlslist', 'nofullscreen')
     row.append(button('Full screen', 'Full screen', () => document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen()))
@@ -319,12 +411,17 @@ function makePlayer(id) {
       realFps = info.fps; fileFps = info.file_fps
       speeds([[1, 'Real speed'], [1 / 2, '1/2 speed'], [1 / 4, '1/4 speed'], [1 / 8, '1/8 speed'], [1 / 16, '1/16 speed']], 1 / 8)
     }
-    pathButton.hidden = !job.result?.shots?.length
+    pathButton.hidden = hiveButton.hidden = !job.result?.shots?.length
+    if (job.version != version) {
+      hive = info?.hive; shots = job.result?.shots ?? []
+      if (hive) distance ||= bestDistance(shots.flatMap(s => s.hive ? [s.hive] : []))?.at ?? 60
+      drawHiveRow()
+    }
     if (job.version && job.version != version) { version = job.version; loadPath().then(drawAll) }
-    const shots = job.result?.shots ?? [], now = JSON.stringify(shots.map(s => s.video_t))
+    const now = JSON.stringify((job.result?.shots ?? []).map(s => s.video_t))
     if (now != chips) {
       chips = now
-      jumps.replaceChildren(...shots.map(s => button('Shot ' + s.n, 'Play shot ' + s.n,
+      jumps.replaceChildren(...(job.result?.shots ?? []).map(s => button('Shot ' + s.n, 'Play shot ' + s.n,
         () => { v.currentTime = Math.max(0, s.video_t * realFps / fileFps + (start ?? 0) - 2 / fileFps); v.play().catch(() => {}) })))
     }
     if (!needCopy) return
@@ -358,7 +455,7 @@ const percent = s => s.sd == null ? '' : ` (${num(100 * s.sd / s.mean, 1)}%)`
 // mean and standard deviation: big numbers for one setting, a table for several
 function mainNumbers(groups) {
   const setting = v => v == null ? '–' : v
-  if (groups.length > 1) return table(['Target', 'Hood', 'kP', 'Shots', 'Exit speed, ft/s', 'Standard deviation', 'Exit angle', 'Standard deviation'], groups.map(g => [g.target == null ? 'Not matched to the robot' : g.target, num(g.hood, 2), setting(g.kp) + (g.kp_worked_out ? ' (worked out)' : ''), g.shots,
+  if (groups.length > 1) return table(['Target', 'Hood', 'kP', 'Shots', 'Exit speed, ft/s', 'Standard deviation', 'Exit angle', 'Standard deviation'], groups.map(g => [(g.target == null ? 'Not matched to the robot' : g.target) + (g.each.some(star) ? '*' : ''), num(g.hood, 2), setting(g.kp) + (g.kp_worked_out ? ' (worked out)' : ''), g.shots,
     num(ft(g.speed.mean), 1), num(ft(g.speed.sd), 2) + percent(g.speed), num(g.angle.mean, 1) + '°', unit(g.angle.sd, 1, '°')]))
   const g = groups[0], box = el('div', null, 'stats')
   const one = (name, mean, sd) => { const d = el('div'); d.append(el('div', name, 'soft'), el('div', mean, 'big'), el('div', sd)); box.append(d) }
@@ -475,7 +572,7 @@ function comparePlots(groups) {
       const y = i * 56 + 36
       g.append(svg('text', { x: LEFT, y: y - 18 }, settingName(p)))
       if (p.shots > 1) boxPlot(g, x, y, p.each.map(get))
-      p.each.forEach(s => dot(g, x(get(s)), y, 4.5, '', `${s.video ? s.video + ', s' : 'S'}hot ${s.n}: ${num(get(s), digits)} ${unitName}`))
+      p.each.forEach(s => { dot(g, x(get(s)), y, 4.5, '', `${s.video ? s.video + star(s) + ', s' : 'S'}hot ${s.n}: ${num(get(s), digits)} ${unitName}`); markDot(g, x(get(s)), y, s) })
     })
     plots.append(f)
   }
@@ -514,7 +611,7 @@ function axisPlot(groups) {
         const ends = [Math.min(...some.map(getX)), Math.max(...some.map(getX))]
         g.append(svg('line', { class: 'line ' + color, x1: x(ends[0]), x2: x(ends[1]), y1: y(fit.at(ends[0])), y2: y(fit.at(ends[1])) }))
       }
-      some.forEach(s => { dot(g, x(getX(s)), y(getY(s)), 5, '', `${s.video ? s.video + ', s' : 'S'}hot ${s.n}: ${nameX.toLowerCase()} ${num(getX(s), digitsX)}, ${nameY.toLowerCase()} ${num(getY(s), digitsY)}`); g.lastChild.classList.add(color) })
+      some.forEach(s => { dot(g, x(getX(s)), y(getY(s)), 5, '', `${s.video ? s.video + star(s) + ', s' : 'S'}hot ${s.n}: ${nameX.toLowerCase()} ${num(getX(s), digitsX)}, ${nameY.toLowerCase()} ${num(getY(s), digitsY)}`); g.lastChild.classList.add(color); markDot(g, x(getX(s)), y(getY(s)), s) })
       facts.append(el('p', (split ? `Hood ${hood == null ? 'not known' : num(hood, 2)}: ` : '') + `${some.length} shots, ` + (fit ? `correlation ${num(fit.r, 2)}` : 'too few different values for a line'), split ? 'key ' + color : null))
     }
     f.append(facts, el('p', `Up is ${unitY == 'degrees' ? 'exit angle in degrees' : `${nameY.toLowerCase()} in ${unitY}`}. A correlation near 1 or -1 means the dots follow the line closely, and near 0 means they don't. Use the filters above to keep the other settings the same.`, 'soft'))
@@ -530,6 +627,11 @@ function bestLine(points) {
   return n < 3 || xx < 1e-12 || yy < 1e-12 ? null : { at: v => my + xy / xx * (v - mx), r: xy / Math.sqrt(xx * yy) }
 }
 
+// videos from an old camera position get an asterisk
+let otherSpot = new Set()
+const star = s => otherSpot.has(s.video) ? '*' : ''
+const OTHER_SPOT_NOTE = "* Filmed from an old camera position. These speeds were not corrected with the current camera's scale, so they can be several percent off from the rest. They still count."
+function markDot(g, x, y, s) { if (star(s)) g.append(svg('text', { class: 'star', x: x + 4, y: y - 1 }, '*')) }
 function section(title, ...inside) { const d = el('details'); d.append(el('summary', title), ...inside); return d }
 
 // a button for every shot, to stop counting a false one or count it again
@@ -557,7 +659,8 @@ function leaveOutButton(job, n) {
 const timeLeft = s => s == null ? 'Working out how long it takes…' : s < 60 ? `About ${Math.max(1, Math.round(s))} s left` : `About ${Math.floor(s / 60)} min ${Math.round(s % 60)} s left`
 
 function show(job) {
-  const card = el('div', null, 'card'); card.append(el('h2', job.name))
+  const card = el('div', null, 'card'); card.append(el('h2', job.name + (otherSpot.has(job.name) ? '*' : '')))
+  if (otherSpot.has(job.name)) card.append(el('p', OTHER_SPOT_NOTE, 'soft'))
   if (['done', 'error', 'waiting', 'kept'].includes(job.status) && job.copy != 'making') card.prepend(deleteButton(job))
   if (job.status == 'error') { card.append(el('p', job.error, 'error')); if (job.video) card.append(measureButton(job), player(job)); return card }
   if (job.status == 'kept') { card.append(el('p', "From last time, not measured yet.", 'soft'), measureButton(job), player(job)); return card }
@@ -627,6 +730,34 @@ if (['localhost', '127.0.0.1'].includes(location.hostname)) { $('phone').hidden 
 const FILTERS = [['Flywheel target', 'target', String], ['Hood position', 'hood', v => num(v, 2)], ['kP', 'kp', String]]
 const picked = { target: new Set(), hood: new Set(), kp: new Set() }
 let openAll = []
+// the videos a row's shots came from. clicking one goes to its card
+function videoButtons(group) {
+  const row = el('div', null, 'row'), counts = new Map()
+  for (const s of group.each) counts.set(s.video, (counts.get(s.video) ?? 0) + 1)
+  row.append(el('span', 'Videos:', 'soft'))
+  for (const [name, count] of counts) {
+    const b = el('button', `${name}${otherSpot.has(name) ? '*' : ''} (${count} shot${count > 1 ? 's' : ''})`, 'button plain filter')
+    b.onclick = () => {
+      const card = Object.values(cards).find(c => c.name == name)?.node; if (!card) return
+      card.scrollIntoView({ block: 'start' }); card.classList.add('found'); setTimeout(() => card.classList.remove('found'), 2000)
+    }
+    row.append(b)
+  }
+  return row
+}
+const openRows = new Set()  // the settings whose videos are listed
+function numbersWithVideos(groups) {
+  const box = el('div'), numbers = mainNumbers(groups); box.append(numbers)
+  if (groups.length == 1) { box.append(videoButtons(groups[0])); return box }
+  numbers.querySelectorAll('tr').forEach((tr, i) => {
+    if (!i) return
+    const group = groups[i - 1], name = settingName(group), cell = tr.firstChild, b = el('button', cell.textContent, 'rowbutton')
+    const list = el('tr'), inside = el('td'); inside.colSpan = tr.children.length; inside.append(videoButtons(group)); list.append(inside); tr.after(list)
+    const set = open => { list.hidden = !open; b.setAttribute('aria-expanded', open); open ? openRows.add(name) : openRows.delete(name) }
+    b.title = 'Show which videos these shots are from'; cell.replaceChildren(b); tr.classList.add('clickable'); tr.onclick = () => set(list.hidden); set(openRows.has(name))
+  })
+  box.append(el('p', 'Click a row to see its videos.', 'soft')); return box
+}
 function showAll(all) {
   const card = $('all'), a =  el('a', 'Download CSV'); a.href = '/all.csv'; a.download = 'all-shots.csv'
   if (card.querySelector('details')) openAll = openSections(card)
@@ -644,7 +775,7 @@ function showAll(all) {
     return row
   })
   const groups = all.groups.filter(g => FILTERS.every(([, key]) => !picked[key].size || picked[key].has(g[key])))
-  const shown = groups.length ? [mainNumbers(groups), el('p', all.moved ? "Some of these videos were filmed from different spots. Average speeds can be off by several percent between spots, so only compare videos from the same one." : '', 'soft'), section('Plots', comparePlots(groups)), section('Compare any two things', axisPlot(groups))]
+  const shown = groups.length ? [numbersWithVideos(groups), el('p', groups.some(g => g.each.some(s => otherSpot.has(s.video))) ? OTHER_SPOT_NOTE : '', 'soft'), section('Plots', comparePlots(groups)), section('Compare any two things', axisPlot(groups)), section('Shots that go in the hive', hiveTable(groups))]
     : [el('p', "None of your shots used these settings together.", 'soft')]
   card.replaceChildren(el('h2', `All ${all.videos} videos together`), ...rows, ...shown, a)
   openAll.forEach(i => { const d = card.querySelectorAll('details')[i]; if (d) d.open = true })
@@ -661,12 +792,14 @@ async function refresh() {
   $('log').textContent = s.log.when ? 'Robot log fetched ' + new Date(s.log.when * 1000).toLocaleTimeString()
     : s.log.source ? 'Using a log file' : 'No robot log yet. It is fetched by itself when a video arrives.'
   if (!filled) { for (const [k, v] of Object.entries(s.settings)) $('settings').elements[k].value = v; filled = true }
-  const together = JSON.stringify(s.all)
+  exitHeight = s.exit_height
+  otherSpot = new Set(s.all?.other_spot)
+  const together = JSON.stringify([s.all, exitHeight])
   if (together != lastAll) {
     lastAll = together; $('all').hidden = !s.all
     if (s.all) showAll(s.all)
   }
-  const now = JSON.stringify(s.jobs)
+  const now = JSON.stringify([s.jobs, s.all?.other_spot])
   if (now == last) return
   last = now
   for (const id in cards) {
@@ -674,13 +807,13 @@ async function refresh() {
   }
   // only redraw the cards that changed
   s.jobs.forEach((job, i) => {
-    const text = JSON.stringify(job), old = cards[job.id]
+    const text = JSON.stringify([job, otherSpot.has(job.name)]), old = cards[job.id]
     if (old?.text != text) {
       const playing = players[job.id] && !players[job.id].video.paused, open = old ? openSections(old.node) : []
       const node = show(job)
       open.forEach(i => { const d = node.querySelectorAll('details')[i]; if (d) d.open = true })
       if (old) old.node.replaceWith(node)
-      cards[job.id] = { text, node }
+      cards[job.id] = { text, node, name: job.name }
       if (playing) players[job.id].video.play().catch(() => {})
     }
     if ($('jobs').children[i] != cards[job.id].node) $('jobs').insertBefore(cards[job.id].node, $('jobs').children[i] ?? null)

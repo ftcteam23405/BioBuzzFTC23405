@@ -51,7 +51,7 @@ class ShotError(Exception):
 @dataclass
 class Settings:
     yellow_in: float = 2.8      # ball diameters, inches
-    blue_in: float = 3.0
+    blue_in: float = 3.6  # a nectar, from the game manual
     real_fps: float = 0         # 0 = work it out from gravity
 
 
@@ -927,6 +927,7 @@ def summarize(shots):
                  speed_noise=float(np.sqrt(np.mean([s["noise"] ** 2 for s in g]))),
                  velocity=average([s["robot"]["velocity"] for s in g]) if key else None,
                  each=[dict(n=s["n"], video=s.get("video"), speed=s["speed"], angle=s["angle"],
+                            hive=s.get("hive"), hive_higher=s.get("hive_higher"),
                             **{k: (s.get("robot") or {}).get(k) for k in ("velocity", "dip", "since", "battery", "ball")})
                        for s in g])
             for key, g in by_setting(shots)]
