@@ -35,6 +35,13 @@ apply plugin: 'dev.frozenmilk.sinister.sloth.load'
 android {
     namespace = 'org.firstinspires.ftc.teamcode'
 
+    buildFeatures {
+        buildConfig = true
+    }
+    defaultConfig {
+        buildConfigField 'String', 'CODE_VERSION', '"' + codeVersion() + '"'
+    }
+
     packagingOptions {
         jniLibs.useLegacyPackaging true
     }
@@ -46,6 +53,24 @@ android {
             outputs.upToDateWhen { false } // always rerun, the logs in TeamCode/replay may be new
             testLogging.showStandardStreams = true
         }
+    }
+}
+
+// "lt a1b2c3d", plus "+edits" if there were uncommitted changes. RobotLogger puts it in every log, so you can tell
+// later what code the robot was running. never fails the build, it's just "unknown" without git
+def codeVersion() {
+    def git = { String... args ->
+        def process = (['git'] + args.toList()).execute(null, rootDir)
+        def out = new StringBuffer(), err = new StringBuffer()
+        process.waitForProcessOutput(out, err)
+        if (process.exitValue() != 0) throw new IOException(err.toString())
+        return out.toString().trim()
+    }
+    try {
+        def edits = git('status', '--porcelain', '--', 'TeamCode') ? ' +edits' : ''
+        return git('rev-parse', '--abbrev-ref', 'HEAD') + ' ' + git('rev-parse', '--short', 'HEAD') + edits
+    } catch (Exception ignored) {
+        return 'unknown'
     }
 }
 
