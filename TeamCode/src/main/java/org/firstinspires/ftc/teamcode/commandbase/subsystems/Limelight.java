@@ -44,6 +44,7 @@ public class Limelight {
     private Map<Integer, Double> tagAngles = new LinkedHashMap<>();
     private Map<Integer, Double> tagRawTx = new LinkedHashMap<>(); // the limelight's own tx, nothing applied
     private List<Integer> tagIds = new ArrayList<>();
+    private List<TagReading> tagReadings = new ArrayList<>();
     private boolean newTagFrame = false;               // true only on the loop a new limelight frame arrived
     private long lastFrameStamp = Long.MIN_VALUE;      // hub timestamp of the last frame we used
     private double lastFrameTs = Double.NaN;           // limelight-local timestamp of the same frame
@@ -54,7 +55,8 @@ public class Limelight {
 
     public static double distanceOffset = 0; // inches added to the camera-to-goal distance (camera to shooter)
     // tag center height - limelight lens height (inches, hive at its tallest point), ground = sqrt(r^2 - h^2)
-    public static double tagHeightAboveCamera = 35;
+    // 49.9 for the tags (from the game manual's drawings) - 14.3 for the lens (measured 360 to 365 mm)
+    public static double tagHeightAboveCamera = 35.6;
     public static double minGroundDepth = 6; // inches. tags that solve closer than this along the floor are ignored
     public static long maxStalenessMs = 150; // ignore results older than this
     public static long tagTimeoutMs = 250;   // forget the last tag reading after this long with no new frame
@@ -87,6 +89,43 @@ public class Limelight {
         GOAL_OFFSETS.put(midLeft, INNER_TAG);    // 2.75 in to its right
         GOAL_OFFSETS.put(midRight, -INNER_TAG);  // 2.75 in to its left
         GOAL_OFFSETS.put(right, -OUTER_TAG);     // 6.5 in to its left
+    }
+
+    // deg the tags lean when their cell is up. only used to tell which side of the tag the camera is on and
+    // whether the cell is really up, so it doesn't have to be exact
+    public static double cellTiltDegrees = 30;
+
+    // one tag exactly as the limelight sent it. logged, so a run can be replayed later (see PoseReplay)
+    public static class TagReading {
+        public final int id;
+        public final double x, y, z;  // camera in the tag's space (in): right, down the tag, straight out of it
+        public final double tx, ty;   // deg from the crosshair
+
+        public TagReading(int id, double x, double y, double z, double tx, double ty) {
+            this.id = id;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.tx = tx;
+            this.ty = ty;
+        }
+    }
+
+    // where the camera was compared to one tag, for working out the robot's position (PoseTracker)
+    public static class CameraFromTag {
+        public final int id;
+        public final double cameraRight;  // in, camera is this far to the tag's right as you face it, along the floor
+        public final double cameraOut;    // in, and this far out in front of it, along the floor
+        public final double bearingRight; // deg along the floor, tag is this far right of where the camera points
+        public final double tagPositionError;  // in, how far the tag is from where a raised cell's would be. big = cell is down
+
+        public CameraFromTag(int id, double cameraRight, double cameraOut, double bearingRight, double tagPositionError) {
+            this.id = id;
+            this.cameraRight = cameraRight;
+            this.cameraOut = cameraOut;
+            this.bearingRight = bearingRight;
+            this.tagPositionError = tagPositionError;
+        }
     }
 
     // live offset tuning from the dashboard: set tuneTagId to a tag, then drag tuneOffset until that tag
@@ -187,6 +226,7 @@ public class Limelight {
         Map<Integer, Double> distances = new LinkedHashMap<>();
         Map<Integer, Double> angles = new LinkedHashMap<>();
         Map<Integer, Double> rawTx = new LinkedHashMap<>();
+        List<TagReading> readings = new ArrayList<>();
         double closest = Double.NaN;
         double closestAngle = Double.NaN;
 
@@ -201,6 +241,7 @@ public class Limelight {
             distances.put(tag.getFiducialId(), d);
             angles.put(tag.getFiducialId(), a);
             rawTx.put(tag.getFiducialId(), tag.getTargetXDegrees());
+            readings.add(reading(tag));
 
             // the pipeline only detects our alliance's tags, so the closest tag is on one of our 2 goals
             if (Double.isNaN(closest) || d < closest) {
@@ -223,6 +264,7 @@ public class Limelight {
         tagDistances = distances;
         tagAngles = angles;
         tagRawTx = rawTx;
+        tagReadings = readings;
         goalDistance = closest;
         goalAngle = closestAngle;
         newTagFrame = true;
@@ -241,6 +283,7 @@ public class Limelight {
         tagAngles = new LinkedHashMap<>();
         tagRawTx = new LinkedHashMap<>();
         tagIds = new ArrayList<>();
+        tagReadings = new ArrayList<>();
     }
 
     // ground distance to the center of the closest goal
@@ -351,6 +394,11 @@ public class Limelight {
         return Collections.unmodifiableList(tagIds);
     }
 
+    // every visible tag from the cached frame, empty if none
+    public List<TagReading> tagReadings() {
+        return Collections.unmodifiableList(tagReadings);
+    }
+
     // distance to the goal center from every visible tag, keyed by tag id
     // tags on the same cell should all read about the same, if not fix that tag's offset
     public Map<Integer, Double> tagDistances() {
@@ -379,6 +427,35 @@ public class Limelight {
     private static double groundDepth(Position p) {
         double h = tagHeightAboveCamera;
         return Math.sqrt(Math.max(0, p.y * p.y + p.z * p.z - h * h));
+    }
+
+    private static TagReading reading(LLResultTypes.FiducialResult tag) {
+        Position p = tag.getCameraPoseTargetSpace().getPosition().toUnit(DistanceUnit.INCH);
+        return new TagReading(tag.getFiducialId(), p.x, p.y, p.z, tag.getTargetXDegrees(), tag.getTargetYDegrees());
+    }
+
+    public static CameraFromTag sight(TagReading tag) {
+        Position p = new Position(DistanceUnit.INCH, tag.x, tag.y, tag.z, 0);
+        double tx = txReversed ? -tag.tx : tag.tx;
+
+        // split the tag's lean out of y and z. abs because the camera is always in front of the tag
+        double tilt = Math.toRadians(cellTiltDegrees);
+        double upTag = -p.y, offTag = Math.abs(p.z);
+        double out = upTag * Math.cos(tilt) + offTag * Math.sin(tilt);
+        double height = offTag * Math.cos(tilt) - upTag * Math.sin(tilt);
+
+        // the distance is steadier than the lean, so that sets how far and the lean only sets which side
+        double depth = Math.copySign(groundDepth(p), out);
+
+        // the camera is pitched up, so tx isn't the angle along the floor. get that from the sideways distance
+        double tanX = Math.tan(Math.toRadians(tx)), tanY = Math.tan(Math.toRadians(tag.ty));
+        double range = Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+        double sideways = range * tanX / Math.sqrt(1 + tanX * tanX + tanY * tanY);
+        double ground = Math.hypot(p.x, depth);
+        double bearing = Math.asin(Math.max(-1, Math.min(1, sideways / ground)));
+
+        double tagPositionError = Math.hypot(height - tagHeightAboveCamera, out - depth);
+        return new CameraFromTag(tag.id, p.x, depth, Math.toDegrees(bearing), tagPositionError);
     }
 
     // tx points at the tag, the goal center is off to the side of it, so add the angle between the two rays
