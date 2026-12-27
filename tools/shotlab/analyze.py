@@ -5,7 +5,12 @@ The camera must be level and square to the ball's path. Small hand shake is canc
 import csv
 import io
 import math
+import os
+import queue
 import struct
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -25,6 +30,8 @@ BALL_SEEN = 2  # times the noise, how clearly a shot shows up in the robot log
 TOO_CLOSE = 3.5  # two ways to line up the shots that differ less than this can't be told apart
 SHORT_FLIGHT = 0.12  # seconds. less than this is too little of the path to trust the speed
 MIN_BALL_PX = 10
+LOOK_EVERY = 6  # frames. the first look through the video only checks this many, a flight is dozens of frames long
+AROUND = 12  # frames before and after a ball was seen that get measured too
 CLOCKS_AGREE = 30  # s, how far apart the phone's, computer's and robot's idea of when the shots were can be
 EDGE = 5  # px. balls this close to the edge are probably cut off
 
@@ -74,79 +81,206 @@ def frame_count(path):
     return n
 
 
+def each_frame(path, work, parts, times=None):
+    """Runs work(frame number, frame) on several frames at a time. Yields (frame number, time in the video, result)
+    in order. Frames that aren't worked on have None as the result.
+
+    parts: (start, end, step) of the frames to work on, end None = the end of the video.
+    times: when each frame is, if that's known already. Then it can jump ahead between the parts.
+    """
+    workers = max(os.cpu_count() or 1, 2)
+    waiting = queue.Queue(2 * workers)  # reading stops while this is full, so a long video doesn't fill the memory
+    stopped = threading.Event()
+
+    def read(pool):
+        cap, at = open_video(path), 0  # at: the next frame it would read
+        try:
+            for start, end, step in parts:
+                ready = False
+                if times is not None and start - at > 60:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, round(times[start] * cap.get(cv2.CAP_PROP_FPS)) - 5)
+                    # don't trust where it says it is, find the frame by its time
+                    landed = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000 if cap.grab() else math.inf
+                    near = int(np.argmin(abs(times - landed))) if landed < math.inf else 0
+                    if at <= near <= start and abs(times[near] - landed) < 0.002:
+                        at, ready = near, True
+                    else:
+                        cap.release()
+                        cap, at = open_video(path), 0
+                while (end is None or at < end) and not stopped.is_set():
+                    if not ready and not cap.grab():
+                        break
+                    ready = False
+                    when = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000  # only right after the grab
+                    if at >= start:
+                        job = None
+                        if (at - start) % step == 0:
+                            ok, frame = cap.retrieve()
+                            if not ok:
+                                break
+                            job = pool.submit(work, at, frame)
+                        waiting.put((at, when, job))
+                    at += 1
+            waiting.put(None)
+        except Exception as e:
+            waiting.put(e)
+        finally:
+            cap.release()
+
+    with ThreadPoolExecutor(workers) as pool:
+        reader = threading.Thread(target=read, args=(pool,), daemon=True)
+        reader.start()
+        item = None
+        try:
+            while isinstance(item := waiting.get(), tuple):
+                yield item[0], item[1], item[2] and item[2].result()
+            if item is not None:
+                raise item
+        finally:
+            stopped.set()
+            while isinstance(item, tuple):  # something went wrong, so let the reader finish
+                item = waiting.get()
+            reader.join()
+
+
 def shrink(frame):
     s = MAX_SIDE / max(frame.shape[:2])
-    return frame if s >= 1 else cv2.resize(frame, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    # INTER_AREA is 5 times slower, and only needed when several pixels turn into one
+    how = cv2.INTER_LINEAR if s > 0.5 else cv2.INTER_AREA
+    return frame if s >= 1 else cv2.resize(frame, None, fx=s, fy=s, interpolation=how)
 
 
 class Steady:
     """Follows the still parts of the scene to undo hand shake. Everything is lined up with the first frame."""
 
-    def __init__(self, frame):
-        self.ref = self.small(frame)
+    def __init__(self, small):
+        self.ref = small
         self.pts = cv2.goodFeaturesToTrack(self.ref, 300, 0.01, 8)
-        self.move = np.eye(2, 3)  # first frame -> this frame
-        self.lost = 0
 
     @staticmethod
     def small(frame):
         return cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
 
-    def update(self, frame):
-        if self.pts is None or len(self.pts) < 12:
-            return self.move  # nothing to hold on to, trust the tripod
-        half = self.move.copy()
+    def follow(self, small, guess):
+        """How the camera moved from the first frame to this one, as a 2x3 matrix. None if it can't tell.
+
+        small: this frame, from small(). guess: how it moved around then."""
+        half = guess.copy()
         half[:, 2] /= 2
-        guess = cv2.transform(self.pts, half).astype(np.float32)
-        now, ok, _ = cv2.calcOpticalFlowPyrLK(self.ref, self.small(frame), self.pts, guess, winSize=(15, 15),
-                                              maxLevel=2, flags=cv2.OPTFLOW_USE_INITIAL_FLOW)
+        start = cv2.transform(self.pts, half).astype(np.float32)
+        now, ok, _ = cv2.calcOpticalFlowPyrLK(self.ref, small, self.pts, start, None, winSize=(15, 15), maxLevel=2,
+                                              flags=cv2.OPTFLOW_USE_INITIAL_FLOW)
         ok = ok.ravel() > 0
-        found, used = (None, None)
-        if ok.sum() >= 12:
-            found, used = cv2.estimateAffinePartial2D(self.pts[ok], now[ok], ransacReprojThreshold=1.0)
+        if ok.sum() < 12:
+            return None
+        found, used = cv2.estimateAffinePartial2D(self.pts[ok], now[ok], ransacReprojThreshold=1.0)
         # people and balls move too, so only believe it if a good part of the scene agrees
         if found is None or used.sum() < max(12, 0.25 * len(self.pts)):
-            self.lost += 1
-        else:
-            found[:, 2] *= 2
-            self.move = found
-        return self.move
+            return None
+        found[:, 2] *= 2
+        return found
 
 
-def background(path):
-    """Median of frames across the clip = the scene without the flying balls.
+@dataclass
+class Scene:
+    """What the first look through the video found."""
+    still: np.ndarray   # the scene without the flying balls
+    moves: list | None  # how the camera moved in every frame, None if it was still
+    steady: Steady
+    times: np.ndarray   # when every frame is, in the video's own seconds
+    parts: list         # (start, end) frames with a ball that moves
 
-    Returns it with how the camera moved in every frame (None if it was still).
-    """
-    cap = open_video(path)
-    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    picks = set(np.linspace(0, max(n - 1, 0), 25).astype(int).tolist())
-    frames, moves, steady = [], [], None
-    while True:
-        ok, f = cap.read()
-        if not ok:
-            break
-        f = shrink(f)
-        steady = steady or Steady(f)
-        moves.append(steady.update(f).copy())
-        if len(moves) - 1 in picks:
-            frames.append(f)
-    cap.release()
-    if len(moves) < 10:
+
+def first_look(path, progress):
+    """Checks a few frames per ball flight, to learn what the scene looks like and where to look closer."""
+    total = max(frame_count(path), 1)
+    times, small_frames = [], []
+    keep = {int(k) // LOOK_EVERY * LOOK_EVERY for k in np.linspace(0, total - 1, 25)}
+    frames, coarse, move, lost = {}, [], np.eye(2, 3), 0
+
+    def prepare(i, frame):
+        frame = shrink(frame)
+        half = cv2.resize(frame, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        # as a jpeg, or a long video fills the memory
+        return Steady.small(frame), cv2.imencode(".jpg", half, (cv2.IMWRITE_JPEG_QUALITY, 92))[1], \
+            frame if i in keep else None
+
+    steady = None
+    for i, when, result in each_frame(path, prepare, [(0, None, LOOK_EVERY)]):
+        times.append(when)
+        if result is None:
+            continue
+        small, jpeg, frame = result
+        steady = steady or Steady(small)
+        # with nothing to hold on to, trust the tripod
+        if steady.pts is not None and len(steady.pts) >= 12:
+            found = steady.follow(small, move)
+            lost += found is None
+            move = move if found is None else found
+        coarse.append(move)
+        small_frames.append(jpeg)
+        if frame is not None:
+            frames[i // LOOK_EVERY] = frame
+        progress(min(1, len(times) / total))
+    if len(times) < 10:
         raise ShotError("That video is too short or couldn't be read.")
-    shake = max(np.abs(m[:, 2]).max() for m in moves)
-    if steady.lost > 0.3 * len(moves):
+
+    shake = max(np.abs(m[:, 2]).max() for m in coarse)
+    if lost > 0.3 * len(coarse):
         # couldn't follow the scene. that's fine if it never moved, like a plain wall from a tripod
-        still = np.median(np.stack(frames), axis=0).astype(np.uint8)
-        if np.median([(cv2.absdiff(f, still).max(axis=2) > 40).mean() for f in frames]) > 0.05:
+        still = middle(list(frames.values()))
+        if np.median([(cv2.absdiff(f, still).max(axis=2) > 40).mean() for f in frames.values()]) > 0.05:
             raise ShotError("The camera moved too much. Prop the phone up so it can't shift, then film again.")
         shake = 0
     if shake < 0.7:
-        moves = None
-    else:
-        where = sorted(p for p in picks if p < len(moves))
-        frames = [level(f, moves[p]) for f, p in zip(frames, where)]
-    return np.median(np.stack(frames), axis=0).astype(np.uint8), moves
+        coarse = None
+    still = middle([level(f, coarse[k]) if coarse else f for k, f in frames.items()])
+
+    times = np.array(times)
+    if len(times) < 2 or np.any(np.diff(times) <= 0):  # no usable timestamps, assume even spacing
+        times = np.arange(len(times)) / 30.0
+    moves = None
+    if coarse:
+        at = np.arange(len(coarse)) * LOOK_EVERY
+        flat = np.array(coarse).reshape(-1, 6)
+        moves = list(np.column_stack([np.interp(np.arange(len(times)), at, v) for v in flat.T]).reshape(-1, 2, 3))
+
+    small_still = cv2.resize(still, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+
+    def look(k):
+        half, move = cv2.imdecode(small_frames[k], cv2.IMREAD_COLOR), None
+        if coarse:
+            move = coarse[k].copy()
+            move[:, 2] /= 2
+            half = level(half, move)
+        return find_balls(half, small_still, move, MIN_BALL_PX * 0.4)
+
+    with ThreadPoolExecutor(max(os.cpu_count() or 1, 2)) as pool:
+        seen = list(pool.map(look, range(len(small_frames))))
+    return Scene(still, moves, steady, times, moving_parts(seen, len(times)))
+
+
+def moving_parts(seen, total):
+    """(start, end) frames around every ball that moves. seen: the balls in every LOOK_EVERYth frame."""
+    def waiting(ball, others):  # like one in a hand, which hardly moves
+        return any(o[0] == ball[0] and math.hypot(o[1] - ball[1], o[2] - ball[2]) < 0.35 * ball[3] for o in others)
+
+    parts = []
+    for k, balls in enumerate(seen):
+        if all(waiting(b, seen[max(k - 1, 0)]) and waiting(b, seen[min(k + 1, len(seen) - 1)]) for b in balls):
+            continue
+        start, end = max(k * LOOK_EVERY - AROUND, 0), min(k * LOOK_EVERY + AROUND + 1, total)
+        if parts and start - parts[-1][1] < 5 * AROUND:  # a ball at the top of its path hardly moves either
+            parts[-1][1] = end
+        else:
+            parts.append([start, end])
+    return parts
+
+
+def middle(frames):
+    """The median of each pixel. A lot faster than np.median, which turns everything into floats."""
+    frames = np.stack(frames)
+    return np.partition(frames, len(frames) // 2, axis=0)[len(frames) // 2]
 
 
 def level(frame, move):
@@ -171,7 +305,7 @@ def sharpen(contour, diff):
     return contour if pts is None else pts + [x, y]
 
 
-def find_balls(frame, bg, move=None):
+def find_balls(frame, bg, move=None, smallest=MIN_BALL_PX):
     diff = cv2.absdiff(frame, bg)
     # the strongest of the 3 channels. yellow on a white wall is just as bright, but its blue is way off
     diff = cv2.max(cv2.max(diff[..., 0], diff[..., 1]), diff[..., 2])
@@ -186,9 +320,11 @@ def find_balls(frame, bg, move=None):
         mask = cv2.bitwise_and(cv2.inRange(hsv, lo, hi), moving)
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
         for c in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]:
+            if cv2.contourArea(cv2.convexHull(c)) < smallest ** 2 * 0.7:
+                continue  # sharpening only makes it smaller
             hull = cv2.convexHull(sharpen(c, diff))
             area = cv2.contourArea(hull)
-            if area < MIN_BALL_PX ** 2 * 0.7 or cv2.contourArea(c) < 0.6 * area or area < 0.3 * cv2.contourArea(c):
+            if area < smallest ** 2 * 0.7 or cv2.contourArea(c) < 0.6 * area or area < 0.3 * cv2.contourArea(c):
                 continue
             edge = hull if move is None else cv2.transform(hull.astype(np.float64), move).astype(np.float32)
             x, y, bw, bh = cv2.boundingRect(edge)
@@ -203,21 +339,25 @@ def find_balls(frame, bg, move=None):
     return found
 
 
-def track_balls(path, bg, moves, total, progress):
-    cap = open_video(path)
-    active, done, times = [], [], []
-    i = 0
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            break
-        times.append(cap.get(cv2.CAP_PROP_POS_MSEC) / 1000)  # only right after the read, before it's the last frame's
-        frame, move = shrink(frame), None
-        if moves:
-            move = moves[min(i, len(moves) - 1)]
-            frame = level(frame, move)
-        balls = find_balls(frame, bg, move)
+def track_balls(path, scene, progress):
+    """Follows every ball through the parts of the video where one moves."""
+    active, done, last, count = [], [], -1, 0
+    total = sum(end - start for start, end in scene.parts)
 
+    def look(i, frame):
+        frame, move = shrink(frame), None
+        if scene.moves:
+            move = scene.steady.follow(Steady.small(frame), scene.moves[i])
+            move = scene.moves[i] if move is None else move
+            frame = level(frame, move)
+        return find_balls(frame, scene.still, move), move
+
+    for i, _, (balls, move) in each_frame(path, look, [(a, b, 1) for a, b in scene.parts], scene.times):
+        if move is not None:
+            scene.moves[i] = move
+        if i != last + 1:
+            done, active = done + active, []
+        last = i
         pairs = []
         for ti, t in enumerate(active):
             gap = i - t.frames[-1]
@@ -254,15 +394,9 @@ def track_balls(path, bg, moves, total, progress):
             if bi not in used_b:
                 keep.append(Track(b[0], [i], [(b[1], b[2])], [b[4]], b[3]))
         active = keep
-        i += 1
-        if i % 50 == 0:
-            progress(min(0.95, i / max(total, 1)))
-    cap.release()
-
-    times = np.array(times)
-    if len(times) < 2 or np.any(np.diff(times) <= 0):  # no usable timestamps, assume even spacing
-        times = np.arange(len(times)) / 30.0
-    return done + active, times
+        count += 1
+        progress(count / total)
+    return done + active
 
 
 # ---------------------------------------------------------------- physics
@@ -377,7 +511,8 @@ def is_bounce(first, second, times, inch):
     real_gap = gap * math.sqrt(max(2 * cy[0] * inch, 0) / G)  # the video may be slowed down, gravity isn't
     if not 0 <= real_gap < 0.5 or cy[1] <= 0:
         return False  # too long ago, or the first ball wasn't on its way down
-    landed_near = abs(pb[0, 0] - pa[-1, 0]) < 1.5 * abs(cx[1]) * gap + 3 * a.diam
+    onward = (pb[0, 0] - pa[-1, 0]) * math.copysign(1, cx[1])  # the next shot starts back at the shooter instead
+    landed_near = -3 * a.diam < onward < 1.5 * abs(cx[1]) * gap + 3 * a.diam
     low = pb[0, 1] > pa[-1, 1] - 3 * a.diam
     return landed_near and low and up < cy[1] + 2 * cy[0] * gap  # a bounce is never faster than the fall
 
@@ -417,6 +552,31 @@ def landing(speed, angle_deg, height):
     return x
 
 
+def join_split(flights, times):
+    """Joins the parts of a flight that the tracker lost for a moment, like where the background changes behind it."""
+    joined = []
+    for t, s, e in sorted(flights, key=lambda f: f[0].frames[f[1]]):
+        for k, (t0, s0, e0) in enumerate(joined):
+            gap = t.frames[s] - t0.frames[e0 - 1]
+            if t0.color != t.color or not 0 < gap < 120:
+                continue
+            both = Track(t.color, t0.frames[s0:e0] + t.frames[s:e], t0.pts[s0:e0] + t.pts[s:e],
+                         t0.hulls[s0:e0] + t.hulls[s:e], (t0.diam + t.diam) / 2)
+            # two balls on the same path aren't one flight, the second one is further back than the first would be
+            i, j = max(e0 - s0 - 60, 0), e0 - s0 + 60
+            tt, p = times[both.frames[i:j]], np.array(both.pts[i:j])
+            off = math.hypot(*(poly(tt - tt[0], p[:, k])[1] for k in (0, 1)))
+            if off > max(0.1 * both.diam, 1.4, 0.01 * np.hypot(*(p[-1] - p[0]))):
+                continue
+            whole = free_flight(both, times)
+            if whole and whole[1] > e0 - s0:
+                joined[k] = (both, *whole)
+                break
+        else:
+            joined.append((t, s, e))
+    return joined
+
+
 def measure(tracks, times, cfg):
     sizes = {"yellow": cfg.yellow_in, "blue": cfg.blue_in}
     flights = []
@@ -427,7 +587,12 @@ def measure(tracks, times, cfg):
             bounces.append((t, *seg, ball_width(t, *seg)))
             seg = free_flight(t, times, stop=seg[0])  # the shot itself may be earlier in the same track
         if seg:
-            flights.append((t, *seg, ball_width(t, *seg)))
+            flights.append((t, *seg))
+    flights = [(*f, ball_width(*f)) for f in join_split(flights, times)]
+    # a reflection in a window or mirror is further away than the ball, so it looks smaller
+    usual = {c: np.percentile([f[3] for f in flights if f[0].color == c], 75) for c in {f[0].color for f in flights}}
+    small = int(sum(f[3] < 0.65 * usual[f[0].color] for f in flights))
+    flights = [f for f in flights if f[3] >= 0.65 * usual[f[0].color]]
     if not flights:
         raise ShotError("No shots found. The ball has to fly across the frame, be yellow or blue, and be well lit.")
     flights.sort(key=lambda f: times[f[0].frames[f[1]]])
@@ -438,7 +603,7 @@ def measure(tracks, times, cfg):
 
     # a ball carried in the hand can look like a slow shot
     speeds = [start_speed(*f[:3], times) * sizes[f[0].color] / f[3] for f in flights]
-    slow = sum(v < max(speeds) / 2 for v in speeds)
+    slow = int(sum(v < max(speeds) / 2 for v in speeds))
     flights = [f for f, v in zip(flights, speeds) if v >= max(speeds) / 2]
 
     # every shot is in the same plane, so share one scale per color instead of adding noise to each shot
@@ -479,7 +644,7 @@ def measure(tracks, times, cfg):
             noise=noise, angle_noise=angle_noise, width_px=width, frames=int(e - s),
             land=landing(speed, angle, cfg.goal_height_in),
             path=[t.pts[i] for i in range(s, e)], path_frames=t.frames[s:e]))
-    return shots, dict(fps=fps, file_fps=float(stamped), bounces=len(bounces), slow=slow,
+    return shots, dict(fps=fps, file_fps=float(stamped), bounces=len(bounces), slow=slow, small=small,
                        gravity=float(np.median(g_all)), duration=float(real[-1] - real[0]))
 
 
@@ -580,11 +745,17 @@ def sync(shots, log, clock_offset=None):
     clock_offset: rough guess from the phone and hub clocks. Breaks ties and rules out other runs.
     Returns ({shot index: when it was in the log}, message). Empty if it isn't sure.
     """
+    few = len(shots) < 3 and clock_offset is not None  # then it's up to the clocks, so only look close to them
     video = np.array([s["video_t"] for s in shots])
     times, signal = ball_signal(log)
+    if few:
+        # turning the intake on looks like a ball too
+        switched = log["t"][1:][np.diff(log["shooting"]) != 0]
+        for t in switched:
+            signal = np.where((times > t - 0.3) & (times < t + 0.5), 0, signal)
     offsets = np.arange(times[0] - video[-1], times[-1] - video[0], 0.01)
     if clock_offset is not None:
-        offsets = offsets[abs(offsets - clock_offset) < CLOCKS_AGREE]
+        offsets = offsets[abs(offsets - clock_offset) < (2 if few else CLOCKS_AGREE)]
         if not len(offsets):
             return {}, ("The robot log is from a different time than the video. If you haven't pressed Stop yet, do "
                         "that. If you have, check that the phone's and computer's clocks are right.")
@@ -600,13 +771,15 @@ def sync(shots, log, clock_offset=None):
             fits.append(i)
     best = fits[0]
     # a few shots can fit a run they aren't from by luck, like the last one, which the robot hands out until Stop
-    if seen[best] < max(3 if clock_offset is not None else 4, 0.7 * len(shots)) or \
-            score[best] < BALL_SEEN * len(shots):
+    least = len(shots) if few else max(3 if clock_offset is not None else 4, 0.7 * len(shots))
+    if seen[best] < least or score[best] < (2 if few else 1) * BALL_SEEN * len(shots):
         return {}, ("Couldn't find these shots in the robot log, so flywheel data is left out. Film at least "
                     f"{4 if clock_offset is None else 3} shots, a second or two apart, and press Stop after them.")
 
     clear, how = len(fits) == 1 or score[best] - score[fits[1]] > TOO_CLOSE, ""
-    if len(fits) > 1 and clock_offset is not None:
+    if few:
+        clear, how = len(fits) == 1, " using the clocks. With this few shots, check that it makes sense"
+    elif len(fits) > 1 and clock_offset is not None:
         fits.sort(key=lambda i: abs(offsets[i] - clock_offset))
         gaps = [abs(offsets[i] - clock_offset) for i in fits[:2]]
         if gaps[0] < 4 and gaps[1] - gaps[0] > 3:
@@ -724,6 +897,9 @@ def notes(shots, groups, info, cfg):
                    "Move the phone back or aim it higher.")
     if info["bounces"]:
         out.append(f"Left out {info['bounces']} bounce{'s' * (info['bounces'] > 1)} off the floor.")
+    if info["small"]:
+        out.append(f"Left out {info['small']} ball{'s' * (info['small'] > 1)} that looked much smaller than the rest, "
+                   "like a reflection or one far behind.")
     if info["slow"]:
         out.append(f"Left out {info['slow']} slow movement{'s' * (info['slow'] > 1)}, less than half as fast as the "
                    "fastest shot. That's usually a ball carried by hand.")
@@ -766,33 +942,68 @@ def make_overlay(shots, times, moves, size):
                             path=[[round(float(v), 1) for v in p] for p in s["path"]]) for s in shots])
 
 
-def analyze(video, log_text=None, cfg=None, now=None, progress=lambda p: None):
-    """now: this computer's clock (unix s) when the log was fetched."""
+def measure_video(video, cfg=None, progress=lambda step, done, left: None):
+    """The slow part. Returns dict(shots, info, image, overlay).
+
+    progress: called with what it's doing, how much is done (0 to 1) and the seconds left (None at the start)."""
     cfg = cfg or Settings()
-    bg, moves = background(video)
-    tracks, times = track_balls(video, bg, moves, frame_count(video), progress)
+    began = time.monotonic()
+
+    def looking(p):
+        spent = time.monotonic() - began
+        # the measuring is usually about half as much work, but that depends on how long balls are in the air
+        progress("Looking for balls in the air", 0.65 * p, spent * (1.5 / p - 1) if p > 0.02 else None)
+
+    scene = first_look(video, looking)
+    looked = time.monotonic()
+
+    def measuring(p):
+        spent = time.monotonic() - looked
+        progress("Measuring the shots", 0.65 + 0.35 * p, spent * (1 / p - 1) if p > 0.05 else None)
+
+    tracks = track_balls(video, scene, measuring)
+    bg, moves, times = scene.still, scene.moves, scene.times
     shots, info = measure(tracks, times, cfg)
-    info["shaky"] = moves is not None
+    info.update(shaky=moves is not None, frames=len(times), frames_measured=sum(b - a for a, b in scene.parts),
+                look_seconds=looked - began, measure_seconds=time.monotonic() - looked)
+    info["clock"] = video_clock(video)
+    return dict(shots=shots, info=info, image=draw(bg, shots), overlay=make_overlay(shots, times, moves, bg.shape[1::-1]))
 
-    message = "No robot log, so this is video only."
-    if log_text:
-        try:
-            log, meta = read_log(log_text)
-            clock, guess = video_clock(video), None
-            if clock and now and "hub_now_ms" in meta and "start_ms" in meta:
-                log_start = now - (meta["hub_now_ms"] - meta["start_ms"]) / 1000
-                guess = clock - info["duration"] - log_start  # android stamps the end of the clip
-            when, message = sync(shots, log, guess)
-            for i, t in when.items():
-                shots[i]["robot"] = robot_values(log, t, t - shots[i]["video_t"] + shots[i - 1]["video_t"]
-                                                 if i else None)
-        except ShotError as e:
-            message = str(e)
 
+def match_log(shots, info, log_text, now=None):
+    """Adds what the robot was doing to each shot. now: this computer's clock (unix s) when the log was fetched.
+    Returns (shots, message). The shots have no "robot" if it isn't sure."""
+    shots = [{k: v for k, v in s.items() if k != "robot"} for s in shots]
+    if not shots:
+        return shots, "Every shot is left out."
+    if not log_text:
+        return shots, "No robot log, so this is video only."
+    try:
+        log, meta = read_log(log_text)
+    except ShotError as e:
+        return shots, str(e)
+    guess = None
+    if info["clock"] and now and "hub_now_ms" in meta and "start_ms" in meta:
+        log_start = now - (meta["hub_now_ms"] - meta["start_ms"]) / 1000
+        guess = info["clock"] - info["duration"] - log_start  # android stamps the end of the clip
+    when, message = sync(shots, log, guess)
+    for i, t in when.items():
+        shots[i]["robot"] = robot_values(log, t, t - shots[i]["video_t"] + shots[i - 1]["video_t"] if i else None)
+    return shots, message
+
+
+def summary(shots, info, message, cfg):
+    """What the page shows."""
     groups = summarize(shots)
     return dict(shots=shots, groups=groups, causes=explain(shots), info=info, sync=message,
-                notes=notes(shots, groups, info, cfg),
-                image=draw(bg, shots), overlay=make_overlay(shots, times, moves, bg.shape[1::-1]))
+                notes=notes(shots, groups, info, cfg))
+
+
+def analyze(video, log_text=None, cfg=None, now=None):
+    cfg = cfg or Settings()
+    measured = measure_video(video, cfg)
+    shots, message = match_log(measured["shots"], measured["info"], log_text, now)
+    return summary(shots, measured["info"], message, cfg) | dict(image=measured["image"], overlay=measured["overlay"])
 
 
 ROBOT_COLUMNS = {"target": "target", "velocity": "flywheel", "dip": "flywheel_dip", "since": "s_since_last_shot",

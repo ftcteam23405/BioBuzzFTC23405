@@ -15,8 +15,8 @@ import imageio_ffmpeg
 import numpy as np
 
 import shotlab
-from analyze import G, Settings, Track, analyze, explain, landing, measure, read_log, robot_values, spread, summarize, \
-    sync, track_balls
+from analyze import G, Settings, Track, analyze, explain, first_look, landing, measure, read_log, robot_values, \
+    spread, summarize, sync
 
 PX = 14          # px per inch
 DRAG = 0.0014    # 1/in, about right for a holey ball
@@ -228,6 +228,19 @@ class ShotLogTest(unittest.TestCase):
         self.assertEqual(len(found), 7)
         np.testing.assert_allclose(list(found.values()), balls, atol=0.06)
 
+    def test_one_shot_is_placed_by_the_clock(self):
+        rng, right, wrong, luck = np.random.default_rng(0), 0, 0, 0
+        for _ in range(60):
+            log = real_log([6, 20, 22.5, 24], rng)
+            found, _ = sync([dict(video_t=2.0)], log, clock_offset=4 + rng.uniform(-2, 2))
+            right += bool(found) and abs(found[0] - 6) < 0.15
+            wrong += bool(found) and abs(found[0] - 6) >= 0.15
+            luck += bool(sync([dict(video_t=2.0)], log, clock_offset=11)[0])  # nothing was shot around then
+        self.assertGreater(right, 45)
+        self.assertLess(wrong, 2)
+        self.assertLess(luck, 4)
+        self.assertEqual(sync([dict(video_t=2.0)], log)[0], {})
+
     def test_even_shots_need_the_clock(self):
         rng = np.random.default_rng(0)
         log = real_log(np.arange(3, 60, 5), rng)
@@ -272,7 +285,8 @@ class HandheldTest(unittest.TestCase):
                 self.assertLess(math.dist(seen, (200 + x * PX + dx, 545 - y * PX + dy)), 2)
 
 
-class DeleteTest(unittest.TestCase):
+class PageTest(unittest.TestCase):
+    """Shot Lab with an empty folder for its videos."""
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -289,6 +303,8 @@ class DeleteTest(unittest.TestCase):
             Path(job["path"]).with_name(name).write_bytes(b"x")
         return job
 
+
+class DeleteTest(PageTest):
     def delete(self, job):
         url = f"http://127.0.0.1:{self.server.server_port}/api/delete"
         with urllib.request.urlopen(url, job["id"].encode(), timeout=10) as answer:
@@ -311,6 +327,39 @@ class DeleteTest(unittest.TestCase):
         self.assertEqual(job["status"], "working")
 
 
+class KeepResultsTest(PageTest):
+    def test_a_video_keeps_its_robot_log(self):
+        rng = np.random.default_rng(0)
+        balls = [5, 7.2, 9.9, 12]
+        log = real_log(balls, rng)
+        rows = ["# start_ms=0", ",".join(log)] + [",".join(map(str, row)) for row in zip(*log.values())]
+        other = ["# start_ms=0", ",".join(log)] + [r.replace("1550.0", "1300.0") for r in rows[2:200]]
+        shots = [dict(n=i + 1, color="yellow", video_t=b - 4, speed=200 + i, angle=60, noise=0.1, angle_noise=0.1,
+                      land=80, frames=100, path=[], path_frames=[]) for i, b in enumerate(balls)]
+        info = dict(clock=None, duration=9, fps=240, file_fps=30, bounces=0, slow=0, small=0, gravity=425, shaky=False)
+        job = self.video("done")
+        saved = json.dumps(dict(name="a.mp4", shots=shots, info=info))
+        Path(job["path"]).with_name("measured.json").write_text(saved)
+        self.addCleanup(shotlab.measured.clear)
+        self.addCleanup(shotlab.work.queue.clear)
+        with mock.patch.object(shotlab, "fetch_log"), \
+                mock.patch.object(shotlab, "log", dict(source="robot", when=None)):
+            shotlab.jobs.clear()
+            shotlab.load_videos()  # like after a restart
+            self.assertEqual(shotlab.work.get(timeout=1), (job["id"], False))
+            for text in (rows, other):  # the second time, the robot only has the next run's log
+                shotlab.log["text"] = "\n".join(text)
+                shotlab.compare(shotlab.jobs[job["id"]])
+                result = shotlab.jobs[job["id"]]["result"]
+                self.assertEqual(sum("robot" in s for s in result["shots"]), 4, result["sync"])
+            url = f"http://127.0.0.1:{self.server.server_port}/api/leave_out"
+            urllib.request.urlopen(url, json.dumps(dict(id=job["id"], shot=2)).encode(), timeout=10).close()
+            shotlab.jobs.clear()
+            shotlab.load_videos()
+            shotlab.compare(shotlab.jobs[job["id"]])
+        self.assertEqual([s["n"] for s in shotlab.jobs[job["id"]]["result"]["shots"]], [1, 3, 4])
+
+
 class FrameTimesTest(unittest.TestCase):
     def test_uneven_frame_times_are_read_from_the_video(self):
         # phones don't space frames perfectly. here the first 20 frames are twice as long as the rest
@@ -321,7 +370,7 @@ class FrameTimesTest(unittest.TestCase):
                             "-s", "160x90", "-r", "30", "-i", "-", "-vf", "setpts='if(lt(N,20),N*2,N+20)/30/TB'",
                             "-fps_mode", "vfr", "-c:v", "libx264", str(video)],
                            input=frame.tobytes() * 60, check=True)
-            _, times = track_balls(video, frame, None, 60, lambda p: None)
+            times = first_look(video, lambda p: None).times
         np.testing.assert_allclose(times, true, atol=0.002)
 
 
@@ -384,6 +433,27 @@ class BounceTest(unittest.TestCase):
         shot = self.ball(0, 0, 20, 68, 186, 250)
         self.assertEqual(self.count(shot, self.ball(262, 0, 20, 68, 186, 200)), (2, 0))
         self.assertEqual(self.count(shot, self.ball(120, 0, 20, 68, 186, 200)), (2, 0))
+
+    def test_flight_split_in_two_is_one_shot(self):
+        """The tracker loses the ball for 0.05 s, 0.1 s after it leaves."""
+        s = 36 / 240
+        first = self.ball(0, 0, 0, 68, 186, 24)
+        second = self.ball(36, 68 * s, 186 * s - G / 2 * s * s, 68, 186 - G * s, 90)
+        shots, _ = measure([first, second], np.arange(1600) / 30, Settings(yellow_in=2.8))
+        self.assertEqual(len(shots), 1)
+        self.assertAlmostEqual(shots[0]["speed"], math.hypot(68, 186), delta=1)
+        self.assertEqual(shots[0]["frames"], 114)
+
+    def test_rapid_fire_is_not_joined(self):
+        # every ball is only seen for a moment, and the next one leaves right after that
+        self.assertEqual(self.count(*(self.ball(24 * i, 0, 0, 68, 186, 20) for i in range(4))), (4, 0))
+
+    def test_reflection_is_left_out(self):
+        mirror = self.ball(300, 50, 20, 34, 90, 100)
+        mirror.hulls = [c + (h - c) / 2 for h, c in zip(mirror.hulls, mirror.pts)]
+        shots, info = measure([self.ball(0, 0, 0, 68, 186, 120), self.ball(240, 0, 0, 68, 186, 120), mirror],
+                              np.arange(1600) / 30, Settings(yellow_in=2.8))
+        self.assertEqual((len(shots), info["small"]), (2, 1))
 
 
 class TiltedPhoneTest(unittest.TestCase):

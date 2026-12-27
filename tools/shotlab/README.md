@@ -50,6 +50,8 @@ Android Studio's SDK Manager.
 - **What the spread goes with** compares shots with the flywheel speed, dip, battery, time since the last shot and
   turret movement. "Could be luck" means there aren't enough shots to say. It shows what goes together, not the cause.
 - With 2 or more matched videos, a card at the top puts all their shots together. Keep the phone in the same place.
+- **Leave out** under Every shot takes a false shot out of the numbers. Put back undoes it.
+- Videos stay on the page after a restart, each with the robot log it was matched to. **Measure again** redoes one.
 - **Landing spread** estimates how much shots spread short/long at goal height, with a rough guess for drag.
 - A side view can't see left/right misses.
 - **Gravity check** should be near 425 in/s² (386 plus drag). If it's far off, check the ball size and phone angle.

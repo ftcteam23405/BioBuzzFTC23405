@@ -23,7 +23,8 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 
-from analyze import Settings, ShotError, analyze, explain, frame_count, read_log, summarize, to_csv
+from analyze import Settings, ShotError, explain, frame_count, match_log, measure_video, read_log, summarize, \
+    summary, to_csv
 from phone import Phone, PhoneError
 
 HERE = Path(__file__).parent
@@ -31,7 +32,9 @@ DATA = HERE / "data"
 MAX_UPLOAD = 4 * 1024 ** 3
 
 lock = threading.Lock()
-jobs = {}           # id -> job dict, newest last
+jobs = {}           # id -> job dict, newest last. all of it goes to the page
+measured = {}       # id -> dict(shots, info), before the robot log is added
+tried = {}          # id -> the last robot log a video was compared with
 work = queue.Queue()
 settings = Settings()
 robot_url = ""
@@ -58,16 +61,17 @@ def run_of(text):
 
 
 def watch_robot():
-    """The robot only saves its log on Stop, usually after the video got here. Redo unmatched videos then."""
+    """The robot only saves its log on Stop, usually after the video got here. Try unmatched videos again then."""
     while True:
         time.sleep(3)
         with lock:
-            unmatched = [j for j in jobs.values()
-                         if j["status"] == "done" and not any(s.get("robot") for s in j["result"]["shots"])]
-            old, source = run_of(log["text"]), log["source"]
-        if unmatched and source != "from file" and fetch_log() and run_of(log["text"]) != old:
+            unmatched = [j for j in jobs.values() if j["status"] == "done" and j["id"] in measured
+                         and not any(s.get("robot") for s in j["result"]["shots"])]
+            from_file = log["source"] == "from file"
+        if unmatched and not from_file and fetch_log():
             for job in unmatched:
-                queue_job(job)
+                if tried.get(job["id"]) != run_of(log["text"]):
+                    work.put((job["id"], False))
 
 
 def new_job(name, status):
@@ -76,7 +80,7 @@ def new_job(name, status):
         folder = DATA / job_id
         folder.mkdir(parents=True)
         job = jobs[job_id] = dict(id=job_id, name=name[:80], path=str(folder / "video.mp4"), status=status,
-                                  progress=0, error=None)
+                                  progress=0, error=None, left_out=[])
     return job
 
 
@@ -88,34 +92,98 @@ def copy_from_phone(job):
         job.update(status="error", error=str(e))
 
 
+def compare(job):
+    """Matches a measured video to the robot's log. The log it was matched to is kept with the video, because the
+    robot only has its newest one."""
+    folder, data = Path(job["path"]).parent, measured[job["id"]]
+    fetch_log()
+    with lock:
+        logs, cfg = [dict(log)], Settings(**asdict(settings))
+        left_out = list(job["left_out"])
+    if (folder / "log.json").exists():
+        logs.insert(0 if log["source"] != "from file" else 1, json.loads((folder / "log.json").read_text("utf-8")))
+    shots = [s for s in data["shots"] if s["n"] not in left_out]
+    message, note = None, ""
+    for one in logs:
+        found, said = match_log(shots, data["info"], one["text"], one["when"])
+        message = message or said
+        if any(s.get("robot") for s in found):
+            shots, message = found, said
+            note = "" if one["source"] == "robot" else f" (log: {one['source']})"
+            (folder / "log.json").write_text(json.dumps(one), "utf-8")
+            break
+    tried[job["id"]] = run_of(log["text"])
+    result = summary(shots, data["info"], message + note, cfg)
+    # not write_text, it doubles the line ends on Windows
+    (folder / "shots.csv").write_bytes(to_csv([(job["name"], shots)]).encode())
+    result["shots"] = [{k: v for k, v in s.items() if k not in ("path", "path_frames")} for s in shots]
+    with lock:
+        if job["status"] != "deleting":
+            job.update(status="done", result=result, version=time.time())
+
+
+def measure_job(job):
+    """Finds the shots in a video, and says in the terminal how that's going."""
+    folder, said = Path(job["path"]).parent, 0
+
+    def progress(step, done, left):
+        nonlocal said
+        job.update(progress=done, step=step, left=left)
+        if left is not None and time.monotonic() - said > 10:
+            said = time.monotonic()
+            print(f"  {job['name']}: {step.lower()}, {100 * done:.0f}% done, about {left:.0f} s left")
+
+    print(f"{job['name']}: started")
+    data = measure_video(job["path"], Settings(**asdict(settings)), progress)
+    info = data["info"]
+    print(f"{job['name']}: {len(data['shots'])} shots. Looked through {info['frames']} frames in "
+          f"{info['look_seconds']:.0f} s, then measured {info['frames_measured']} of them in "
+          f"{info['measure_seconds']:.0f} s")
+    cv2.imwrite(str(folder / "paths.jpg"), data.pop("image"))
+    (folder / "overlay.json").write_text(json.dumps(data.pop("overlay")))
+    (folder / "measured.json").write_text(json.dumps(dict(data, name=job["name"]), default=float), "utf-8")
+    measured[job["id"]] = data
+    job["left_out"] = []
+    (folder / "left_out.json").unlink(missing_ok=True)  # the shots can have other numbers now
+
+
 def worker():
     while True:
-        job_id = work.get()
+        job_id, measure = work.get()
         with lock:
             job = jobs.get(job_id)
             if not job or job["status"] == "deleting":
                 continue
-            job.update(status="working", progress=0, error=None)
+            if measure:
+                job.update(status="working", progress=0, step="Starting", left=None, error=None)
         try:
-            fetch_log()
-            with lock:
-                text, when, source, cfg = log["text"], log["when"], log["source"], Settings(**asdict(settings))
-            result = analyze(job["path"], text, cfg, when, lambda p: job.update(progress=p))
-            folder = Path(job["path"]).parent
-            cv2.imwrite(str(folder / "paths.jpg"), result.pop("image"))
-            # not write_text, it doubles the line ends on Windows
-            (folder / "shots.csv").write_bytes(to_csv([(job["name"], result["shots"])]).encode())
-            (folder / "overlay.json").write_text(json.dumps(result.pop("overlay")))
-            for s in result["shots"]:
-                del s["path"], s["path_frames"]
-            if source and source != "robot":
-                result["sync"] += f" (log: {source})"
-            job.update(status="done", result=result, version=time.time())
+            if measure:
+                measure_job(job)
+            compare(job)
         except ShotError as e:
             job.update(status="error", error=str(e))
         except Exception:
             traceback.print_exc()
             job.update(status="error", error="Something broke. The details are in the terminal on the computer.")
+
+
+def load_videos():
+    """Puts the videos from last time back on the page. Ones that were measured only need their log matched."""
+    for folder in sorted((f for f in DATA.glob("*") if f.name.isdigit()), key=lambda f: int(f.name)):
+        if not (folder / "video.mp4").exists():
+            continue
+        name = time.strftime("Video from %b %d, %H:%M", time.localtime(int(folder.name) / 1000))
+        job = jobs[folder.name] = dict(id=folder.name, name=name, path=str(folder / "video.mp4"), status="kept",
+                                       progress=0, error=None, video=True, left_out=[])
+        try:
+            data = json.loads((folder / "measured.json").read_text("utf-8"))
+            job["name"] = data.pop("name")
+            if (folder / "left_out.json").exists():
+                job["left_out"] = json.loads((folder / "left_out.json").read_text())
+            measured[folder.name] = data
+            work.put((folder.name, False))
+        except (OSError, ValueError, KeyError):
+            pass  # never measured, so it waits for the button
 
 
 def make_playable(job):
@@ -149,7 +217,7 @@ def queue_job(job):
         if job["status"] == "deleting":
             return
         job.update(status="waiting", progress=0, video=True)
-    work.put(job["id"])
+    work.put((job["id"], True))
 
 
 def matched_videos():
@@ -173,7 +241,7 @@ def delete_job(job):
     """Deletes a video and its results from this computer. The phone keeps its own copy."""
     with lock:
         before = job["status"]
-        if before not in ("done", "error", "waiting") or job.get("copy") == "making":
+        if before not in ("done", "error", "waiting", "kept") or job.get("copy") == "making":
             raise ShotError("Shot Lab is still working on that video. Try again when it's done.")
         job["status"] = "deleting"
     for wait in (0, 0.2, 0.5, 1, 2):  # Windows can't delete a file while the page is still loading it
@@ -191,6 +259,7 @@ def delete_job(job):
         raise ShotError("That video is open somewhere else. Close it and try again.")
     with lock:
         del jobs[job["id"]]
+        measured.pop(job["id"], None)
 
 
 def my_ip():
@@ -337,6 +406,9 @@ class Handler(BaseHTTPRequestHandler):
             if begin:
                 threading.Thread(target=make_playable, args=(job,), daemon=True).start()
             return self.reply({"ok": True})
+        if url.path in ("/api/measure", "/api/leave_out"):
+            return self.change_video(url.path, body)
+        remeasure = False
         try:
             if url.path == "/api/log":
                 text = body.decode()
@@ -350,6 +422,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
                 for k, v in values.items():
                     setattr(settings, k, v)
+                remeasure = True
             elif url.path != "/api/rerun":
                 return self.reply({"error": "not found"}, code=404)
         except ShotError as e:
@@ -359,8 +432,29 @@ class Handler(BaseHTTPRequestHandler):
         # any of these changes the answer, so redo the newest video
         if jobs:
             newest = list(jobs.values())[-1]
-            if newest["status"] in ("done", "error"):
-                queue_job(newest)
+            if remeasure or newest["id"] not in measured:
+                if newest["status"] in ("done", "error"):
+                    queue_job(newest)
+            else:
+                work.put((newest["id"], False))
+        self.reply({"ok": True})
+
+    def change_video(self, path, body):
+        """Measure a video again, or leave a shot out of the numbers (or put it back)."""
+        try:
+            asked = json.loads(body)
+            job, shot = jobs[asked["id"]], int(asked.get("shot", 0))
+        except (ValueError, KeyError, TypeError):
+            return self.reply({"error": "not found"}, code=404)
+        if job["status"] not in ("done", "error", "kept"):
+            return self.reply({"error": "Shot Lab is still working on that video."}, code=409)
+        if path == "/api/measure":
+            queue_job(job)
+        elif job["id"] in measured:
+            with lock:
+                job["left_out"] = sorted(set(job["left_out"]) ^ {shot})
+            Path(job["path"]).with_name("left_out.json").write_text(json.dumps(job["left_out"]))
+            work.put((job["id"], False))
         self.reply({"ok": True})
 
     def use_phone(self, path, body):
@@ -415,6 +509,7 @@ def main():
 
     server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     server.phone_url = f"http://{my_ip()}:{args.port}"
+    load_videos()
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=watch_robot, daemon=True).start()
     print(f"Shot Lab is running.\n  On this computer: http://localhost:{args.port}\n  On the phone:     {server.phone_url}")

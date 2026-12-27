@@ -143,7 +143,7 @@ $('settings').onsubmit = e => { e.preventDefault(); post('/api/settings', JSON.s
 function table(head, rows) {
   const box = el('div', null, 'scroll'), t = el('table'), h = el('tr')
   head.forEach(c => h.append(el('th', c))); t.append(h)
-  rows.forEach(r => { const tr = el('tr'); r.forEach(c => tr.append(el('td', c))); t.append(tr) })
+  rows.forEach(r => { const tr = el('tr'); r.forEach(c => { const td = el('td'); td.append(c); tr.append(td) }); t.append(tr) })
   box.append(t); return box
 }
 
@@ -290,12 +290,27 @@ function spreads(groups, causes) {
   return box
 }
 
+function measureButton(job) {
+  const b = el('button', job.result || job.error ? 'Measure again' : 'Measure', 'button plain')
+  b.onclick = () => { b.disabled = true; post('/api/measure', JSON.stringify({ id: job.id })) }
+  return b
+}
+function leaveOutButton(job, n) {
+  const b = el('button', job.left_out.includes(n) ? 'Put back' : 'Leave out', 'button plain')
+  b.setAttribute('aria-label', b.textContent + ' shot ' + n)
+  b.onclick = () => { b.disabled = true; post('/api/leave_out', JSON.stringify({ id: job.id, shot: n })) }
+  return b
+}
+const timeLeft = s => s == null ? 'Working out how long it takes…' : s < 60 ? `About ${Math.max(1, Math.round(s))} s left` : `About ${Math.floor(s / 60)} min ${Math.round(s % 60)} s left`
+
 function show(job) {
   const card = el('div', null, 'card'); card.append(el('h2', job.name))
-  if (['done', 'error', 'waiting'].includes(job.status) && job.copy != 'making') card.prepend(deleteButton(job))
-  if (job.status == 'error') { card.append(el('p', job.error, 'error')); if (job.video) card.append(player(job)); return card }
+  if (['done', 'error', 'waiting', 'kept'].includes(job.status) && job.copy != 'making') card.prepend(deleteButton(job))
+  if (job.status == 'error') { card.append(el('p', job.error, 'error')); if (job.video) card.append(measureButton(job), player(job)); return card }
+  if (job.status == 'kept') { card.append(el('p', "From last time, not measured yet.", 'soft'), measureButton(job), player(job)); return card }
   if (job.status != 'done') {
-    card.append(el('p', { uploading: 'Receiving video…', copying: 'Copying the video from the phone…', waiting: 'Waiting…', deleting: 'Deleting…', working: 'Finding shots…' }[job.status], 'soft'))
+    card.append(el('p', { uploading: 'Receiving video…', copying: 'Copying the video from the phone…', waiting: 'Waiting…', deleting: 'Deleting…', working: job.step + '…' }[job.status], 'soft'))
+    if (job.status == 'working') card.append(el('p', `${Math.round(100 * job.progress)}% done. ${timeLeft(job.left)}`, 'soft'))
     const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying') card.append(p); if (job.video) card.append(player(job)); return card
   }
   const r = job.result
@@ -311,12 +326,13 @@ function show(job) {
   card.append(el('p', "Landing spread is an estimate of short/long misses at goal height. A side view can't see left/right misses.", 'soft'))
   const img = el('img', null, 'shot'); img.src = `/result/${job.id}/paths.jpg?${job.version}`; img.alt = 'Tracked path of every shot'; card.append(img)
   const d = el('details'); d.append(el('summary', 'Every shot'))
-  d.append(table(['Shot', 'Ball', 'Exit ft/s', 'Angle°', 'Flywheel', 'Target', 'Dip', 'Since last', 'Battery', 'Turret moved'], r.shots.map(s => [s.n, s.color,
+  d.append(table(['Shot', 'Ball', 'Exit ft/s', 'Angle°', 'Flywheel', 'Target', 'Dip', 'Since last', 'Battery', 'Turret moved', ''], r.shots.map(s => [s.n, s.color,
     num(ft(s.speed), 2), num(s.angle, 1), num(s.robot?.velocity, 0), num(s.robot?.target, 0), num(s.robot?.dip, 0),
-    unit(s.robot?.since, 1, ' s'), unit(s.robot?.battery, 2, ' V'), unit(s.robot?.turret_moved, 1, '°')])))
+    unit(s.robot?.since, 1, ' s'), unit(s.robot?.battery, 2, ' V'), unit(s.robot?.turret_moved, 1, '°'), leaveOutButton(job, s.n)])))
+  if (job.left_out.length) { const p = el('p', 'Left out by you: '); job.left_out.forEach(n => p.append(`shot ${n} `, leaveOutButton(job, n), ' ')); d.append(p); d.open = true }
   card.append(d)
   const a = el('a', 'Download CSV'); a.href = `/result/${job.id}/shots.csv`; a.download = 'shots.csv'; card.append(a)
-  card.append(el('p', `${r.info.fps} fps, gravity check ${num(r.info.gravity, 0)} in/s² (about 425 is right)`, 'soft'))
+  card.append(el('p', `${r.info.fps} fps, gravity check ${num(r.info.gravity, 0)} in/s² (about 425 is right). Measured in ${num(r.info.look_seconds + r.info.measure_seconds, 0)} s.`, 'soft'), measureButton(job))
   return card
 }
 
