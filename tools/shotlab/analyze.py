@@ -10,6 +10,7 @@ import queue
 import struct
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -884,23 +885,33 @@ def average(values):
     return dict(mean=float(np.mean(values)), sd=float(np.std(values, ddof=1)) if len(values) > 1 else None)
 
 
-def setting(shot):
+def same_kp(robots):
+    """{kP: the kP to show for it}. A worked-out kP is a little off, so ones within 3% count as the same."""
+    count = Counter(r["kp"] for r in robots if r.get("kp"))
+    recorded = {r["kp"] for r in robots if r.get("kp") and not r.get("kp_worked_out")}
+    show = {}
+    for kp in sorted(count, key=lambda k: (k not in recorded, -count[k], k)):  # recorded first, then the most common
+        show[kp] = next((s for s in show.values() if abs(kp / s - 1) < 0.03), kp)
+    return show
+
+
+def setting(shot, kps):
     """Shots are only compared with others at the same flywheel target, hood position and kP."""
     r = shot.get("robot")
-    return (round(r["target"]), None if r["hood"] is None else round(r["hood"], 3), r.get("kp")) if r else None
+    return (round(r["target"]), None if r["hood"] is None else round(r["hood"], 3), kps.get(r.get("kp"))) if r else None
 
 
 def by_setting(shots):
-    groups = {}
+    groups, kps = {}, same_kp([s["robot"] for s in shots if s.get("robot")])
     for s in shots:
-        groups.setdefault(setting(s), []).append(s)
+        groups.setdefault(setting(s, kps), []).append(s)
     return sorted(groups.items(), key=lambda kv: (kv[0] is None, kv[0] and (kv[0][0], kv[0][1] or 0, kv[0][2] or 0)))
 
 
 def summarize(shots):
     """One entry per flywheel target + hood position + kP (or one for everything if there's no robot data)."""
     return [dict(target=key and key[0], hood=key and key[1], kp=key and key[2], shots=len(g),
-                 kp_worked_out=any(s["robot"].get("kp_worked_out") for s in g) if key else False,
+                 kp_worked_out=all(s["robot"].get("kp_worked_out") for s in g) if key else False,
                  speed=average([s["speed"] for s in g]), angle=average([s["angle"] for s in g]),
                  speed_noise=float(np.sqrt(np.mean([s["noise"] ** 2 for s in g]))),
                  velocity=average([s["robot"]["velocity"] for s in g]) if key else None,
@@ -1051,7 +1062,7 @@ def match_log(shots, info, log_text, now=None):
     for i, t in when.items():
         shots[i]["robot"] = robot_values(log, t, t - shots[i]["video_t"] + shots[i - 1]["video_t"] if i else None)
     robots = [s["robot"] for s in shots if "robot" in s]
-    kps = {r["kp"] for r in robots} - {None}
+    kps = set(same_kp(robots).values())
     if len(kps) == 1:  # it never changed, so a shot where it couldn't be worked out had the same one
         for r in robots:
             if r["kp"] is None:

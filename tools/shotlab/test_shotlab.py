@@ -195,6 +195,14 @@ class ShotLogTest(unittest.TestCase):
             for shot in np.arange(t - 1, t + 1, 0.3):
                 self.assertEqual(shooter_kp(log, shot), (kp, True))
 
+    def test_shots_with_almost_the_same_kp_are_averaged_together(self):
+        def shot(n, kp, worked_out):
+            return dict(n=n, speed=200 + n, angle=60, noise=0.1,
+                        robot=dict(target=1500, hood=0.7, velocity=1500, kp=kp, kp_worked_out=worked_out))
+        kps = [(0.000501, True), (0.0005, True), (0.0005, True), (0.00623, True), (0.00623, True), (0.0062, False)]
+        groups = summarize([shot(i, *k) for i, k in enumerate(kps)])
+        self.assertEqual([(g["kp"], g["shots"]) for g in groups], [(0.0005, 3), (0.0062, 3)])
+
     def test_kp_is_left_out_when_unknown(self):
         log = read_log(controlled_log([0.0024]))[0]
         log["power"] = np.random.default_rng(3).uniform(0.6, 0.8, len(log["t"]))
