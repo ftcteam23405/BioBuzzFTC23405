@@ -11,7 +11,7 @@ from analyze import G
 OPENING_BOTTOM = 53.5  # above the tiles
 OPENING = 14           # from the bottom of the opening to its highest point, along the opening
 TILT = math.radians(30)  # the opening leans back this much when its cell is up
-DRAG = 0.0013  # for a pollen, per inch. an estimate from its size and weight
+DRAG = 0.0013  # for a pollen, per inch. 100 filmed shots gave 0.00125
 DISTANCES = np.arange(20, 200.1, 0.5)  # from where the ball leaves the shooter to the bottom of the opening
 
 

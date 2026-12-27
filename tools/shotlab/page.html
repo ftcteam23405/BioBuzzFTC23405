@@ -234,7 +234,7 @@ function hiveTable(groups) {
       return [(g.target ?? 'Not matched to the robot') + (g.each.some(star) ? '*' : ''), num(g.hood, 2), g.kp ?? '–', part(r, d), best ? num(best.at, 1) + ' in' : 'None', best ? part(r, best.at) : '–', higher ? num(higher.at, 1) + ' in' : 'None', `${g.each.filter(s => s.hive_filmed).length} of ${g.each.length}`]
     })))
   }
-  draw(hiveDistance); box.append(distanceSlider(ranges, hiveDistance, draw), spot, el('p', "Distances are less certain for settings where few shots were fully filmed, down to the opening. The rest of those paths is worked out, and may come out a few inches short.", 'soft'), el('p', HIVE_NOTE, 'soft'), exitHeightForm()); return box
+  draw(hiveDistance); box.append(distanceSlider(ranges, hiveDistance, draw), spot, el('p', "Distances are less certain for settings where few shots were fully filmed, down to the opening. The rest of those paths is worked out, and can be several inches off, short or long.", 'soft'), el('p', HIVE_NOTE, 'soft'), exitHeightForm()); return box
 }
 
 // one player per video, kept while its card is redrawn so it doesn't jump back to the start
