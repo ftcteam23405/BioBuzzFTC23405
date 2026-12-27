@@ -110,6 +110,16 @@ button.count { min-width: 38px; padding: 5px 8px } button.count[aria-pressed=fal
   </div>
 </div>
 
+<details class="card desktop">
+  <summary>Move to another computer</summary>
+  <p>Save everything to one file, copy it to the other computer, and load it there. Videos that are already there stay as they are.</p>
+  <div class="row"><a class="button plain" href="/everything.zip" download>Save everything</a>
+  <label class="button plain">Load a saved file<input type="file" id="everything" accept=".zip"></label></div>
+  <p class="soft">The file has all the videos in it, so it's big. A USB drive is the easiest way to move it.</p>
+  <progress id="loading" max="1" value="0" hidden></progress>
+  <p id="loaded" role="status"></p>
+</details>
+
 <details class="card">
   <summary>Settings and robot log</summary>
   <form id="settings">
@@ -139,6 +149,20 @@ async function post(url, body) {
   const r = await fetch(url, { method: 'POST', body }).catch(() => null)
   $('problem').textContent = !r ? "Can't reach the computer." : r.ok ? '' : (await r.json()).error
   refresh()
+}
+
+$('everything').onchange = e => {
+  const file = e.target.files[0]; if (!file) return
+  const x = new XMLHttpRequest(), bar = $('loading')
+  x.open('POST', '/api/everything')
+  x.upload.onprogress = p => { bar.hidden = false; bar.value = p.loaded / p.total; if (p.loaded == p.total) $('loaded').textContent = 'Unpacking…' }
+  x.onload = x.onerror = () => {
+    bar.hidden = true; e.target.value = ''
+    let said = {}; try { said = JSON.parse(x.responseText) } catch { }
+    $('loaded').textContent = x.status == 200 ? (said.new ? `Added ${said.new} video${said.new > 1 ? 's' : ''}.` : 'Every video in that file is already here.') : said.error ?? "That didn't work. Try again."
+    refresh()
+  }
+  $('loaded').textContent = ''; x.send(file)
 }
 
 $('video').onchange = e => {

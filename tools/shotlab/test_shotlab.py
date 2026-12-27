@@ -7,6 +7,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -15,6 +16,7 @@ import imageio_ffmpeg
 import numpy as np
 
 import links
+import move
 import shotlab
 from analyze import G, LOOK_EVERY, Settings, Track, analyze, average, first_look, flying_parts, join_runs, \
     match_log, measure, read_log, robot_values, shooter_kp, summarize, sync
@@ -526,6 +528,44 @@ class SameSpotTest(PageTest):
         first["status"] = "working"
         self.filmed(31.2, self.background())
         self.assertEqual(first["status"], "working")
+
+
+class MoveTest(PageTest):
+    """Taking everything to another computer."""
+    def test_everything_comes_along_and_nothing_is_overwritten(self):
+        url = f"http://127.0.0.1:{self.server.server_port}"
+        jobs = [self.video("done"), self.video("done"), self.video("copying")]
+        for job in jobs[:2]:
+            Path(job["path"]).with_name("left_out.json").write_text("[3]")
+        for name in ("logs/100.json", "scales/new spot.jpg"):
+            (shotlab.DATA / name).parent.mkdir(exist_ok=True)
+            (shotlab.DATA / name).write_bytes(b"saved")
+        saved = urllib.request.urlopen(url + "/everything.zip").read()
+
+        with tempfile.TemporaryDirectory() as other, mock.patch.object(shotlab, "DATA", Path(other)):
+            shotlab.jobs.clear()
+            here = Path(other) / jobs[0]["id"]
+            here.mkdir()
+            (here / "video.mp4").write_bytes(b"x")
+            (here / "left_out.json").write_text("[5]")
+            asked = urllib.request.Request(url + "/api/everything", saved)
+            self.assertEqual(json.loads(urllib.request.urlopen(asked).read())["new"], 1)
+            self.assertEqual(list(shotlab.jobs), [j["id"] for j in jobs[:2]])
+            self.assertEqual((here / "left_out.json").read_text(), "[5]")
+            self.assertEqual((Path(other) / jobs[1]["id"] / "left_out.json").read_text(), "[3]")
+            self.assertEqual((Path(other) / "scales/new spot.jpg").read_bytes(), b"saved")
+            self.assertEqual(list(Path(other).rglob("*.part")), [])
+            with self.assertRaises(urllib.error.HTTPError):  # a download that was cut off
+                urllib.request.urlopen(urllib.request.Request(url + "/api/everything", saved[:-30]))
+
+    def test_names_in_the_file_cant_leave_the_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file, data = Path(folder) / "bad.zip", Path(folder) / "data"
+            with zipfile.ZipFile(file, "w") as z:
+                for name in ("../out.json", "logs/../../out.json", "/tmp/out.json", "1/run.py"):
+                    z.writestr(name, "x")
+            self.assertEqual(move.load_all(data, file), set())
+            self.assertEqual([f.name for f in Path(folder).iterdir()], ["bad.zip"])
 
 
 class LinkLogsTest(PageTest):

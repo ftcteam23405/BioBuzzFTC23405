@@ -17,6 +17,7 @@ import time
 import traceback
 import urllib.request
 import webbrowser
+import zipfile
 from dataclasses import asdict, fields
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,6 +28,7 @@ import cv2
 from analyze import EXPECTED_G, Settings, ShotError, background_points, ball_widths, first_picture, frame_count, join_runs, \
     match_log, measure_video, read_log, same_place, summarize, summary, to_csv, with_width
 from links import mark_logs, read_json, runs_of
+from move import load_all, save_all
 from phone import Phone, PhoneError
 
 HERE = Path(__file__).parent
@@ -330,9 +332,9 @@ def worker():
 
 
 def load_videos():
-    """Puts the videos from last time back on the page. Ones that were measured only need their log matched."""
+    """Puts the videos from last time, or from another computer, on the page. Ones that were measured only need their log matched."""
     for folder in sorted((f for f in DATA.glob("*") if f.name.isdigit()), key=lambda f: int(f.name)):
-        if not (folder / "video.mp4").exists():
+        if folder.name in jobs or not (folder / "video.mp4").exists():
             continue
         name = time.strftime("Video from %b %d, %H:%M", time.localtime(int(folder.name) / 1000))
         job = jobs[folder.name] = dict(id=folder.name, name=name, path=str(folder / "video.mp4"), status="kept",
@@ -508,6 +510,39 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass  # the browser hangs up whenever it has enough
 
+    def send_everything(self):
+        with lock:
+            busy = [k for k, j in jobs.items() if j["status"] in ("uploading", "copying", "deleting")]
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", f'attachment; filename="shot-lab-{time.strftime("%Y-%m-%d")}.zip"')
+        self.end_headers()
+        try:
+            save_all(DATA, self.wfile, busy)
+        except OSError:
+            traceback.print_exc()  # cancelled, or a file went away. the zip has no ending then, so it won't load
+
+    def take_everything(self, size):
+        if not self.at_computer():
+            return self.reply({"error": "Only the computer running Shot Lab can do that."}, code=403)
+        DATA.mkdir(parents=True, exist_ok=True)
+        file = DATA / f"loading-{time.time_ns()}.part"
+        try:
+            if shutil.disk_usage(DATA).free < 2.1 * size:  # the file and what's in it
+                return self.reply({"error": "There isn't enough free space on this computer."}, code=507)
+            with open(file, "wb") as f:
+                while size and (chunk := self.rfile.read(min(1 << 20, size))):
+                    f.write(chunk)
+                    size -= len(chunk)
+            new = load_all(DATA, file)
+        except (zipfile.BadZipFile, EOFError, OSError, ValueError):
+            traceback.print_exc()
+            return self.reply({"error": "That file isn't complete, or it isn't from Shot Lab. Save it again."}, code=400)
+        finally:
+            file.unlink(missing_ok=True)
+        load_videos()
+        self.reply({"ok": True, "new": len(new)})
+
     def at_computer(self):
         """The phone's camera is only for whoever sits at this computer, not everyone on the WiFi."""
         return self.client_address[0] == "127.0.0.1"
@@ -525,6 +560,8 @@ class Handler(BaseHTTPRequestHandler):
                                    recording=phone.recording, wireless=phone.wireless, pair=phone.pair_note))
         if path == "/all.csv":
             return self.reply(to_csv(matched_videos()).encode(), "text/csv")
+        if path == "/everything.zip" and self.at_computer():
+            return self.send_everything()
         if path == "/phone.jpg" and self.at_computer():
             try:
                 turn = int(parse_qs(url.query).get("turn", ["0"])[0])
@@ -558,6 +595,8 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", 0))
         except ValueError:
             size = -1
+        if url.path == "/api/everything" and size > 0:
+            return self.take_everything(size)
         if not 0 <= size <= MAX_UPLOAD:
             return self.reply({"error": "That file is too big."}, code=413)
         if url.path == "/api/video":

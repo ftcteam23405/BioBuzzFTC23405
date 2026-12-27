@@ -71,6 +71,11 @@ Android Studio's SDK Manager.
 
 Set the exact ball diameters under Settings. A wrong size shifts every speed by the same percent.
 
+## Move to another computer
+Open **Move to another computer** on the page, press **Save everything**, and copy the file over, for example on a USB
+drive. On the other computer, set Shot Lab up as above and press **Load a saved file** in the same place. The phone has to
+be connected again there. Don't put the file on GitHub, because the videos are in it.
+
 ## Problems
 - **Page won't open on the phone:** both need the robot's WiFi. Turn off mobile data if the phone keeps leaving it.
 - **Robot not found:** `python shotlab.py --robot <address>`, or open `http://192.168.43.1:8080/shotlog` in a browser,
