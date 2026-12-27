@@ -20,7 +20,7 @@ import move
 import shotlab
 from analyze import G, LOOK_EVERY, Settings, Track, analyze, average, first_look, flying_parts, join_runs, \
     match_log, measure, read_log, robot_values, shooter_kp, summarize, sync
-from hive import distances_in
+from hive import distances_in, filmed_to_opening
 
 PX = 14          # px per inch
 DRAG = 0.0014    # 1/in, about right for a holey ball
@@ -562,6 +562,11 @@ class HiveTest(unittest.TestCase):
         near, _ = distances_in(self.shot(235, 62), 240, 16, 2.8)
         self.assertGreater(near, 60)  # it can also go in from 28 in away, going up
 
+    def test_knows_if_it_was_filmed_to_the_opening(self):
+        for seconds, filmed in ((0.5, False), (1.1, True)):
+            self.assertEqual(filmed_to_opening(self.shot(235, 70, seconds).tolist(), 16), filmed)
+        self.assertFalse(filmed_to_opening(self.shot(150, 70).tolist(), 16))  # never got that high
+
     def test_too_slow_never_goes_in(self):
         self.assertEqual(distances_in(self.shot(150, 70), 240, 16, 2.8), [])
 
@@ -612,6 +617,17 @@ class MoveTest(PageTest):
             self.assertEqual(list(Path(other).rglob("*.part")), [])
             with self.assertRaises(urllib.error.HTTPError):  # a download that was cut off
                 urllib.request.urlopen(urllib.request.Request(url + "/api/everything", saved[:-30]))
+
+    def test_loading_again_finishes_a_video_that_was_cut_off(self):
+        job = self.video("done")
+        with tempfile.TemporaryDirectory() as folder:
+            file, data = Path(folder) / "all.zip", Path(folder) / "data"
+            move.save_all(shotlab.DATA, file)
+            (data / job["id"]).mkdir(parents=True)
+            (data / job["id"] / "start.jpg").write_bytes(b"x")
+            self.assertEqual(move.load_all(data, file), {job["id"]})
+            self.assertTrue((data / job["id"] / "video.mp4").exists())
+            self.assertEqual(move.load_all(data, file), set())
 
     def test_names_in_the_file_cant_leave_the_folder(self):
         with tempfile.TemporaryDirectory() as folder:

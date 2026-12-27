@@ -928,6 +928,7 @@ def summarize(shots):
                  velocity=average([s["robot"]["velocity"] for s in g]) if key else None,
                  each=[dict(n=s["n"], video=s.get("video"), speed=s["speed"], angle=s["angle"],
                             hive=s.get("hive"), hive_higher=s.get("hive_higher"),
+                            hive_filmed=s.get("hive_filmed"),
                             **{k: (s.get("robot") or {}).get(k) for k in ("velocity", "dip", "since", "battery", "ball")})
                        for s in g])
             for key, g in by_setting(shots)]

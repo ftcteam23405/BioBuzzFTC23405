@@ -27,7 +27,7 @@ import cv2
 
 from analyze import EXPECTED_G, Settings, ShotError, background_points, ball_widths, first_picture, frame_count, join_runs, \
     match_log, measure_video, read_log, same_place, summarize, summary, to_csv, with_width
-from hive import distances_in, rest_of_path
+from hive import distances_in, filmed_to_opening, rest_of_path
 from links import mark_logs, read_json, runs_of
 from move import load_all, save_all
 from phone import Phone, PhoneError
@@ -292,6 +292,7 @@ def add_hive(shots, info):
         path = [((px - x) * side * inch, (y - py) * inch) for px, py in s["path"]]
         ball = getattr(settings, s["color"] + "_in")
         s["hive"] = distances_in(path, info["fps"], exit_height(), ball)
+        s["hive_filmed"] = filmed_to_opening(path, exit_height())
         rest = rest_of_path(path, info["fps"])
         if rest is not None:  # to draw it, down to a bit below the opening
             rest = [p for p in rest[::5].tolist() if p[1] > 45 - exit_height() or len(path) < 2 or p[1] > path[-1][1]]

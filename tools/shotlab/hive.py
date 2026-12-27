@@ -43,6 +43,11 @@ def whole_path(path, fps):
     return np.column_stack([np.interp(fine, i, path[:, k]) for k in (0, 1)])
 
 
+def filmed_to_opening(path, exit_height):
+    """Whether the ball was still in the picture when it had come down to the bottom of the opening."""
+    return path[-1][1] <= OPENING_BOTTOM - exit_height and max(up for _, up in path) > OPENING_BOTTOM - exit_height
+
+
 def distances_in(path, fps, exit_height, ball):
     """[nearest, furthest] the hive can be for this shot to go in, [] if it never does, None if there's no telling.
     path: (forward, up) in inches from where the ball leaves the shooter. ball: its diameter."""

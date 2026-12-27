@@ -26,7 +26,8 @@ def load_all(data, file):
     """Adds the videos from a saved file. Anything that's already here stays as it is. Returns the ids of new videos."""
     with zipfile.ZipFile(file) as z:
         files = [i for i in z.infolist() if VIDEO_FILE.fullmatch(i.filename) or OTHER_FILE.fullmatch(i.filename)]
-        new = {m[1] for i in files if (m := VIDEO_FILE.fullmatch(i.filename)) and not (data / m[1]).exists()}
+        files.sort(key=lambda i: i.filename.endswith("/video.mp4"))  # last, so a video that has one is complete
+        new = {m[1] for i in files if (m := VIDEO_FILE.fullmatch(i.filename)) and not (data / m[1] / "video.mp4").exists()}
         for info in files:
             video, to = VIDEO_FILE.fullmatch(info.filename), data / info.filename
             if video and video[1] not in new or to.exists():
