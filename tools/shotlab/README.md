@@ -47,6 +47,7 @@ Android Studio's SDK Manager.
   means a more consistent shooter. With fewer than 5 shots it's only a rough guess.
 - Next to those are the flywheel target, hood position and kP the robot was set to. The hood position is the servo
   setting, not degrees. Older recordings don't have kP, so it's worked out from the motor power and marked that way.
+  If you know what it was, add a line like `# kP=0.0062` at the top of the text in that video's `log.json`.
 - Pixels are turned into inches with the ball's width. The light changes how wide it looks, so videos filmed from the
   same spot share one width. If you move the phone, its videos get their own.
 - For the true speed, film something of a known size held where the balls leave the shooter. Then put that video's

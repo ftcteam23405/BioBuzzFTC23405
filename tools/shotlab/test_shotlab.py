@@ -189,6 +189,10 @@ class ShotLogTest(unittest.TestCase):
         log = read_log(controlled_log([0.000242, 0.0062], recorded=True))[0]
         self.assertEqual([shooter_kp(log, t) for t in (4, 12)], [(0.000242, False), (0.0062, False)])
 
+    def test_known_kp_added_to_an_older_recording(self):
+        log = read_log("# kP=0.0062318\n" + controlled_log([0.0062318]))[0]
+        self.assertEqual(shooter_kp(log, 4), (0.00623, False))
+
     def test_kp_worked_out_for_older_recordings(self):
         log = read_log(controlled_log([0.0005, 0.0024, 0.0062]))[0]
         for t, kp in ((4, 0.0005), (12, 0.0024), (20, 0.0062)):

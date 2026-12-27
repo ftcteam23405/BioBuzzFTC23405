@@ -730,6 +730,8 @@ def read_log(text):
         raise ShotError("That isn't a shot log from the robot.")
     for k in ("power", "turret", "current", "kP"):  # older logs don't have all of these
         log[k] = np.array([float(r.get(k) or "nan") for r in table])
+    if "kP" in meta and np.isnan(log["kP"]).all():  # added by hand to an older log, when it's known what it was set to
+        log["kP"][:] = meta["kP"]
     if len(log["t"]) < 10:
         raise ShotError("The robot's shot log is empty. Run teleop, shoot, then press Stop.")
     return log, meta

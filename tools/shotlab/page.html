@@ -336,7 +336,7 @@ function mainNumbers(groups) {
   one('Exit angle, mean', num(g.angle.mean, 1) + '°', 'Standard deviation ' + unit(g.angle.sd, 1, '°'))
   if (g.target != null) one('Flywheel target, ticks/s', String(g.target), `Was at ${num(g.velocity?.mean, 0)} before the shots on average`)
   if (g.hood != null) one('Hood position', num(g.hood, 2), 'Servo setting, 0 to 1')
-  if (g.kp != null) one('Flywheel kP', String(g.kp), g.kp_worked_out ? 'Worked out from motor power, not recorded' : 'Recorded by the robot')
+  if (g.kp != null) one('Flywheel kP', String(g.kp), g.kp_worked_out ? 'Worked out from motor power, not recorded' : 'What the robot was set to')
   return box
 }
 
