@@ -155,7 +155,7 @@ class AverageTest(unittest.TestCase):
 
 
 def real_log(balls, rng, seconds=None, current=True):
-    """Like sohum's ShooterTester runs: speed in steps of 20 that a ball only drops by about 30, a flywheel that
+    """Like real ShooterTester runs: speed in steps of 20 that a ball only drops by about 30, a flywheel that
     overshoots and wanders, and a motor current that goes up by about 0.2 A."""
     t = np.cumsum(rng.uniform(0.014, 0.026, int((seconds or max(balls) + 4) / 0.02)))
     v = 1550 * (1 - np.exp(-t / 0.4)) + 45 * np.exp(-(t - 2) ** 2 / 0.3) + 12 * np.sin(1.3 * t + rng.uniform(0, 6))

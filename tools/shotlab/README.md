@@ -15,8 +15,8 @@ Film your shots in slow-mo, send the video from your phone, get how consistent t
 3. Prop the phone 6-8 ft to the side, level and square to the shot. Use 240 fps slow-mo and lots of light. A little
    hand shake gets corrected, but a tripod is better. Avoid bright windows behind the ball.
    Leave the ball's path clear, with nothing yellow or blue moving behind it.
-4. Run Teleop or ShooterTester and shoot 5 or more balls, with **uneven gaps** between them. That pattern is how the video gets
-   matched to the robot, so keep the robot still and film every shot in one clip.
+4. Run Teleop or ShooterTester and shoot 5 or more balls, with **uneven gaps** between them. That pattern is how the
+   video gets matched to the robot, so keep the robot still and film every shot in one clip.
 5. Press **Stop** on the driver station. That saves the log.
 6. Scan the code on the computer with the phone and pick the video. Results show up on both.
 
@@ -52,13 +52,14 @@ Android Studio's SDK Manager.
   same spot share one width. If you move the phone, its videos get their own.
 - For the true speed, film something of a known size held where the balls leave the shooter. Then put that video's
   `start.jpg` in `data/scales` as `<name>.jpg`, with a `<name>.json` like `{"px_per_inch": 10.5}`, and restart. Every
-  video from that spot uses it, without measuring again.
+  video from that spot uses it, without measuring again. Videos from an older spot without one get an asterisk.
 - Shots with a different flywheel target, hood position or kP are never averaged together.
 - **All videos together** has buttons to show only some flywheel targets, hood positions or kPs, for the table and the
   plots. **Compare any two things** plots one dot per shot, with what you pick on each axis.
 - **Plots** shows every shot in order (to see if later shots drift), a bell curve with the same mean and standard
   deviation, and a box plot. The numbers on the dots are shot numbers.
-- With 2 or more matched videos, a card at the top puts all their shots together. Keep the phone in the same place.
+- With 2 or more matched videos, a card at the top puts all their shots together. Click a row to see its videos.
+  Keep the phone in the same place.
 - Under the main numbers there's a button for every shot. Click a false one to stop counting it, and click it again to
   count it. The numbers and plots update by themselves.
 - Every run is copied off the robot while Shot Lab is open, so you can do several runs before measuring.
@@ -75,6 +76,7 @@ Set the exact ball diameters under Settings. A wrong size shifts every speed by 
 **Show hive** on a video draws the raised cell from the side, and says which shots go in from the distance you pick.
 Under **All videos together** there's the same for every setting, with the best distance. The hive's size is from the
 game manual (section 9, version TU06). It can't see misses to the left or right, and doesn't count bounces.
+**Fully filmed** says how many shots stayed in the picture down to the opening. The rest are worked out from there.
 
 Type in how high the ball is when it leaves the shooter. It starts at 14.3 in, the height of the Limelight's lens.
 
@@ -88,11 +90,10 @@ be connected again there. Don't put the file on GitHub, because the videos are i
 - **Robot not found:** `python shotlab.py --robot <address>`, or open `http://192.168.43.1:8080/shotlog` in a browser,
   save it, and use "Use a log file".
 - **Watch the video** on the results card: step through frames, change the speed, jump to a shot, or press
-  **Show path** to draw the balls' paths over it, and pick which ones. Hiding a path doesn't change the numbers. If your browser can't play the phone's video, Shot Lab makes a
-  copy it can play.
+  **Show path** to draw the balls' paths over it, and pick which ones. Hiding a path doesn't change the numbers. If
+  your browser can't play the phone's video, Shot Lab makes a copy it can play.
 - **Bounces** off the floor aren't counted as shots. Neither is anything less than half as fast as the fastest shot,
   which is usually a ball carried by hand.
 - **Videos** are kept in `data/`. Press **Delete** on a video to remove it from the computer. The phone keeps its copy.
-  Videos from before a restart aren't on the page, so delete those from `data/`.
 
 Tests: `python -m unittest`
