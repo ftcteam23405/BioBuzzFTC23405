@@ -439,6 +439,13 @@ class FlyingPartsTest(unittest.TestCase):
         flights = [(100, 187, 68), (190, 200, 70), (300, 250, 74), (420, 200, 45), (600, 240, 66)]
         self.check(self.seen(flights, extra=held), flights, 0.45)
 
+    def test_many_specks_that_flicker_in_place(self):
+        """Like the real 19:00 video, where some of them lined up like a flight all the time."""
+        rng = np.random.default_rng(0)
+        spots = [("yellow", *rng.uniform((350, 10), (450, 230)), rng.uniform(4, 8)) for _ in range(40)]
+        flights = [(100, 187, 68), (300, 250, 74), (500, 200, 66)]
+        self.check(self.seen(flights, extra=lambda k: [s for s in spots if rng.random() < 0.2]), flights, 0.35)
+
     def test_nothing_thrown_means_look_everywhere(self):
         self.assertEqual(flying_parts([[]] * 800, 4800), [[0, 4800]])
 

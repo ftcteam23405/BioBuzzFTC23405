@@ -270,7 +270,8 @@ def flying_parts(seen, total):
         # in 1/40 s gravity adds 0.1 ball widths, but in 1/20 s (120 fps) it's 0.4 and in 1/10 s 1.4
         return abs(off_x) < 0.4 * fall * b[3] and -0.4 * fall * b[3] < off_y < 1.7 * fall * b[3]
 
-    flying, done = [], []  # start and end: looks, before and last: the ball in the last two, far: ball widths per look
+    # start, end: looks. first, before, last: the ball then. far: ball widths per look. away: distance from first
+    flying, done = [], []
     for k, balls in enumerate(seen):
         going, taken = [], []
         for f in flying:
@@ -284,18 +285,26 @@ def flying_parts(seen, total):
             near = [b - (b - a) / step for a, b in zip(f["last"][1:3], ball[1:3])]
             far = math.hypot(ball[1] - near[0], ball[2] - near[1]) / ball[3]
             going.append(dict(f, end=k, before=(ball[0], *near, ball[3]), last=ball, looks=f["looks"] + 1,
-                              far=max(f["far"], far)))
+                              far=max(f["far"], far),
+                              away=max(f["away"], math.dist(f["first"][1:3], ball[1:3]))))
         for b in balls:
             if any(b is t for t in taken):
                 continue
             for a in seen[k - 1] if k else []:
                 if a[0] == b[0] and max(a[3], b[3]) < 1.6 * min(a[3], b[3]) and \
                         a[3] * 0.2 < math.hypot(b[1] - a[1], b[2] - a[2]) < 8 * a[3]:
-                    going.append(dict(start=k - 1, end=k, before=a, last=b, looks=2, far=0))
+                    going.append(dict(start=k - 1, end=k, first=a, before=a, last=b, looks=2, far=0, away=0))
         flying = going
 
+    flights = [f for f in done + flying if f["looks"] >= 4 and f["far"] > 0.75]
+    if flights:
+        # specks can line up like a flight too, but they're a lot smaller than the ball that goes the furthest
+        furthest = max(f["away"] for f in flights)
+        ball = np.median([f["last"][3] for f in flights if f["away"] > 0.5 * furthest])
+        flights = [f for f in flights if f["last"][3] > 0.5 * ball and f["away"] > 2 * ball]
+
     parts = []
-    for f in sorted((f for f in done + flying if f["looks"] >= 4 and f["far"] > 0.75), key=lambda f: f["start"]):
+    for f in sorted(flights, key=lambda f: f["start"]):
         start, end = max(f["start"] * LOOK_EVERY - AROUND, 0), min(f["end"] * LOOK_EVERY + AROUND + 1, total)
         if parts and start - parts[-1][1] < 2 * AROUND:
             parts[-1][1] = max(end, parts[-1][1])
