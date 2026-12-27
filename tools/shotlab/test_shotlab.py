@@ -352,6 +352,8 @@ class PageTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.enterContext(mock.patch.object(shotlab, "DATA", Path(folder.name)))
         self.addCleanup(shotlab.jobs.clear)
+        self.addCleanup(shotlab.measured.clear)
+        self.addCleanup(shotlab.compared.clear)
         self.server = shotlab.ThreadingHTTPServer(("127.0.0.1", 0), shotlab.Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -394,8 +396,8 @@ class KeepResultsTest(PageTest):
         log = real_log(balls, rng)
         rows = ["# start_ms=0", ",".join(log)] + [",".join(map(str, row)) for row in zip(*log.values())]
         other = ["# start_ms=0", ",".join(log)] + [r.replace("1550.0", "1300.0") for r in rows[2:200]]
-        shots = [dict(n=i + 1, color="yellow", video_t=b - 4, speed=200 + i, angle=60, noise=0.1, angle_noise=0.1,
-                      frames=100, path=[], path_frames=[]) for i, b in enumerate(balls)]
+        shots = [dict(n=i + 1, color="yellow", width_px=30, video_t=b - 4, speed=200 + i, angle=60, noise=0.1,
+                      angle_noise=0.1, frames=100, path=[], path_frames=[]) for i, b in enumerate(balls)]
         info = dict(clock=None, duration=9, fps=240, file_fps=30, bounces=0, slow=0, small=0, gravity=425, shaky=False)
         job = self.video("done")
         saved = json.dumps(dict(name="a.mp4", shots=shots, info=info))
@@ -442,10 +444,57 @@ class TogetherTest(PageTest):
             shotlab.jobs.clear()
             for i, w in enumerate(widths):
                 shots = AverageTest.shots(np.random.default_rng(i), settings=(1500,))
-                job = dict(name=f"{i}.mp4", status="done", result=dict(shots=[
-                    dict(s, color="yellow", width_px=w) for s in shots]))
+                job = dict(name=f"{i}.mp4", status="done", result=dict(shots=shots, info=dict(shared_px=dict(yellow=w))))
                 shotlab.jobs[str(i)] = job
             self.assertEqual(shotlab.all_together()["moved"], moved)
+
+
+class SameSpotTest(PageTest):
+    """Videos filmed from the same spot share one ball width, because the light changes how wide the ball looks."""
+    @staticmethod
+    def background(zoom=1.0, shift=0, light=1.0):
+        rng = np.random.default_rng(0)
+        picture = np.full((720, 1280, 3), 120, np.uint8)
+        for _ in range(250):
+            x, y = int(rng.integers(0, 1280)), int(rng.integers(0, 720))
+            size = [int(v) for v in rng.integers(10, 90, 2)]
+            cv2.rectangle(picture, (x, y), (x + size[0], y + size[1]), [int(c) for c in rng.integers(0, 255, 3)], -1)
+        move = np.float32([[zoom, 0, 640 * (1 - zoom) + shift], [0, zoom, 360 * (1 - zoom)]])
+        picture = cv2.convertScaleAbs(cv2.warpAffine(picture, move, (1280, 720)), alpha=light)
+        return cv2.imencode(".jpg", picture)[1].tobytes()
+
+    def filmed(self, width, picture, status="done"):
+        job = self.video(status)
+        Path(job["path"]).with_name("start.jpg").write_bytes(picture)
+        shots = [dict(n=n, color="yellow", video_t=n, speed=6000 / width, angle=60, noise=0.1, angle_noise=0.1,
+                      width_px=width, frames=50, late=False, path=[], path_frames=[]) for n in range(1, 6)]
+        info = dict(fps=240, gravity=12000 / width, clock=None, bounces=0, slow=0, small=0, shaky=False)
+        shotlab.measured[job["id"]] = dict(shots=shots, info=info)
+        with mock.patch.object(shotlab, "fetch_log"):
+            shotlab.compare(job)
+        return job
+
+    def speeds(self, *jobs):
+        return [round(j["result"]["groups"][0]["speed"]["mean"], 1) for j in jobs]
+
+    def test_same_spot_shares_a_width_and_a_moved_phone_does_not(self):
+        jobs = [self.filmed(30, self.background()), self.filmed(31.2, self.background(light=0.8)),
+                self.filmed(28.6, self.background(shift=2)), self.filmed(33, self.background(zoom=1.1))]
+        self.assertEqual(self.speeds(*jobs), [200, 200, 200, 181.8])
+        self.assertAlmostEqual(jobs[1]["result"]["info"]["gravity"], 400, delta=0.1)
+        self.assertEqual([j["result"]["info"]["same_spot"] for j in jobs], [3, 3, 3, 1])
+
+    def test_deleting_a_video_updates_the_others(self):
+        jobs = [self.filmed(30, self.background()), self.filmed(31.2, self.background())]
+        self.assertEqual(self.speeds(*jobs), [196.1, 196.1])
+        shotlab.delete_job(jobs[1])
+        self.assertEqual(self.speeds(jobs[0]), [200])
+
+    def test_a_video_being_measured_again_is_left_alone(self):
+        first = self.filmed(30, self.background())
+        first["status"] = "working"
+        self.filmed(31.2, self.background())
+        self.assertEqual(first["status"], "working")
 
 
 class LinkLogsTest(PageTest):
@@ -518,8 +567,8 @@ class RobotRunsTest(PageTest):
         job = self.video("done")
         info = dict(clock=clock + 13, duration=9, fps=240, file_fps=30, bounces=0, slow=0, small=0, gravity=425,
                     shaky=False)
-        shots = [dict(n=i + 1, color="yellow", video_t=b - 4, speed=200, angle=60, noise=0.1, angle_noise=0.1,
-                      frames=100, path=[], path_frames=[]) for i, b in enumerate(balls)]
+        shots = [dict(n=i + 1, color="yellow", width_px=30, video_t=b - 4, speed=200, angle=60, noise=0.1,
+                      angle_noise=0.1, frames=100, path=[], path_frames=[]) for i, b in enumerate(balls)]
         shotlab.measured[job["id"]] = dict(shots=shots, info=info)
         self.addCleanup(shotlab.measured.clear)
         last = dict(json.loads((shotlab.DATA / "logs" / f"{1000 * (clock + 120)}.json").read_text()))

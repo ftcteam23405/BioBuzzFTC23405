@@ -501,6 +501,7 @@ function show(job) {
   const a = el('a', 'Download CSV'); a.href = `/result/${job.id}/shots.csv`; a.download = 'shots.csv'
   const details = r.groups.filter(g => g.velocity).map(g => el('p', `${settingName(g)}: the flywheel was at ${num(g.velocity.mean, 0)} ticks/s just before each shot on average` + (g.velocity.sd == null ? '.' : `, standard deviation ${num(g.velocity.sd, 0)}.`)))
   details.push(el('p', `${r.info.fps} fps video. In it the balls fell at ${num(r.info.gravity, 0)} in/s², and about 425 is right. If yours is far off, check the ball size and that the phone was level.`),
+    el('p', Object.entries(r.info.shared_px).map(([color, px]) => `The ${color} ball looked ${num(r.info.ball_px[color], 1)} pixels wide in this video. ` + (r.info.same_spot > 1 ? `The speeds use ${num(px, 1)}, the middle value of the ${r.info.same_spot} videos filmed from the same spot, because the light changes how wide it looks.` : 'No other video was filmed from the same spot.')).join(' ')),
     el('p', `Measuring took ${num(r.info.look_seconds + r.info.measure_seconds, 0)} s.`), measureButton(job))
   card.append(section('Plots', shotPlots(r.groups)), paths, section('Table of every shot', ...shots, a), section('Details', ...details))
   return card
@@ -562,7 +563,7 @@ async function refresh() {
       const a = el('a', 'Download CSV'); a.href = '/all.csv'; a.download = 'all-shots.csv'
       const open = openSections($('all'))
       $('all').replaceChildren(el('h2', `All ${s.all.videos} videos together`), mainNumbers(s.all.groups),
-        el('p', s.all.moved ? "The phone was at a different distance in some of these videos, because the ball looks bigger in some. Average speeds can be off by a few percent between them, so don't compare small differences." : '', 'soft'),
+        el('p', s.all.moved ? "Some of these videos were filmed from different spots. Average speeds can be off by several percent between spots, so only compare videos from the same one." : '', 'soft'),
         section('Plots', comparePlots(s.all.groups)), a)
       open.forEach(i => $('all').querySelectorAll('details')[i].open = true)
     }

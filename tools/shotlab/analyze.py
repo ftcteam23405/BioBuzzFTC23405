@@ -24,6 +24,7 @@ REAL_FPS = [30, 60, 120, 240, 480, 960]
 FIT_SECONDS = 0.2  # only fit the start of the flight, drag bends the path after that (0.4% error at 0.2 s)
 MAX_SIDE = 1280
 TURRET_DEG_PER_TICK = 360 / (145.1 * 97 / 53)  # same as Turret.java
+SAME_SIZE, SAME_SPOT = 0.01, 0.02  # how far off the background can be when the phone was in the same spot
 NOMINAL_VOLTS = 12  # same as Shooter.java
 BEFORE = 0.2, 0.04  # s before a shot, where its flywheel speed is read. the ball isn't slowing it yet
 BALL_SEEN = 2  # times the noise, how clearly a shot shows up in the robot log
@@ -968,6 +969,43 @@ def first_picture(video):
     if not ok:
         raise ShotError("Couldn't read that video.")
     return cv2.imencode(".jpg", shrink(frame))[1].tobytes()
+
+
+def background_points(picture):
+    """Points in a video's start picture that can be found again in another video."""
+    gray = cv2.imdecode(np.frombuffer(picture, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if gray is None:
+        return None
+    points, looks = cv2.SIFT_create(2000).detectAndCompute(gray, None)
+    return None if looks is None else (gray.shape, np.float32([p.pt for p in points]), looks)
+
+
+def same_place(a, b):
+    """Was the phone in the same spot for two videos? Then the background is the same size and in the same place."""
+    if a is None or b is None or a[0] != b[0] or min(len(a[1]), len(b[1])) < 30:
+        return False
+    pairs = [m for m, other in cv2.BFMatcher().knnMatch(a[2], b[2], k=2) if m.distance < 0.75 * other.distance]
+    if len(pairs) < 30:
+        return False
+    old, new = a[1][[m.queryIdx for m in pairs]], b[1][[m.trainIdx for m in pairs]]
+    move, agree = cv2.estimateAffinePartial2D(old, new, method=cv2.RANSAC, ransacReprojThreshold=2)
+    if move is None or agree.sum() < 30:
+        return False
+    middle = np.array(a[0][::-1]) / 2
+    shift = np.hypot(*(move[:, :2] @ middle + move[:, 2] - middle))
+    return abs(np.hypot(*move[:, 0]) - 1) < SAME_SIZE and shift < SAME_SPOT * max(a[0])
+
+
+def ball_widths(shots):
+    """{color: px}, what measure() turned pixels into inches with."""
+    return {c: float(np.median([s["width_px"] for s in shots if s["color"] == c])) for c in {s["color"] for s in shots}}
+
+
+def with_width(shots, info, own, shared):
+    """The same shots and info, with the speeds for another ball width in px. own: the ball widths they have now."""
+    change = {c: own[c] / shared[c] for c in own}
+    shots = [dict(s, speed=s["speed"] * change[s["color"]], noise=s["noise"] * change[s["color"]]) for s in shots]
+    return shots, dict(info, gravity=info["gravity"] * float(np.median(list(change.values()))))
 
 
 def make_overlay(shots, times, moves, size):

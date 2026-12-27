@@ -24,8 +24,8 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 
-from analyze import Settings, ShotError, first_picture, frame_count, join_runs, match_log, measure_video, read_log, \
-    summarize, summary, to_csv
+from analyze import Settings, ShotError, background_points, ball_widths, first_picture, frame_count, join_runs, \
+    match_log, measure_video, read_log, same_place, summarize, summary, to_csv, with_width
 from links import mark_logs, read_json, runs_of
 from phone import Phone, PhoneError
 
@@ -38,6 +38,7 @@ lock = threading.Lock()
 comparing = threading.Lock()
 jobs = {}           # id -> job dict, newest last. all of it goes to the page
 measured = {}       # id -> dict(shots, info), before the robot log is added
+compared = {}       # (id, id) -> True if the phone was in the same spot
 work = queue.Queue()
 settings = Settings()
 robot_url = ""
@@ -194,7 +195,58 @@ def compare_now(job):
         shots, message = found, said
         note = "" if one["source"] == "robot" else f" (log: {one['source']})"
         (folder / "log.json").write_text(json.dumps(one), "utf-8")
-    result = summary(shots, data["info"], message + note)
+    data["matched"] = shots, message + note
+    share_widths(job)
+
+
+def start_picture(job):
+    file = Path(job["path"]).with_name("start.jpg")
+    if not file.exists():
+        file.write_bytes(first_picture(job["path"]))
+    return file.read_bytes()
+
+
+def share_widths(changed=None):
+    """How wide the ball looks changes a little with the light, which made averages up to 9% different between videos.
+    So videos filmed from the same spot all use the same ball width, the median of theirs."""
+    with lock:
+        videos = [(j, measured[k]) for k, j in jobs.items() if "matched" in measured.get(k, {}) and
+                  j["status"] != "deleting"]
+    spots = []
+    for job, data in videos:
+        if "points" not in data:
+            try:
+                data["points"] = background_points(start_picture(job))
+            except (ShotError, OSError):
+                data["points"] = None
+        data["own"] = ball_widths(data["shots"])
+        spot = next((s for s in spots if same_spot(s[0], job["id"])), None)
+        if spot:
+            spot.append(job["id"])
+        else:
+            spots.append([job["id"]])
+    for job, data in videos:
+        if job is not changed and job["status"] != "done":
+            continue  # being measured again, so it gets here by itself
+        spot = next(s for s in spots if job["id"] in s)
+        shared = {c: statistics.median(measured[k]["own"][c] for k in spot if c in measured[k]["own"])
+                  for c in data["own"]}
+        if job is changed or data.get("shared") != (shared, len(spot)):
+            data["shared"] = shared, len(spot)
+            show_result(job, data, shared, len(spot))
+
+
+def same_spot(a, b):
+    if (a, b) not in compared:
+        compared[a, b] = same_place(measured[a]["points"], measured[b]["points"])
+    return compared[a, b]
+
+
+def show_result(job, data, shared, videos):
+    folder, (shots, message) = Path(job["path"]).parent, data["matched"]
+    shots, info = with_width(shots, data["info"], data["own"], shared)
+    info.update(ball_px=data["own"], shared_px=shared, same_spot=videos)
+    result = summary(shots, info, message)
     # not write_text, it doubles the line ends on Windows
     (folder / "shots.csv").write_bytes(to_csv([(job["name"], shots)]).encode())
     result["shots"] = [{k: v for k, v in s.items() if k not in ("path", "path_frames")} for s in shots]
@@ -319,9 +371,11 @@ def all_together():
         return None
     shots = [dict(s, video=name) for name, video in videos for s in video]
     widths = {}
-    for _, video in videos:
-        for color in {s["color"] for s in video}:
-            widths.setdefault(color, []).append(statistics.median(s["width_px"] for s in video if s["color"] == color))
+    with lock:
+        done = [j["result"]["info"]["shared_px"] for j in jobs.values() if j["status"] == "done"]
+    for shared in done:
+        for color, px in shared.items():
+            widths.setdefault(color, []).append(px)
     moved = any(max(w) > 1.04 * min(w) for w in widths.values())
     return dict(videos=len(videos), groups=summarize(shots), moved=moved)
 
@@ -349,6 +403,8 @@ def delete_job(job):
     with lock:
         del jobs[job["id"]]
         measured.pop(job["id"], None)
+    with comparing:
+        share_widths()
 
 
 def my_ip():
@@ -461,7 +517,7 @@ class Handler(BaseHTTPRequestHandler):
             file = Path(jobs[m[1]]["path"]).parent / m[2]
             if m[2] == "start.jpg" and not file.exists() and jobs[m[1]].get("video"):
                 try:
-                    file.write_bytes(first_picture(jobs[m[1]]["path"]))
+                    start_picture(jobs[m[1]])
                 except (ShotError, OSError):
                     return self.reply({"error": "Couldn't read that video."}, code=404)
             if file.exists():
