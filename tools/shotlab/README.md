@@ -54,6 +54,8 @@ Android Studio's SDK Manager.
   `start.jpg` in `data/scales` as `<name>.jpg`, with a `<name>.json` like `{"px_per_inch": 10.5}`, and restart. Every
   video from that spot uses it, without measuring again.
 - Shots with a different flywheel target, hood position or kP are never averaged together.
+- **All videos together** has buttons to show only some flywheel targets, hood positions or kPs, for the table and the
+  plots. **Compare any two things** plots one dot per shot, with what you pick on each axis.
 - **Plots** shows every shot in order (to see if later shots drift), a bell curve with the same mean and standard
   deviation, and a box plot. The numbers on the dots are shot numbers.
 - With 2 or more matched videos, a card at the top puts all their shots together. Keep the phone in the same place.

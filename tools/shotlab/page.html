@@ -42,6 +42,7 @@ label.wide input { width: 260px }
 .plain[aria-pressed=true] { border-color: var(--pink); color: var(--pink) }
 .player .row { gap: 8px; margin-bottom: 8px } .player select { font: inherit; font-size: 14px; padding: 7px; border: 1px solid var(--line);
   border-radius: 8px; background: transparent; color: inherit }
+.one { max-width: 640px } .one figure { margin: 12px 0 } .one figcaption { font-weight: 600 } .one svg { width: 100%; display: block } label.field select { width: auto }
 h3 { font-size: 16px; margin: 20px 0 0 }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; margin: 12px 0 }
 .card > details { border-top: 1px solid var(--line); padding: 10px 0 } .card > details:last-child { padding-bottom: 0 }
@@ -55,6 +56,10 @@ svg .box { fill: light-dark(#cfe0f6, #24405f); stroke: #2a78d6; stroke-width: 1.
 button.pick { min-width: 38px; padding: 5px 8px; border-bottom: 4px solid var(--path) }
 .player button.pick[aria-pressed=true], button.pick[aria-pressed=true] { color: inherit; font-weight: 600; border-color: var(--soft); border-bottom-color: var(--path) }
 button.pick[aria-pressed=false] { opacity: .5; border-bottom-color: transparent }
+button.filter { padding: 5px 10px } .filters { margin-top: 8px }
+.dot.c1, .line.c1, .key.c1 { --c: light-dark(#257de0, #338ced) } .dot.c2, .line.c2, .key.c2 { --c: light-dark(#f47230, #e76624) } .dot.c3, .line.c3, .key.c3 { --c: light-dark(#00b894, #00a888) }
+svg .dot[class*=" c"] { fill: var(--c) } svg .line { stroke: var(--c); stroke-width: 2 }
+.key::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin-right: 6px }
 button.count { min-width: 38px; padding: 5px 8px } button.count[aria-pressed=false] { opacity: .6; text-decoration: line-through }
 .delete { float: right; margin-left: 12px }
 .error { color: light-dark(#b3261e, #ff8a80) }
@@ -328,7 +333,8 @@ const percent = s => s.sd == null ? '' : ` (${num(100 * s.sd / s.mean, 1)}%)`
 
 // mean and standard deviation: big numbers for one setting, a table for several
 function mainNumbers(groups) {
-  if (groups.length > 1) return table(['', 'Shots', 'Exit speed, ft/s', 'Standard deviation', 'Exit angle', 'Standard deviation'], groups.map(g => [g.target == null ? 'Not matched to the robot' : settingName(g), g.shots,
+  const setting = v => v == null ? '–' : v
+  if (groups.length > 1) return table(['Target', 'Hood', 'kP', 'Shots', 'Exit speed, ft/s', 'Standard deviation', 'Exit angle', 'Standard deviation'], groups.map(g => [g.target == null ? 'Not matched to the robot' : g.target, num(g.hood, 2), setting(g.kp) + (g.kp_worked_out ? ' (worked out)' : ''), g.shots,
     num(ft(g.speed.mean), 1), num(ft(g.speed.sd), 2) + percent(g.speed), num(g.angle.mean, 1) + '°', unit(g.angle.sd, 1, '°')]))
   const g = groups[0], box = el('div', null, 'stats')
   const one = (name, mean, sd) => { const d = el('div'); d.append(el('div', name, 'soft'), el('div', mean, 'big'), el('div', sd)); box.append(d) }
@@ -452,6 +458,54 @@ function comparePlots(groups) {
   return plots
 }
 
+// one dot for every shot, with whatever was picked on each axis. the colors are the hood positions
+const AXES = {
+  velocity: ['Flywheel speed before the shot', 'ticks/s', s => s.velocity, 0], target: ['Flywheel target', 'ticks/s', s => s.target, 0],
+  hood: ['Hood position', 'servo setting', s => s.hood, 2], kp: ['kP', 'kP', s => s.kp, 4],
+  ball: ['Ball number in a burst', '1 is the first ball, or a single one', s => s.ball, 0], since: ['Time since the last shot', 's', s => s.since, 2],
+  battery: ['Battery', 'V', s => s.battery, 2], n: ['Shot number', 'shot number', s => s.n, 0],
+  speed: ['Exit speed', 'ft/s', s => ft(s.speed), 2], angle: ['Exit angle', 'degrees', s => s.angle, 1], dip: ['Flywheel speed drop', 'ticks/s', s => s.dip, 0] }
+const axes = { across: 'velocity', up: 'speed' }
+function axisPlot(groups) {
+  const box = el('div')
+  const draw = () => {
+    const [nameX, unitX, getX, digitsX] = AXES[axes.across], [nameY, unitY, getY, digitsY] = AXES[axes.up]
+    const shots = groups.flatMap(g => g.each.map(s => ({ ...s, target: g.target, hood: g.hood, kp: g.kp }))).filter(s => getX(s) != null && getY(s) != null)
+    const pick = (label, key, choices) => {
+      const l = el('label', label, 'field'), select = el('select')
+      for (const c of choices) { const o = el('option', AXES[c][0]); o.value = c; select.append(o) }
+      select.value = axes[key]; select.onchange = () => { axes[key] = select.value; draw(); box.querySelectorAll('select')[key == 'across' ? 0 : 1].focus() }; l.append(select); return l
+    }
+    const chosen = el('div'); chosen.append(pick('Across', 'across', Object.keys(AXES)), pick('Up', 'up', ['speed', 'angle', 'dip']))
+    if (!shots.length) { box.replaceChildren(chosen, el('p', "The robot didn't record that for these shots.", 'soft')); return }
+    const [f, g] = picture(`${nameY} against ${nameX == 'kP' ? nameX : nameX.toLowerCase()}`, `${nameY} against ${nameX}`, 290)
+    const [lowX, highX] = limits(shots.map(getX)), [lowY, highY] = limits(shots.map(getY)), x = scale(lowX, highX, LEFT, RIGHT), y = scale(lowY, highY, 240, 10)
+    for (const [v, text] of ticks(lowY, highY)) g.append(svg('line', { class: 'grid', x1: LEFT, x2: RIGHT, y1: y(v), y2: y(v) }), svg('text', { x: LEFT - 6, y: y(v) + 4, 'text-anchor': 'end' }, text))
+    bottomAxis(g, x, lowX, highX, 240, 240, unitX)
+    const hoods = [...new Set(shots.map(s => s.hood))].sort((a, b) => a - b), split = hoods.length > 1 && hoods.length < 4 && axes.across != 'hood'
+    const facts = el('div')
+    for (const [i, hood] of (split ? hoods : [null]).entries()) {
+      const some = split ? shots.filter(s => s.hood === hood) : shots, color = 'c' + (i + 1), fit = bestLine(some.map(s => [getX(s), getY(s)]))
+      if (fit) {
+        const ends = [Math.min(...some.map(getX)), Math.max(...some.map(getX))]
+        g.append(svg('line', { class: 'line ' + color, x1: x(ends[0]), x2: x(ends[1]), y1: y(fit.at(ends[0])), y2: y(fit.at(ends[1])) }))
+      }
+      some.forEach(s => { dot(g, x(getX(s)), y(getY(s)), 5, '', `${s.video ? s.video + ', s' : 'S'}hot ${s.n}: ${nameX.toLowerCase()} ${num(getX(s), digitsX)}, ${nameY.toLowerCase()} ${num(getY(s), digitsY)}`); g.lastChild.classList.add(color) })
+      facts.append(el('p', (split ? `Hood ${hood == null ? 'not known' : num(hood, 2)}: ` : '') + `${some.length} shots, ` + (fit ? `correlation ${num(fit.r, 2)}` : 'too few different values for a line'), split ? 'key ' + color : null))
+    }
+    f.append(facts, el('p', `Up is ${unitY == 'degrees' ? 'exit angle in degrees' : `${nameY.toLowerCase()} in ${unitY}`}. A correlation near 1 or -1 means the dots follow the line closely, and near 0 means they don't. Use the filters above to keep the other settings the same.`, 'soft'))
+    const wide = el('div', null, 'one'); wide.append(f); box.replaceChildren(chosen, wide)
+  }
+  draw(); return box
+}
+// the straight line closest to the points, and their correlation. null if they don't have a direction
+function bestLine(points) {
+  const n = points.length, mx = points.reduce((a, p) => a + p[0], 0) / n, my = points.reduce((a, p) => a + p[1], 0) / n
+  let xx = 0, yy = 0, xy = 0
+  for (const [a, b] of points) { xx += (a - mx) ** 2; yy += (b - my) ** 2; xy += (a - mx) * (b - my) }
+  return n < 3 || xx < 1e-12 || yy < 1e-12 ? null : { at: v => my + xy / xx * (v - mx), r: xy / Math.sqrt(xx * yy) }
+}
+
 function section(title, ...inside) { const d = el('details'); d.append(el('summary', title), ...inside); return d }
 
 // a button for every shot, to stop counting a false one or count it again
@@ -501,7 +555,7 @@ function show(job) {
   const a = el('a', 'Download CSV'); a.href = `/result/${job.id}/shots.csv`; a.download = 'shots.csv'
   const details = r.groups.filter(g => g.velocity).map(g => el('p', `${settingName(g)}: the flywheel was at ${num(g.velocity.mean, 0)} ticks/s just before each shot on average` + (g.velocity.sd == null ? '.' : `, standard deviation ${num(g.velocity.sd, 0)}.`)))
   details.push(el('p', `${r.info.fps} fps video. In it the balls fell at ${num(r.info.gravity, 0)} in/s², and about 425 is right. If yours is far off, check the ball size and that the phone was level.`),
-    el('p', Object.entries(r.info.shared_px).map(([color, px]) => `The ${color} ball looked ${num(r.info.ball_px[color], 1)} pixels wide in this video. ` + (r.info.px_per_inch ? `The speeds use ${num(px, 1)}, from an object of a known size filmed from the same spot.` : r.info.same_spot > 1 ? `The speeds use ${num(px, 1)}, the middle value of the ${r.info.same_spot} videos filmed from the same spot, because the light changes how wide it looks.` : 'No other video was filmed from the same spot.')).join(' ')),
+    el('p', Object.entries(r.info.shared_px).map(([color, px]) => `The ${color} ball looked ${num(r.info.ball_px[color], 1)} pixels wide in this video. ` + (r.info.px_per_inch ? `The speeds use ${num(px, 1)}, from an object of a known size filmed from the same spot.` : (r.info.px_per_inch === 0 ? "Something of a known size was filmed from this spot, but with it the balls would fall at the wrong speed. It was probably held too close or too far away, so it isn't used. " : '') + (r.info.same_spot > 1 ? `The speeds use ${num(px, 1)}, the middle value of the ${r.info.same_spot} videos filmed from the same spot, because the light changes how wide it looks.` : 'No other video was filmed from the same spot.'))).join(' ')),
     el('p', `Measuring took ${num(r.info.look_seconds + r.info.measure_seconds, 0)} s.`), measureButton(job))
   card.append(section('Plots', shotPlots(r.groups)), paths, section('Table of every shot', ...shots, a), section('Details', ...details))
   return card
@@ -545,6 +599,33 @@ $('camera').onclick = () => post('/api/camera')
 $('turn').onclick = () => { turn = (turn + 1) % 4; localStorage.turn = turn }
 if (['localhost', '127.0.0.1'].includes(location.hostname)) { $('phone').hidden = false; watchPhone() }
 
+// every video in one card. the filters are for the table and the plots, and picking nothing in a row shows everything
+const FILTERS = [['Flywheel target', 'target', String], ['Hood position', 'hood', v => num(v, 2)], ['kP', 'kp', String]]
+const picked = { target: new Set(), hood: new Set(), kp: new Set() }
+let openAll = []
+function showAll(all) {
+  const card = $('all'), a =  el('a', 'Download CSV'); a.href = '/all.csv'; a.download = 'all-shots.csv'
+  if (card.querySelector('details')) openAll = openSections(card)
+  const rows = FILTERS.map(([name, key, text]) => {
+    const values = [...new Set(all.groups.map(g => g[key]))].sort((x, y) => x - y)
+    for (const v of picked[key]) if (!values.includes(v)) picked[key].delete(v)  // its video was deleted
+    if (values.length < 2) { picked[key].clear(); return '' }
+    const row = el('div', null, 'row filters'); row.append(el('span', name + ':', 'soft'))
+    const button = (label, on, click) => {
+      const b = el('button', label, 'button plain filter'); b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', `${name}: ${label}`)
+      b.onclick = () => { click(); showAll(all); card.querySelector(`[aria-label="${name}: ${label}"]`).focus() }; row.append(b)
+    }
+    button('All', !picked[key].size, () => picked[key].clear())
+    for (const v of values) button(v == null ? 'Not known' : text(v), picked[key].has(v), () => picked[key].delete(v) || picked[key].add(v))
+    return row
+  })
+  const groups = all.groups.filter(g => FILTERS.every(([, key]) => !picked[key].size || picked[key].has(g[key])))
+  const shown = groups.length ? [mainNumbers(groups), el('p', all.moved ? "Some of these videos were filmed from different spots. Average speeds can be off by several percent between spots, so only compare videos from the same one." : '', 'soft'), section('Plots', comparePlots(groups)), section('Compare any two things', axisPlot(groups))]
+    : [el('p', "None of your shots used these settings together.", 'soft')]
+  card.replaceChildren(el('h2', `All ${all.videos} videos together`), ...rows, ...shown, a)
+  openAll.forEach(i => { const d = card.querySelectorAll('details')[i]; if (d) d.open = true })
+}
+
 const openSections = node => [...node.querySelectorAll('details')].flatMap((d, i) => d.open ? [i] : [])
 
 async function refresh() {
@@ -559,14 +640,7 @@ async function refresh() {
   const together = JSON.stringify(s.all)
   if (together != lastAll) {
     lastAll = together; $('all').hidden = !s.all
-    if (s.all) {
-      const a = el('a', 'Download CSV'); a.href = '/all.csv'; a.download = 'all-shots.csv'
-      const open = openSections($('all'))
-      $('all').replaceChildren(el('h2', `All ${s.all.videos} videos together`), mainNumbers(s.all.groups),
-        el('p', s.all.moved ? "Some of these videos were filmed from different spots. Average speeds can be off by several percent between spots, so only compare videos from the same one." : '', 'soft'),
-        section('Plots', comparePlots(s.all.groups)), a)
-      open.forEach(i => $('all').querySelectorAll('details')[i].open = true)
-    }
+    if (s.all) showAll(s.all)
   }
   const now = JSON.stringify(s.jobs)
   if (now == last) return

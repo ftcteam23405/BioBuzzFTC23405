@@ -498,6 +498,15 @@ class SameSpotTest(PageTest):
                 self.filmed(33, self.background(zoom=1.1))]
         self.assertEqual(self.speeds(*jobs), [214.3, 214.3, 181.8])
 
+    def test_an_object_held_too_far_back_is_not_used(self):
+        folder = shotlab.DATA / "scales"
+        folder.mkdir()
+        (folder / "wall.jpg").write_bytes(self.background())
+        (folder / "wall.json").write_text(json.dumps(dict(px_per_inch=8.165)))  # the balls would fall at 525
+        job = self.filmed(30, self.background())
+        self.assertEqual(self.speeds(job), [200])
+        self.assertEqual(job["result"]["info"]["px_per_inch"], 0)
+
     def test_deleting_a_video_updates_the_others(self):
         jobs = [self.filmed(30, self.background()), self.filmed(31.2, self.background())]
         self.assertEqual(self.speeds(*jobs), [196.1, 196.1])

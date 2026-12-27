@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 
-from analyze import Settings, ShotError, background_points, ball_widths, first_picture, frame_count, join_runs, \
+from analyze import EXPECTED_G, Settings, ShotError, background_points, ball_widths, first_picture, frame_count, join_runs, \
     match_log, measure_video, read_log, same_place, summarize, summary, to_csv, with_width
 from links import mark_logs, read_json, runs_of
 from phone import Phone, PhoneError
@@ -234,8 +234,17 @@ def share_widths(changed=None):
         spot = next(s for s in spots if job["id"] in s)
         shared = {c: statistics.median(measured[k]["own"][c] for k in spot if c in measured[k]["own"])
                   for c in data["own"]}
-        if scale := known[spot[0]]:
-            shared = {c: scale * getattr(settings, c + "_in") for c in shared}
+        scale = known[spot[0]]
+        if scale:
+            size = {c: scale * getattr(settings, c + "_in") for c in shared}
+            # held too far back or too close, it's the wrong size, and then the balls fall too fast or too slowly
+            fall = statistics.median(with_width(measured[k]["shots"], measured[k]["info"], measured[k]["own"],
+                                                {c: scale * getattr(settings, c + "_in") for c in measured[k]["own"]}
+                                                )[1]["gravity"] for k in spot)
+            if 0.87 < fall / EXPECTED_G < 1.15:
+                shared = size
+            else:
+                scale = 0
         if job is changed or data.get("shared") != (shared, len(spot)):
             data["shared"] = shared, len(spot)
             show_result(job, data, shared, len(spot), scale)

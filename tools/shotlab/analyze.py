@@ -25,6 +25,7 @@ FIT_SECONDS = 0.2  # only fit the start of the flight, drag bends the path after
 MAX_SIDE = 1280
 TURRET_DEG_PER_TICK = 360 / (145.1 * 97 / 53)  # same as Turret.java
 SAME_SIZE, SAME_SPOT = 0.03, 0.02  # how far off the background can be when the phone was in the same spot
+BURST = 0.5  # s, balls closer together than this were shot in one go
 NOMINAL_VOLTS = 12  # same as Shooter.java
 BEFORE = 0.2, 0.04  # s before a shot, where its flywheel speed is read. the ball isn't slowing it yet
 BALL_SEEN = 2  # times the noise, how clearly a shot shows up in the robot log
@@ -925,7 +926,9 @@ def summarize(shots):
                  speed=average([s["speed"] for s in g]), angle=average([s["angle"] for s in g]),
                  speed_noise=float(np.sqrt(np.mean([s["noise"] ** 2 for s in g]))),
                  velocity=average([s["robot"]["velocity"] for s in g]) if key else None,
-                 each=[dict(n=s["n"], video=s.get("video"), speed=s["speed"], angle=s["angle"]) for s in g])
+                 each=[dict(n=s["n"], video=s.get("video"), speed=s["speed"], angle=s["angle"],
+                            **{k: (s.get("robot") or {}).get(k) for k in ("velocity", "dip", "since", "battery", "ball")})
+                       for s in g])
             for key, g in by_setting(shots)]
 
 
@@ -1112,6 +1115,10 @@ def match_log(shots, info, log_text, now=None):
     for i, t in when.items():
         shots[i]["robot"] = robot_values(log, t, t - shots[i]["video_t"] + shots[i - 1]["video_t"] if i else None)
     robots = [s["robot"] for s in shots if "robot" in s]
+    ball = 0
+    for r in robots:
+        ball = ball + 1 if r["since"] is not None and r["since"] < BURST else 1
+        r["ball"] = ball
     kps = set(same_kp(robots).values())
     if len(kps) == 1:  # it never changed, so a shot where it couldn't be worked out had the same one
         for r in robots:
@@ -1134,6 +1141,7 @@ def analyze(video, log_text=None, cfg=None, now=None):
 
 
 ROBOT_COLUMNS = {"target": "target", "velocity": "flywheel", "dip": "flywheel_dip", "since": "s_since_last_shot",
+                 "ball": "ball_in_burst",
                  "hood": "hood", "kp": "kP", "kp_worked_out": "kP_worked_out", "battery": "battery_v",
                  "turret_moved": "turret_moved_deg",
                  "distance": "goal_distance_in"}
