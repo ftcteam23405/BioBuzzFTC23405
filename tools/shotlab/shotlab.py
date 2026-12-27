@@ -23,8 +23,8 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 
-from analyze import Settings, ShotError, frame_count, match_log, measure_video, read_log, summarize, \
-    summary, to_csv
+from analyze import Settings, ShotError, frame_count, join_runs, match_log, measure_video, read_log, \
+    summarize, summary, to_csv
 from phone import Phone, PhoneError
 
 HERE = Path(__file__).parent
@@ -145,10 +145,19 @@ def compare_now(job):
         found, said = match_log(shots, data["info"], one["text"], one["when"])
         message = message or said
         if any(s.get("robot") for s in found):
-            shots, message = found, said
-            note = "" if one["source"] == "robot" else f" (log: {one['source']})"
-            (folder / "log.json").write_text(json.dumps(one), "utf-8")
             break
+    else:
+        found, one = shots, None
+    matched = sum("robot" in s for s in found)
+    texts = [(o["text"], o["when"]) for o in logs if o["text"]]
+    if matched < len(shots) and (joined := join_runs(data["info"], texts)):
+        both, said_both = match_log(shots, data["info"], *joined)
+        if sum("robot" in s for s in both) > matched:
+            found, said, one = both, said_both, dict(text=joined[0], when=joined[1], source="robot")
+    if one:
+        shots, message = found, said
+        note = "" if one["source"] == "robot" else f" (log: {one['source']})"
+        (folder / "log.json").write_text(json.dumps(one), "utf-8")
     result = summary(shots, data["info"], message + note)
     # not write_text, it doubles the line ends on Windows
     (folder / "shots.csv").write_bytes(to_csv([(job["name"], shots)]).encode())

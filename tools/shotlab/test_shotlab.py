@@ -15,8 +15,8 @@ import imageio_ffmpeg
 import numpy as np
 
 import shotlab
-from analyze import G, LOOK_EVERY, Settings, Track, analyze, average, first_look, flying_parts, measure, \
-    read_log, robot_values, summarize, sync
+from analyze import G, LOOK_EVERY, Settings, Track, analyze, average, first_look, flying_parts, join_runs, \
+    match_log, measure, read_log, robot_values, summarize, sync
 
 PX = 14          # px per inch
 DRAG = 0.0014    # 1/in, about right for a holey ball
@@ -214,6 +214,36 @@ class ShotLogTest(unittest.TestCase):
         found, _ = sync([dict(video_t=b - 4) for b in balls], real_log(balls, rng), clock_offset=5)
         self.assertEqual(len(found), 7)
         np.testing.assert_allclose(list(found.values()), balls, atol=0.06)
+
+    def test_bursts_with_a_few_single_shots(self):
+        right = wrong = 0
+        for seed in range(40):
+            rng = np.random.default_rng(seed)
+            singles = 5 + np.cumsum(rng.uniform(1, 2.5, 3))
+            starts = singles[-1] + np.cumsum(rng.uniform(2, 4, 3))
+            balls = [*singles, *(b + i * 0.12 for b in starts for i in range(4))]
+            found, _ = sync([dict(video_t=b - 4) for b in balls], real_log(balls, rng), clock_offset=5)
+            if found:
+                good = len(found) == 15 and abs(found[0] - balls[0]) < 0.12
+                right, wrong = right + good, wrong + (not good)
+        self.assertGreater(right, 38)
+        self.assertEqual(wrong, 0)
+
+    def test_one_video_of_two_runs(self):
+        """The opmode was stopped and started again while the phone kept filming."""
+        rng = np.random.default_rng(2)
+        runs = {0: [5.5, 7.4, 9.6, 12], 30: [6, 6.12, 6.24, 6.36]}  # when each run started, and its balls
+        logs = []
+        for start, balls in runs.items():
+            log = real_log(balls, rng)
+            rows = [",".join(log)] + [",".join(map(str, row)) for row in zip(*log.values())]
+            logs.append(("\n".join([f"# start_ms={start * 1000}", "# hub_now_ms=60000"] + rows), 1060.0))
+        shots = [dict(video_t=start + b - 3.0) for start, balls in runs.items() for b in balls]
+        info = dict(clock=1000 + 3 + 40, duration=40)
+        self.assertIsNone(join_runs(info, logs[:1]))
+        found, message = match_log(shots, info, *join_runs(info, logs))
+        self.assertEqual(sum("robot" in s for s in found), 8, message)
+        self.assertAlmostEqual(found[4]["robot"]["t"], 36, delta=0.12)
 
     def test_one_shot_is_placed_by_the_clock(self):
         rng, right, wrong, luck = np.random.default_rng(0), 0, 0, 0

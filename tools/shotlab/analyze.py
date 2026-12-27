@@ -947,6 +947,42 @@ def measure_video(video, cfg=None, progress=lambda step, done, left: None):
     return dict(shots=shots, info=info, image=draw(bg, shots), overlay=make_overlay(shots, times, moves, bg.shape[1::-1]))
 
 
+def video_start(info, meta, now):
+    """When the video started, in seconds of the log. Only a rough guess from the clocks, None without them."""
+    if not (info["clock"] and now and "hub_now_ms" in meta and "start_ms" in meta):
+        return None
+    log_start = now - (meta["hub_now_ms"] - meta["start_ms"]) / 1000
+    return info["clock"] - info["duration"] - log_start  # android stamps the end of the clip
+
+
+def join_runs(info, logs):
+    """One log text with every robot run that was going on around the video, for when the opmode was restarted while
+    filming. logs: (text, when it was fetched). Returns (text, when it was fetched), None if there's only one run."""
+    runs = {}
+    for text, now in logs:
+        try:
+            log, meta = read_log(text)
+        except ShotError:
+            continue
+        start = video_start(info, meta, now)
+        if start is not None and -info["duration"] - CLOCKS_AGREE < start < log["t"][-1] + CLOCKS_AGREE:
+            runs.setdefault(meta["start_ms"], (text, now))
+    if len(runs) < 2:
+        return None
+    first = min(runs)
+    joined, now = runs[first]
+    head = next(line for line in joined.splitlines() if not line.startswith("#"))
+    lines = joined.splitlines()
+    for start in sorted(runs)[1:]:
+        rows = [line for line in runs[start][0].splitlines() if line and not line.startswith("#")]
+        if rows[0] != head:
+            continue
+        for row in rows[1:]:
+            t, rest = row.split(",", 1)
+            lines.append(f"{float(t) + (start - first) / 1000:.4f},{rest}")
+    return "\n".join(lines), now
+
+
 def match_log(shots, info, log_text, now=None):
     """Adds what the robot was doing to each shot. now: this computer's clock (unix s) when the log was fetched.
     Returns (shots, message). The shots have no "robot" if it isn't sure."""
@@ -959,11 +995,7 @@ def match_log(shots, info, log_text, now=None):
         log, meta = read_log(log_text)
     except ShotError as e:
         return shots, str(e)
-    guess = None
-    if info["clock"] and now and "hub_now_ms" in meta and "start_ms" in meta:
-        log_start = now - (meta["hub_now_ms"] - meta["start_ms"]) / 1000
-        guess = info["clock"] - info["duration"] - log_start  # android stamps the end of the clip
-    when, message = sync(shots, log, guess)
+    when, message = sync(shots, log, video_start(info, meta, now))
     for i, t in when.items():
         shots[i]["robot"] = robot_values(log, t, t - shots[i]["video_t"] + shots[i - 1]["video_t"] if i else None)
     return shots, message
