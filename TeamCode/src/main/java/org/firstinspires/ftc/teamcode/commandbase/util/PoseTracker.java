@@ -205,12 +205,16 @@ public class PoseTracker {
         return PoseMath.offset(turret.withHeading(heading), -Turret.pivotForward, -Turret.pivotLeft);
     }
 
-    // the goal whose cell has this tag, null if it isn't one of ours
+    // the goal whose cell has this tag, either alliance's, in our coordinates. null if it isn't a hive tag
     private Pose cellOf(int id) {
         for (double y : new double[] {Shooter.audienceGoalY, Shooter.farGoalY}) {
             Pose goal = new Pose(Shooter.goalX, y);
             for (int cellId : Robot.cellTags(goal, alliance)) {
                 if (cellId == id) return goal;
+            }
+            // the other alliance's coordinates are ours with the field turned 180 deg
+            for (int cellId : Robot.cellTags(goal, alliance == Alliance.RED ? Alliance.BLUE : Alliance.RED)) {
+                if (cellId == id) return new Pose(2 * FIELD_CENTER - goal.x(), 2 * FIELD_CENTER - goal.y());
             }
         }
         return null;

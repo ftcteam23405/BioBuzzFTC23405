@@ -317,6 +317,28 @@ public class PoseTrackerTest {
         assertNull(tracker.getMegaTag());
     }
 
+    // the same robot, seen by the other alliance's tags. its coordinates are ours with the field turned 180 deg
+    @Test
+    public void otherAlliancesTagsGiveTheSamePosition() {
+        int tested = 0;
+        for (Alliance alliance : Alliance.values()) {
+            Alliance other = alliance == Alliance.RED ? Alliance.BLUE : Alliance.RED;
+            for (int i = 0; i < 2000; i++) {
+                Pose theirs = new Pose(8 + 125 * random.nextDouble(), 8 + 125 * random.nextDouble(),
+                        2 * Math.PI * random.nextDouble());
+                double turret = aim(theirs);
+                List<Limelight.TagReading> tags = see(theirs, turret, other);
+                if (tags.isEmpty()) continue;
+                Pose ours = new Pose(141 - theirs.x(), 141 - theirs.y(), theirs.heading() + Math.PI);
+                PoseTracker tracker = new PoseTracker(alliance, new ComplementaryPoseFilter());
+                tracker.update((long) 1e9, new Pose(0, 0, 0), turret, tags, true, (long) 1e9);
+                assertPose(ours.toString(), ours, tracker.getLimelight(), 1e-6, 1e-6);
+                tested++;
+            }
+        }
+        assertTrue("only " + tested, tested > 500);
+    }
+
     // turret swinging, robot driving and turning, and the image is 60 ms old by the time it's used
     @Test
     public void rightWhileTheTurretMoves() {
