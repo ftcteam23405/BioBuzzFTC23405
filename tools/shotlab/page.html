@@ -455,6 +455,7 @@ const percent = s => s.sd == null ? '' : ` (${num(100 * s.sd / s.mean, 1)}%)`
 
 // mean and standard deviation: big numbers for one setting, a table for several
 function mainNumbers(groups) {
+  if (!groups.length) return el('div')  // the line below says that every shot is left out
   const setting = v => v == null ? '–' : v
   if (groups.length > 1) return table(['Target', 'Hood', 'kP', 'Shots', 'Exit speed, ft/s', 'Standard deviation', 'Exit angle', 'Standard deviation'], groups.map(g => [(g.target == null ? 'Not matched to the robot' : g.target) + (g.each.some(star) ? '*' : ''), num(g.hood, 2), setting(g.kp) + (g.kp_worked_out ? ' (worked out)' : ''), g.shots,
     num(ft(g.speed.mean), 1), num(ft(g.speed.sd), 2) + percent(g.speed), num(g.angle.mean, 1) + '°', unit(g.angle.sd, 1, '°')]))
