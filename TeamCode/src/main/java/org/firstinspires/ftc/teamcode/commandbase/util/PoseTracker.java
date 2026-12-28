@@ -33,8 +33,9 @@ public class PoseTracker {
     // the game manual (TU15, figures 9-8, 9-9, 9-10 and 9-15): the middle of the tags is 14.27 along the hive from the
     // pivot and 1.36 below it, tilted 30 deg. the same math puts them 49.9 above the floor
     public static double fieldCenterToTagsInches = 13.0;
-    // how far the limelight's lens is in front of the point the turret spins around (in)
-    public static double turretCenterToLimelightInches = 90.57 / 25.4; // 90.57 mm
+    // how far the limelight's lens is in front of the point the turret spins around (in), negative = behind it. measured
+    // 90.57 mm. behind, because two robot logs (2026-12-27) come out 7 in too far from the hive with it in front
+    public static double turretCenterToLimelightInches = -90.57 / 25.4;
 
     // skip a tag if its height is further than this (in) from a raised cell's. a lowered cell's tags are 14.3 lower, so
     // this is half of that. if every tag gets skipped, check Limelight.tagHeightAboveCamera and cameraPitchDegrees
