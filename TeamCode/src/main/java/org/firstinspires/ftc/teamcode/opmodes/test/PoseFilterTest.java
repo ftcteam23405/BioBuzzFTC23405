@@ -43,6 +43,7 @@ public class PoseFilterTest extends OpMode {
     // points you can put the robot on exactly. same coordinates as the autos: inches, robot center.
     // add your own here, the more spread out over the field the better
     private static final Point[] POINTS = {
+            new Point("Field center", 70.5, 70.5, 0),
             new Point("Corner reset", Robot.cornerX, Robot.cornerY, Robot.cornerHeadingDeg),
             new Point("Close start", 56.5, 7.5, 0),
             new Point("Complementary start", 31, 132, -90),
