@@ -156,6 +156,8 @@ public class PoseFilterTest extends OpMode {
 
         // the point is always on the field view, so you can see where to go. it only counts while measuring
         logTurretEncoders();
+        robot.log.bool("Info/SwapRedCellTags", Shooter.swapRedCellTags);
+        robot.log.bool("Info/SwapBlueCellTags", Shooter.swapBlueCellTags);
         robot.log.pose("Pose/KnownPoint", POINTS[point].pose);
         robot.log.bool("KnownPoint/Measuring", measuring);
         if (measuring) measure();
@@ -217,6 +219,9 @@ public class PoseFilterTest extends OpMode {
                 robot.turret.getAngle());
         telemetry.addData("Raised cell", raisedGoal == null ? "not seen yet"
                 : (raisedGoal.y() == Shooter.audienceGoalY) == (alliance == Alliance.RED) ? "audience side" : "far side");
+        telemetry.addData("Tag ends swapped (Panels)", "red %s, blue %s",
+                Shooter.swapRedCellTags ? "yes" : "no", Shooter.swapBlueCellTags ? "yes" : "no");
+        telemetry.addData("Tags in view", robot.limelight.visibleTagIds());
         telemetry.addData("MegaTag pipeline (b)", robot.limelight.isUsingMegaTag() ? "on, x = reset odometry to it" : "off");
         telemetry.addLine();
 
