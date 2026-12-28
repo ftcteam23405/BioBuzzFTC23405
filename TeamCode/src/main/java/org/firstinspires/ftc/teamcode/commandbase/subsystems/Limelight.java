@@ -94,8 +94,10 @@ public class Limelight {
         GOAL_OFFSETS.put(right, -OUTER_TAG);     // 6.5 in to its left
     }
 
-    // deg the camera points up from flat (sohum, 2026-12-27). gives how high a tag is, which tells if its cell is up
-    public static double cameraPitchDegrees = 50;
+    // deg the camera points up from flat. gives how high a tag is, which tells if its cell is up. worked out from a robot
+    // log (2026-12-27): it's the angle that puts raised tags 14.3 in above lowered ones, like the manual. it isn't the 50
+    // from measuring by hand, which made every raised tag look lowered
+    public static double cameraPitchDegrees = 34;
 
     // deg the tags lean when their cell is up. only used to tell which side of the tag the camera is on, so it
     // doesn't have to be exact

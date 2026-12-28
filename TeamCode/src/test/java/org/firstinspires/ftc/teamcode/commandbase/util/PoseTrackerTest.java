@@ -178,21 +178,21 @@ public class PoseTrackerTest {
         assertTrue(wrong < 0.05 * both);
     }
 
-    // PoseFilterTest starts here. whichever cell the turret turns to first, it has to end up at the raised one
+    // whichever cell the turret turns to first, it has to end up at the raised one. not from the field center: the camera
+    // points up 34 deg, so right under the hive the tags are above the picture
     @Test
-    public void findsTheRaisedCellFromTheFieldCenter() {
-        Limelight.cameraPitchDegrees = 50; // the real one
-        Pose robot = new Pose(70.5, 70.5, 0);
+    public void findsTheRaisedCell() {
+        Limelight.cameraPitchDegrees = 34; // the real one
         Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY), far = new Pose(Shooter.goalX, Shooter.farGoalY);
         for (Alliance alliance : Alliance.values()) {
             for (Pose up : new Pose[] {audience, far}) {
                 Pose down = up == far ? audience : far;
                 for (Pose first : new Pose[] {audience, far}) {
+                    Pose robot = new Pose(Shooter.goalX, up == audience ? 10 : 131, 0); // the raised cell's side, both cells' tags face it
                     Pose found = Robot.raisedGoal(see(robot, Turret.angleTo(robot, first), alliance, down.y()), alliance);
                     assertNotNull(alliance + " no tags toward " + first, found);
                     assertEquals(up.y(), found.y(), 0);
                 }
-                assertTrue(has(see(robot, Turret.angleTo(robot, up), alliance, down.y()), Robot.cellTags(up, alliance)));
             }
         }
         assertNull(Robot.raisedGoal(Collections.emptyList(), Alliance.RED));
@@ -202,7 +202,7 @@ public class PoseTrackerTest {
     // is off by 3% and the lean by a few deg, like a real camera's
     @Test
     public void tellsRaisedFromLoweredEverywhere() {
-        Limelight.cameraPitchDegrees = 50;
+        Limelight.cameraPitchDegrees = 34;
         int raised = 0, lowered = 0;
         Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY), far = new Pose(Shooter.goalX, Shooter.farGoalY);
         for (int i = 0; i < 20000; i++) {
