@@ -94,8 +94,11 @@ public class Limelight {
         GOAL_OFFSETS.put(right, -OUTER_TAG);     // 6.5 in to its left
     }
 
-    // deg the tags lean when their cell is up. only used to tell which side of the tag the camera is on and
-    // whether the cell is really up, so it doesn't have to be exact
+    // deg the camera points up from flat (sohum, 2026-12-27). gives how high a tag is, which tells if its cell is up
+    public static double cameraPitchDegrees = 50;
+
+    // deg the tags lean when their cell is up. only used to tell which side of the tag the camera is on, so it
+    // doesn't have to be exact
     public static double cellTiltDegrees = 30;
 
     // one tag exactly as the limelight sent it. logged, so a run can be replayed later (see PoseReplay)
@@ -128,7 +131,7 @@ public class Limelight {
         public final double cameraRight;  // in, camera is this far to the tag's right as you face it, along the floor
         public final double cameraOut;    // in, and this far out in front of it, along the floor
         public final double bearingRight; // deg along the floor, tag is this far right of where the camera points
-        public final double tagPositionError;  // in, how far the tag is from where a raised cell's would be. big = cell is down
+        public final double tagPositionError;  // in, how much higher or lower the tag is than a raised cell's. ~14 = cell is down
 
         public CameraFromTag(int id, double cameraRight, double cameraOut, double bearingRight, double tagPositionError) {
             this.id = id;
@@ -484,7 +487,6 @@ public class Limelight {
         double tilt = Math.toRadians(cellTiltDegrees);
         double upTag = -p.y, offTag = Math.abs(p.z);
         double out = upTag * Math.cos(tilt) + offTag * Math.sin(tilt);
-        double height = offTag * Math.cos(tilt) - upTag * Math.sin(tilt);
 
         // the distance is steadier than the lean, so that sets how far and the lean only sets which side
         double depth = Math.copySign(groundDepth(p), out);
@@ -496,7 +498,11 @@ public class Limelight {
         double ground = Math.hypot(p.x, depth);
         double bearing = Math.asin(Math.max(-1, Math.min(1, sideways / ground)));
 
-        double tagPositionError = Math.hypot(height - tagHeightAboveCamera, out - depth);
+        // how high the tag is comes from its distance and where it is in the picture. the lean isn't used: it's too noisy
+        // far away, and close up a lowered cell's tags fit a raised cell's lean
+        double pitch = Math.toRadians(cameraPitchDegrees);
+        double height = range * (Math.sin(pitch) + tanY * Math.cos(pitch)) / Math.sqrt(1 + tanX * tanX + tanY * tanY);
+        double tagPositionError = Math.abs(height - tagHeightAboveCamera);
         return new CameraFromTag(tag.id, p.x, depth, Math.toDegrees(bearing), tagPositionError);
     }
 

@@ -12,6 +12,7 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Limelight;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -25,16 +26,23 @@ import java.util.Random;
 // geometry, written separately from the robot code's shortcuts, so the two can't share a mistake
 public class PoseTrackerTest {
     private static final double CAMERA_HEIGHT = 14;
-    private static double cameraPitch = Math.toRadians(20);
     private static final double TAG_HEIGHT = Limelight.tagHeightAboveCamera; // above the camera, cell up
     private static final double MS = 1e6;
 
     private final Random random = new Random(1);
     private final double turretCenterToLimelight = PoseTracker.turretCenterToLimelightInches;
 
+    private final double cameraPitch = Limelight.cameraPitchDegrees;
+
+    // flatter than the real one, so more tags are in view, and both cells' more often
+    @Before
+    public void flatterCamera() {
+        Limelight.cameraPitchDegrees = 20;
+    }
+
     @After
     public void restore() {
-        cameraPitch = Math.toRadians(20);
+        Limelight.cameraPitchDegrees = cameraPitch;
         PoseTracker.turretCenterToLimelightInches = turretCenterToLimelight;
     }
 
@@ -57,7 +65,7 @@ public class PoseTrackerTest {
                 robot.y() + Turret.pivotForward * Math.sin(h) + Turret.pivotLeft * Math.cos(h)
                         + PoseTracker.turretCenterToLimelightInches * Math.sin(a),
                 CAMERA_HEIGHT};
-        double cp = Math.cos(cameraPitch), sp = Math.sin(cameraPitch);
+        double cp = Math.cos(Math.toRadians(Limelight.cameraPitchDegrees)), sp = Math.sin(Math.toRadians(Limelight.cameraPitchDegrees));
         double[] ahead = {Math.cos(a) * cp, Math.sin(a) * cp, sp};
         double[] right = {Math.sin(a), -Math.cos(a), 0};
         double[] up = {-Math.cos(a) * sp, -Math.sin(a) * sp, cp};
@@ -173,7 +181,7 @@ public class PoseTrackerTest {
     // PoseFilterTest starts here. whichever cell the turret turns to first, it has to end up at the raised one
     @Test
     public void findsTheRaisedCellFromTheFieldCenter() {
-        cameraPitch = Math.toRadians(50); // the real one
+        Limelight.cameraPitchDegrees = 50; // the real one
         Pose robot = new Pose(70.5, 70.5, 0);
         Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY), far = new Pose(Shooter.goalX, Shooter.farGoalY);
         for (Alliance alliance : Alliance.values()) {
@@ -188,6 +196,31 @@ public class PoseTrackerTest {
             }
         }
         assertNull(Robot.raisedGoal(Collections.emptyList(), Alliance.RED));
+    }
+
+    // close to the hive a lowered tag's lean looks like a raised one's, so this has to go by how high it is. the distance
+    // is off by 3% and the lean by a few deg, like a real camera's
+    @Test
+    public void tellsRaisedFromLoweredEverywhere() {
+        Limelight.cameraPitchDegrees = 50;
+        int raised = 0, lowered = 0;
+        Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY), far = new Pose(Shooter.goalX, Shooter.farGoalY);
+        for (int i = 0; i < 20000; i++) {
+            Pose robot = new Pose(8 + 125 * random.nextDouble(), 8 + 125 * random.nextDouble(), 0);
+            Pose target = random.nextBoolean() ? audience : far;
+            for (Limelight.TagReading t : see(robot, Turret.angleTo(robot, target), Alliance.RED, far.y())) {
+                double scale = 1 + 0.03 * random.nextGaussian(), lean = Math.toRadians(4 * random.nextGaussian());
+                Limelight.TagReading noisy = new Limelight.TagReading(t.id, t.x * scale,
+                        scale * (t.y * Math.cos(lean) - t.z * Math.sin(lean)),
+                        scale * (t.y * Math.sin(lean) + t.z * Math.cos(lean)), t.tx, t.ty);
+                boolean isUp = has(Collections.singletonList(t), Robot.cellTags(audience, Alliance.RED));
+                double error = Limelight.sight(noisy).tagPositionError;
+                assertEquals(robot + " tag " + t.id + " error " + error, isUp, error <= PoseTracker.maxTagPositionErrorInches);
+                if (isUp) raised++;
+                else lowered++;
+            }
+        }
+        assertTrue(raised + " raised, " + lowered + " lowered", raised > 1000 && lowered > 1000);
     }
 
     private static boolean has(List<Limelight.TagReading> tags, int[] cell) {

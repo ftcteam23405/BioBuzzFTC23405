@@ -36,9 +36,9 @@ public class PoseTracker {
     // how far the limelight's lens is in front of the point the turret spins around (in)
     public static double turretCenterToLimelightInches = 90.57 / 25.4; // 90.57 mm
 
-    // skip a tag if it's further than this (in) from where a raised cell's would be. a lowered cell's tags are. if
-    // every tag gets skipped, check Limelight.tagHeightAboveCamera and cellTiltDegrees
-    public static double maxTagPositionErrorInches = 12;
+    // skip a tag if its height is further than this (in) from a raised cell's. a lowered cell's tags are 14.3 lower, so
+    // this is half of that. if every tag gets skipped, check Limelight.tagHeightAboveCamera and cameraPitchDegrees
+    public static double maxTagPositionErrorInches = 7;
 
     private static final double FIELD_CENTER = 70.5;
     private static final long HISTORY_NANOS = 500_000_000L;

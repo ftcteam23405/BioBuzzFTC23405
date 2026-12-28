@@ -211,7 +211,7 @@ public class PoseFilterTest extends OpMode {
         show("Limelight", robot.poses.getLimelight());
         show("MegaTag", robot.poses.getMegaTag());
         show("Fused", robot.poses.getFused());
-        telemetry.addData("Tag position error", "%.1f in (over 12 = cell is probably down)", robot.poses.getTagPositionError());
+        telemetry.addData("Tag position error", "%.1f in (over 7 = cell is probably down)", robot.poses.getTagPositionError());
         telemetry.addLine();
 
         for (Source s : sources) {
