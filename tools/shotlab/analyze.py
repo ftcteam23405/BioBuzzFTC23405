@@ -934,10 +934,14 @@ def summarize(shots):
             for key, g in by_setting(shots)]
 
 
+def right_gravity(gravity):
+    """Whether balls fell about as fast as they should. If not, the speeds are off too."""
+    return 0.87 < gravity / EXPECTED_G < 1.15
+
+
 def notes(shots, groups, info):
     out = []
-    off = info["gravity"] / EXPECTED_G
-    if not 0.87 < off < 1.15:
+    if not right_gravity(info["gravity"]):
         out.append(f"Gravity came out {info['gravity']:.0f} in/s² instead of about {EXPECTED_G:.0f}, so speeds are "
                    "off. Check the ball size, and that the phone was level and square to the shot.")
     if info["shaky"]:

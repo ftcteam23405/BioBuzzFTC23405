@@ -453,10 +453,29 @@ class TogetherTest(PageTest):
             shotlab.jobs.clear()
             for i, w in enumerate(widths):
                 shots = AverageTest.shots(np.random.default_rng(i), settings=(1500,))
-                info = dict(shared_px=dict(yellow=w), px_per_inch=known if i else None)
-                job = dict(id=str(i), name=f"{i}.mp4", status="done", result=dict(shots=shots, info=info))
+                info = dict(shared_px=dict(yellow=w), px_per_inch=known if i else None, gravity=425)
+                job = dict(id=str(i), name=f"{i}.mp4", status="done", left_out=[],
+                           result=dict(shots=shots, info=info))
                 shotlab.jobs[str(i)] = job
             self.assertEqual(shotlab.all_together()["other_spot"], marked)
+
+
+class WholeVideoTest(PageTest):
+    def test_a_video_can_be_left_out_of_the_averages(self):
+        for i, gravity in enumerate((425, 420, 330)):
+            shots = AverageTest.shots(np.random.default_rng(i), settings=(1500,))
+            job = shotlab.new_job(f"{i}.mp4", "done")
+            job["result"] = dict(shots=shots, info=dict(shared_px=dict(yellow=25.0), gravity=gravity))
+            shotlab.measured[job["id"]] = {}
+        before = shotlab.all_together()
+        self.assertEqual((before["videos"], before["wrong_gravity"]), (3, ["2.mp4"]))
+        url = f"http://127.0.0.1:{self.server.server_port}/api/leave_out"
+        with mock.patch.object(shotlab, "compare"):
+            urllib.request.urlopen(url, json.dumps(dict(id=job["id"], shot=0)).encode(), timeout=10).close()
+        after = shotlab.all_together()
+        self.assertEqual((after["videos"], after["wrong_gravity"]), (2, []))
+        self.assertLess(after["groups"][0]["shots"], before["groups"][0]["shots"])
+        self.assertEqual(json.loads(Path(job["path"]).with_name("left_out.json").read_text()), [0])
 
 
 class SameSpotTest(PageTest):
