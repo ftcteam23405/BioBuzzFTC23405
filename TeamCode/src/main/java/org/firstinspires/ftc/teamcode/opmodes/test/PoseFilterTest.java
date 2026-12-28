@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.commandbase.Robot;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
 import org.firstinspires.ftc.teamcode.commandbase.util.PoseMath;
 
@@ -24,7 +25,8 @@ import java.util.Locale;
 //          start = reset the odometry to the point, y = turret tracking on / off,
 //          b = MegaTag pipeline (9) on / off, x = reset the odometry to where MegaTag says the robot is
 //
-// the limelight is on the turret, so turn the turret to see the tags: by hand, or with y
+// the turret turns to our raised cell from the start, so the limelight can see its tags. it aims off the odometry until
+// it sees a tag. if the odometry is so wrong it can't find one, press start on a known point, or y and turn it by hand
 @Configurable
 @TeleOp
 public class PoseFilterTest extends OpMode {
@@ -81,6 +83,8 @@ public class PoseFilterTest extends OpMode {
     private Alliance alliance = Alliance.BLUE;
     private Robot robot;
     private int point = 0;
+    private Pose raisedGoal = null; // null until a tag shows which cell is up
+    private int otherGoalFrames = 0; // images in a row that say it's the other one
     private boolean measuring = false;
     private double measureStart = 0;
     private final ArrayDeque<String> results = new ArrayDeque<>();
@@ -97,6 +101,7 @@ public class PoseFilterTest extends OpMode {
         telemetry.addData("Alliance", alliance + " (dpad left / right)");
         telemetry.addData("Starting on", POINTS[point].name + " (dpad up / down)");
         telemetry.addLine("Point the shooter forward before pressing start");
+        telemetry.addLine("The turret starts turning when you press start (y stops it)");
         telemetry.update();
     }
 
@@ -106,6 +111,21 @@ public class PoseFilterTest extends OpMode {
         robot = new Robot(hardwareMap, alliance);
         robot.log.bool("DS:enabled", true); // the logger missed start, it didn't exist yet
         robot.setPose(POINTS[point].pose);
+        robot.turret.startTracking();
+    }
+
+    // one bad image shouldn't swing the turret around, so it takes 5 in a row
+    private void aimAtRaisedCell() {
+        if (!robot.limelight.hasNewTagFrame()) return;
+        Pose seen = Robot.raisedGoal(robot.limelight.tagReadings(), alliance);
+        if (seen == null) return;
+        if (raisedGoal != null && seen.y() == raisedGoal.y()) {
+            otherGoalFrames = 0;
+        } else if (++otherGoalFrames >= 5) {
+            otherGoalFrames = 0;
+            raisedGoal = seen;
+            robot.aimAt(seen);
+        }
     }
 
     @Override
@@ -114,8 +134,13 @@ public class PoseFilterTest extends OpMode {
                 -gamepad1.left_stick_y, -gamepad1.left_stick_x, -gamepad1.right_stick_x,
                 robot.follower.pose().heading()));
 
+        if (gamepad1.yWasPressed()) {
+            if (robot.turret.isTracking()) robot.turret.stop();
+            else robot.turret.startTracking();
+        }
         if (!measuring) controls();
         robot.periodic();
+        aimAtRaisedCell();
 
         // the point is always on the field view, so you can see where to go. it only counts while measuring
         robot.log.pose("Pose/KnownPoint", POINTS[point].pose);
@@ -135,10 +160,6 @@ public class PoseFilterTest extends OpMode {
         if (gamepad1.startWasPressed()) robot.setPose(POINTS[point].pose);
         if (gamepad1.bWasPressed()) robot.limelight.useMegaTag(!robot.limelight.isUsingMegaTag());
         if (gamepad1.xWasPressed()) robot.relocalizeFromMegaTag();
-        if (gamepad1.yWasPressed()) {
-            if (robot.turret.isTracking()) robot.turret.stop();
-            else robot.turret.startTracking();
-        }
         if (gamepad1.aWasPressed()) {
             measuring = true;
             measureStart = getRuntime();
@@ -181,6 +202,8 @@ public class PoseFilterTest extends OpMode {
         telemetry.addLine("dpad up / down = pick point, a = I'm here, start = reset odometry to it");
         telemetry.addData("Turret (y)", "%s, %.0f deg", robot.turret.isTracking() ? "tracking" : "off",
                 robot.turret.getAngle());
+        telemetry.addData("Raised cell", raisedGoal == null ? "not seen yet"
+                : (raisedGoal.y() == Shooter.audienceGoalY) == (alliance == Alliance.RED) ? "audience side" : "far side");
         telemetry.addData("MegaTag pipeline (b)", robot.limelight.isUsingMegaTag() ? "on, x = reset odometry to it" : "off");
         telemetry.addLine();
 

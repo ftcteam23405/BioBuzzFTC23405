@@ -45,6 +45,7 @@ public class Robot {
     private final List<LynxModule> hubs;
     private final com.pedropathing.utils.Timer loopTimer = new com.pedropathing.utils.Timer();
     private static Pose endPose = new Pose(70.5, 70.5, 0);
+    private Pose aimAt = null; // set by aimAt(), null = pick the goal every loop like normal
     private Pose goal = null; //alliance goal the shooter and turret are aiming at, picked every loop
     public double loops = 0, lastLoop = 0, loopTime = 0;
 
@@ -152,7 +153,7 @@ public class Robot {
         // tag in view. ODOMETRY (pedro-only testing) always uses pedro's pick
         Pose pose = follower.pose();
         Pose seen = turret.getAimSource() != Turret.AimSource.ODOMETRY ? visibleGoal() : null;
-        goal = seen != null ? seen : Shooter.closestGoal(pose, goal);
+        goal = aimAt != null ? aimAt : seen != null ? seen : Shooter.closestGoal(pose, goal);
         int[] goalTags = cellTags(goal);
 
 
@@ -324,6 +325,11 @@ public class Robot {
         return goal != null ? goal : Shooter.closestGoal(follower.pose());
     }
 
+    // aim at this goal no matter what's closest or in view. null = back to picking it every loop
+    public void aimAt(Pose goal) {
+        aimAt = goal;
+    }
+
     // whichever of our 2 cells has a tag in view, null if none of our tags are. from the raised cell's side the
     // lowered cell's tags can be in view too, and then it's the raised one
     private Pose visibleGoal() {
@@ -339,6 +345,14 @@ public class Robot {
 
         if (Double.isNaN(audienceError)) return Double.isNaN(farError) ? null : far;
         return farError < audienceError ? far : audience; // false if farError is NaN
+    }
+
+    // our goal that's up, going by the tags in view: if they're on a lowered cell it's the other one. null if none are
+    public static Pose raisedGoal(List<Limelight.TagReading> tags, Alliance alliance) {
+        Pose seen = visibleGoal(tags, alliance);
+        if (seen == null) return null;
+        if (raisedCellError(tags, cellTags(seen, alliance)) <= PoseTracker.maxTagPositionErrorInches) return seen;
+        return new Pose(Shooter.goalX, seen.y() == Shooter.farGoalY ? Shooter.audienceGoalY : Shooter.farGoalY);
     }
 
     // in, how far a cell's tags are on average from where they'd be if it was up. NaN if none are in view

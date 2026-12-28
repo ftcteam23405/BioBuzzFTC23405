@@ -24,7 +24,8 @@ import java.util.Random;
 // checks the limelight robot position against a made up camera on a made up turret. the camera here is plain 3d
 // geometry, written separately from the robot code's shortcuts, so the two can't share a mistake
 public class PoseTrackerTest {
-    private static final double CAMERA_PITCH = Math.toRadians(20), CAMERA_HEIGHT = 14;
+    private static final double CAMERA_HEIGHT = 14;
+    private static double cameraPitch = Math.toRadians(20);
     private static final double TAG_HEIGHT = Limelight.tagHeightAboveCamera; // above the camera, cell up
     private static final double MS = 1e6;
 
@@ -33,6 +34,7 @@ public class PoseTrackerTest {
 
     @After
     public void restore() {
+        cameraPitch = Math.toRadians(20);
         PoseTracker.turretCenterToLimelightInches = turretCenterToLimelight;
     }
 
@@ -55,7 +57,7 @@ public class PoseTrackerTest {
                 robot.y() + Turret.pivotForward * Math.sin(h) + Turret.pivotLeft * Math.cos(h)
                         + PoseTracker.turretCenterToLimelightInches * Math.sin(a),
                 CAMERA_HEIGHT};
-        double cp = Math.cos(CAMERA_PITCH), sp = Math.sin(CAMERA_PITCH);
+        double cp = Math.cos(cameraPitch), sp = Math.sin(cameraPitch);
         double[] ahead = {Math.cos(a) * cp, Math.sin(a) * cp, sp};
         double[] right = {Math.sin(a), -Math.cos(a), 0};
         double[] up = {-Math.cos(a) * sp, -Math.sin(a) * sp, cp};
@@ -166,6 +168,26 @@ public class PoseTrackerTest {
         assertEquals(0, wrongWithRightSetting);
         // 6 in off only fools it from beside the hive, where the tags are nearly edge-on
         assertTrue(wrong < 0.05 * both);
+    }
+
+    // PoseFilterTest starts here. whichever cell the turret turns to first, it has to end up at the raised one
+    @Test
+    public void findsTheRaisedCellFromTheFieldCenter() {
+        cameraPitch = Math.toRadians(50); // the real one
+        Pose robot = new Pose(70.5, 70.5, 0);
+        Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY), far = new Pose(Shooter.goalX, Shooter.farGoalY);
+        for (Alliance alliance : Alliance.values()) {
+            for (Pose up : new Pose[] {audience, far}) {
+                Pose down = up == far ? audience : far;
+                for (Pose first : new Pose[] {audience, far}) {
+                    Pose found = Robot.raisedGoal(see(robot, Turret.angleTo(robot, first), alliance, down.y()), alliance);
+                    assertNotNull(alliance + " no tags toward " + first, found);
+                    assertEquals(up.y(), found.y(), 0);
+                }
+                assertTrue(has(see(robot, Turret.angleTo(robot, up), alliance, down.y()), Robot.cellTags(up, alliance)));
+            }
+        }
+        assertNull(Robot.raisedGoal(Collections.emptyList(), Alliance.RED));
     }
 
     private static boolean has(List<Limelight.TagReading> tags, int[] cell) {
