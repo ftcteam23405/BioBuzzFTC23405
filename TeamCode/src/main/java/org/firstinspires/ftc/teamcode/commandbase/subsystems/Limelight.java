@@ -192,7 +192,7 @@ public class Limelight {
             limelight.start();
     }
 
-    // on: read tags with pipeline 9, which has the field map (vision/biobuzz-raised-cells.fmap). off: our alliance's
+    // on: read tags with pipeline 9, which has the field map (vision/ftc2026BIOBUZZ.fmap). off: our alliance's
     // pipeline. aiming works on both, it picks tags by id
     public void useMegaTag(boolean on) {
         tagsPipeline = on ? megaTag : alliance == Alliance.RED ? redTags : blueTags;
