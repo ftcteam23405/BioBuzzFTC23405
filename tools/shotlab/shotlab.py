@@ -28,6 +28,7 @@ import cv2
 from analyze import Settings, ShotError, background_points, ball_widths, first_picture, frame_count, join_runs, \
     match_log, measure_video, read_log, right_gravity, same_place, summarize, summary, to_csv, with_width
 from hive import EXIT_FROM_CENTER, distances_in, filmed_to_opening, rest_of_path
+from iphone import IPhone
 from links import mark_logs, read_json, runs_of
 from move import load_all, save_all
 from phone import Phone, PhoneError
@@ -159,6 +160,9 @@ def copy_from_phone(job):
         queue_job(job)
     except PhoneError as e:
         job.update(status="error", error=str(e))
+
+
+iphone = IPhone(DATA / "iphone.json", begin=lambda name: new_job(name, "copying"), finish=lambda job: queue_job(job))
 
 
 def compare(job):
@@ -599,7 +603,8 @@ class Handler(BaseHTTPRequestHandler):
                 info = dict(when=log["when"], source=log["source"])
             shown = [{k: v for k, v in j.items() if k != "path"} for j in reversed(list(jobs.values()))]
             return self.reply(dict(jobs=shown, all=all_together(), settings=asdict(settings), exit_height=exit_height(), log=info, url=self.server.phone_url,
-                                   recording=phone.recording, wireless=phone.wireless, pair=phone.pair_note))
+                                   recording=phone.recording, wireless=phone.wireless, pair=phone.pair_note,
+                                   iphone=dict(on=iphone.on, known=bool(iphone.id), pairing=iphone.pairing, note=iphone.note)))
         if path == "/all.csv":
             return self.reply(to_csv(matched_videos()).encode(), "text/csv")
         if path == "/everything.zip" and self.at_computer():
@@ -646,6 +651,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(size)
         if url.path in ("/api/camera", "/api/record", "/api/finish", "/api/pair"):
             return self.use_phone(url.path, body)
+        if url.path == "/api/iphone":
+            return self.use_iphone(body)
         if url.path == "/api/delete":
             job = jobs.get(body.decode(errors="replace"))
             if job:  # if it's already gone, that's what was asked for
@@ -747,6 +754,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "Those values don't look right."}, code=400)
         self.reply({"ok": True})
 
+    def use_iphone(self, body):
+        if not self.at_computer():
+            return self.reply({"error": "Only the computer running Shot Lab can do that."}, code=403)
+        if body == b"connect":
+            iphone.pairing = True
+        elif body in (b"on", b"off"):
+            iphone.switch(body == b"on")
+        else:
+            return self.reply({"error": "not found"}, code=404)
+        self.reply({"ok": True})
+
     def take_video(self, size, name):
         job = new_job(name, "uploading")
         left = size
@@ -779,10 +797,13 @@ def main():
 
     server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     server.phone_url = f"http://{my_ip()}:{args.port}"
+    for half in DATA.glob("*/video.part"):  # Shot Lab was closed while an iPhone video was copying
+        shutil.rmtree(half.parent)
     load_videos()
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=watch_robot, daemon=True).start()
     threading.Thread(target=keep_linking, daemon=True).start()
+    threading.Thread(target=iphone.watch, daemon=True).start()
     print(f"Shot Lab is running.\n  On this computer: http://localhost:{args.port}\n  On the phone:     {server.phone_url}")
     if not args.no_browser:
         webbrowser.open(f"http://localhost:{args.port}")

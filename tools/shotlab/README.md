@@ -20,7 +20,21 @@ Film your shots in slow-mo, send the video from your phone, get how consistent t
 5. Press **Stop** on the driver station. That saves the log.
 6. Scan the code on the computer with the phone and pick the video. Results show up on both.
 
-## Filming without touching the phone
+## Videos from an iPhone copy over by themselves
+Film with any app that saves to Photos, and the video shows up in Shot Lab. Nothing is installed on the iPhone.
+
+Once:
+1. On Windows, install Apple's **Apple Devices** app from the Microsoft Store and open it.
+2. Plug the iPhone in with a USB cable, unlock it, and press **Connect iPhone** on `http://localhost:8123`.
+3. If the iPhone asks, tap Trust and type its passcode. Then unplug it.
+
+Every time: put the iPhone and the computer on the same WiFi and open Shot Lab **before** filming. Videos from before that
+stay on the phone, so send those with the code on the page. Every new video is copied, not only shots, so press **Stop
+copying new videos** before you film something else. It's faster with the cable plugged in.
+
+Connecting turns on "Show this iPhone when on Wi-Fi", which you can turn off again in Apple Devices.
+
+## Filming without touching a Samsung phone
 The page can show the phone's camera and press Record for you, all over WiFi. Needs a Samsung phone with Android 11 or
 newer, and Android Studio on the computer (Shot Lab uses its `adb`).
 

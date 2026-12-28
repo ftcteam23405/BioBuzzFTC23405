@@ -72,8 +72,18 @@ button.count { min-width: 38px; padding: 5px 8px } button.count[aria-pressed=fal
 </style>
 <h1>Shot Lab</h1>
 
+<div class="card" id="iphone" hidden>
+  <h2>iPhone</h2>
+  <p id="iphonenote" role="status"></p>
+  <div class="row">
+    <button class="button" id="iphoneconnect">Connect iPhone</button>
+    <button class="button plain" id="iphoneswitch" hidden></button>
+  </div>
+  <p class="soft">Copies every video filmed while Shot Lab is open, from any app that saves to Photos. The iPhone keeps its own.</p>
+</div>
+
 <div class="card" id="phone" hidden>
-  <h2>Phone camera</h2>
+  <h2>Samsung phone camera</h2>
   <div class="camera"><img id="live" alt="What the phone's camera sees" hidden><p id="phonemsg" role="status">Looking for the phone…</p></div>
   <div class="row">
     <button class="button" id="record" disabled>Record</button>
@@ -675,7 +685,7 @@ function show(job) {
   if (job.status != 'done') {
     card.append(el('p', { uploading: 'Receiving video…', copying: 'Copying the video from the phone…', waiting: 'Waiting…', loading: 'Loading the results from last time…', deleting: 'Deleting…', working: job.step + '…' }[job.status], 'soft'))
     if (job.status == 'working') card.append(el('p', `${Math.round(100 * job.progress)}% done. ${timeLeft(job.left)}`, 'soft'))
-    const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying') card.append(p); if (job.video) card.append(player(job)); return card
+    const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying' || job.progress) card.append(p); if (job.video) card.append(player(job)); return card
   }
   const r = job.result
   card.append(player(job), mainNumbers(r.groups), countedShots(job), wholeVideo(job), el('p', r.sync, 'soft'))
@@ -732,8 +742,17 @@ $('connect').onclick = () => {
 }
 $('typed').onsubmit = e => { e.preventDefault(); post('/api/pair', JSON.stringify(Object.fromEntries(new FormData(e.target)))) }
 $('camera').onclick = () => post('/api/camera')
+$('iphoneconnect').onclick = () => post('/api/iphone', 'connect')
+$('iphoneswitch').onclick = e => post('/api/iphone', e.target.dataset.next)
+function showIphone({ on, known, pairing, note }) {
+  $('iphonenote').textContent = note || (known ? "New videos aren't copied right now." : 'Plug the iPhone in with a USB cable once and press Connect iPhone. After that it works over WiFi.')
+  $('iphoneconnect').disabled = pairing; $('iphoneconnect').className = known ? 'button plain' : 'button'
+  $('iphoneconnect').textContent = known ? 'Connect again' : 'Connect iPhone'
+  $('iphoneswitch').hidden = !known; $('iphoneswitch').dataset.next = on ? 'off' : 'on'
+  $('iphoneswitch').textContent = on ? 'Stop copying new videos' : 'Copy new videos'
+}
 $('turn').onclick = () => { turn = (turn + 1) % 4; localStorage.turn = turn }
-if (['localhost', '127.0.0.1'].includes(location.hostname)) { $('phone').hidden = false; watchPhone() }
+if (['localhost', '127.0.0.1'].includes(location.hostname)) { $('iphone').hidden = $('phone').hidden = false; watchPhone() }
 
 // every video in one card. the filters are for the table and the plots, and picking nothing in a row shows everything
 const FILTERS = [['Flywheel target', 'target', String], ['Hood position', 'hood', v => num(v, 2)], ['kP', 'kp', String]]
@@ -796,6 +815,7 @@ async function refresh() {
   const r = await fetch('/api/state').catch(() => null); if (!r) return
   const s = await r.json()
   if (s.recording != recording) showRecording(s.recording)
+  showIphone(s.iphone)
   wireless = s.wireless; $('pairnote').textContent = s.pair
   $('url').textContent = 'or open ' + s.url
   $('log').textContent = s.log.when ? 'Robot log fetched ' + new Date(s.log.when * 1000).toLocaleTimeString()
