@@ -51,11 +51,13 @@ public class Shooter {
     // on the same distances. distances must be increasing. from the shots filmed on 2026-12-26 with kP 0.0062, at the
     // distance where the most balls would go in the hive. calculated from the filmed paths, not tried on a real hive.
     // 0.80 at 1400 and 0.94 at 1400 both go in from 53 to 56 in, so that's where the hood moves.
-    // the filmed distances are from where the ball leaves the shooter to the bottom edge of the opening. the goal is
-    // 1.2 in in front of that edge, and where the ball leaves isn't measured yet, so these can be about 4 in off.
-    // 85 in is the least certain: 1 of its 12 shots was filmed all the way down, and it could be up to 6 in too far.
+    // the filmed distances are from where the ball leaves the shooter to the bottom edge of the opening. the ball leaves
+    // 0.85 in in front of the turret's center (shooter side plates measured 85 mm in front, the ball 2.5 in behind their
+    // edge in the videos) and the goal is 1.2 in in front of the edge, so these are 0.4 in less than filmed. the turret's
+    // center is 1.5 in behind the robot's, so they're up to 1.5 in off depending on which way the robot faces.
+    // 84.5 in is the least certain: 1 of its 12 shots was filmed all the way down, and it could be up to 6 in too far.
     // to replace them, shoot at a real hive with ShooterTuner, it prints these lines ready to paste
-    private static final double[] DISTANCES = {35.5, 54.5, 56.5, 71, 85};
+    private static final double[] DISTANCES = {35, 54, 56, 70.5, 84.5};
     private static final double[] VELOCITIES = {1300, 1400, 1400, 1500, 1600};
     private static final double[] HOODS = {0.80, 0.80, 0.94, 0.94, 0.94};
     private static final Interpolation velocityTable = new LinearInterpolation(DISTANCES, VELOCITIES);
