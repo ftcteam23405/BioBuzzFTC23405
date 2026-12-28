@@ -51,7 +51,8 @@ public class Shooter {
 
     // distance -> target velocity and distance -> hood servo position, two separate linear interpolations
     // on the same distances. distances must be increasing. from the shots filmed on 2026-12-26 with kP 0.0062, at the
-    // distance where the most balls would go in the hive. calculated from the filmed paths, not tried on a real hive.
+    // distance where the most balls would go in the hive. calculated from the filmed paths. at a
+    // real hive on 2026-12-27, 11 shots at 1400 and 0.80 took the same path as at home, but this table wasn't used yet.
     // 0.80 at 1400 and 0.94 at 1400 both go in from 53.3 to 57.3 in, so that's where the hood moves.
     // these are from the robot's center to the goal. the videos give the distance from where the ball leaves the shooter,
     // 0.85 in in front of the turret's center (shooter side plates measured 85 mm in front, the ball 2.5 in behind their
