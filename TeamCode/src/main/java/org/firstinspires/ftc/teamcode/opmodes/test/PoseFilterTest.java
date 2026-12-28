@@ -21,7 +21,8 @@ import java.util.Locale;
 //
 // init:    dpad left / right = blue / red, dpad up / down = the point the robot is starting on
 // running: sticks = drive, dpad up / down = pick a point, a = I'm here (hold still 1 s),
-//          start = reset the odometry to the point, y = turret tracking on / off
+//          start = reset the odometry to the point, y = turret tracking on / off,
+//          b = MegaTag pipeline (9) on / off, x = reset the odometry to where MegaTag says the robot is
 //
 // the limelight is on the turret, so turn the turret to see the tags: by hand, or with y
 @Configurable
@@ -72,8 +73,9 @@ public class PoseFilterTest extends OpMode {
         }
     }
 
-    private final Source odometry = new Source("Odometry"), limelight = new Source("Limelight"), fused = new Source("Fused");
-    private final Source[] sources = {odometry, limelight, fused};
+    private final Source odometry = new Source("Odometry"), limelight = new Source("Limelight"),
+            megaTag = new Source("MegaTag"), fused = new Source("Fused");
+    private final Source[] sources = {odometry, limelight, megaTag, fused};
 
     private Alliance alliance = Alliance.BLUE;
     private Robot robot;
@@ -130,6 +132,8 @@ public class PoseFilterTest extends OpMode {
     private void controls() {
         pickPoint();
         if (gamepad1.startWasPressed()) robot.setPose(POINTS[point].pose);
+        if (gamepad1.bWasPressed()) robot.limelight.useMegaTag(!robot.limelight.isUsingMegaTag());
+        if (gamepad1.xWasPressed()) robot.relocalizeFromMegaTag();
         if (gamepad1.yWasPressed()) {
             if (robot.turret.isTracking()) robot.turret.stop();
             else robot.turret.startTracking();
@@ -146,6 +150,7 @@ public class PoseFilterTest extends OpMode {
         odometry.add(robot.poses.getOdometry(), knownPoint);
         fused.add(robot.poses.getFused(), knownPoint);
         if (robot.poses.hasNewLimelight()) limelight.add(robot.poses.getLimelight(), knownPoint);
+        if (robot.poses.hasNewMegaTag()) megaTag.add(robot.poses.getMegaTag(), knownPoint);
 
         if (getRuntime() - measureStart < measureSeconds) return;
 
@@ -175,10 +180,12 @@ public class PoseFilterTest extends OpMode {
         telemetry.addLine("dpad up / down = pick point, a = I'm here, start = reset odometry to it");
         telemetry.addData("Turret (y)", "%s, %.0f deg", robot.turret.isTracking() ? "tracking" : "off",
                 robot.turret.getAngle());
+        telemetry.addData("MegaTag pipeline (b)", robot.limelight.isUsingMegaTag() ? "on, x = reset odometry to it" : "off");
         telemetry.addLine();
 
         show("Odometry", robot.poses.getOdometry());
         show("Limelight", robot.poses.getLimelight());
+        show("MegaTag", robot.poses.getMegaTag());
         show("Fused", robot.poses.getFused());
         telemetry.addData("Tag position error", "%.1f in (over 12 = cell is probably down)", robot.poses.getTagPositionError());
         telemetry.addLine();

@@ -289,6 +289,15 @@ public class Robot {
         setPose(new Pose(cornerX, cornerY, Math.toRadians(cornerHeadingDeg)));
     }
 
+    // moves the pose to where MegaTag says the robot is. hold still for it. false = no raised tag in view, or not on
+    // the MegaTag pipeline (limelight.useMegaTag(true)), and nothing changed
+    public boolean relocalizeFromMegaTag() {
+        Pose seen = poses.getMegaTag();
+        if (seen == null) return false;
+        setPose(seen);
+        return true;
+    }
+
     // turret kill switch. on: hold at 0 (forward) and stop tracking. off: go back to tracking the goal
     public void setTurretKilled(boolean killed) {
         turretKilled = killed;

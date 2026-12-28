@@ -28,6 +28,13 @@ public final class PoseMath {
                 heading + Math.PI / 2};
     }
 
+    // the other way around: inches and radians measured from the field center -> the way the rest of the code uses it
+    public static Pose fromField(double x, double y, double heading, Alliance alliance) {
+        Pose red = new Pose(FIELD_CENTER + y, FIELD_CENTER - x, wrap(heading - Math.PI / 2));
+        if (alliance == Alliance.RED) return red;
+        return new Pose(2 * FIELD_CENTER - red.x(), 2 * FIELD_CENTER - red.y(), wrap(red.heading() + Math.PI));
+    }
+
     // the point forward / left inches from a pose, same heading
     public static Pose offset(Pose pose, double forward, double left) {
         double cos = Math.cos(pose.heading()), sin = Math.sin(pose.heading());

@@ -7,7 +7,9 @@ import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 import org.firstinspires.ftc.robotcore.external.navigation.Position;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
 import org.firstinspires.ftc.teamcode.commandbase.vision.PollenDetector;
@@ -26,8 +28,8 @@ public class Limelight {
     private final Limelight3A limelight;
 
     private Alliance alliance;
-    private static final int redTags = 0, blueTags = 1, blob = 2;
-    private final int tagsPipeline;
+    private static final int redTags = 0, blueTags = 1, blob = 2, megaTag = 9;
+    private int tagsPipeline;
 
     private int currentPipeline = -1; // -1 so the first setPipleline() always goes through
     private final PollenDetector pollenDetector;
@@ -100,14 +102,22 @@ public class Limelight {
         public final int id;
         public final double x, y, z;  // camera in the tag's space (in): right, down the tag, straight out of it
         public final double tx, ty;   // deg from the crosshair
+        // where the limelight's field map puts the turret, from this tag alone: {x, y (in), heading (rad)}, measured
+        // from the field center. only on the MegaTag pipeline, null otherwise. wrong if the tag's cell is down
+        public final double[] turretOnField;
 
         public TagReading(int id, double x, double y, double z, double tx, double ty) {
+            this(id, x, y, z, tx, ty, null);
+        }
+
+        public TagReading(int id, double x, double y, double z, double tx, double ty, double[] turretOnField) {
             this.id = id;
             this.x = x;
             this.y = y;
             this.z = z;
             this.tx = tx;
             this.ty = ty;
+            this.turretOnField = turretOnField;
         }
     }
 
@@ -182,6 +192,17 @@ public class Limelight {
             limelight.start();
     }
 
+    // on: read tags with pipeline 9, which has the field map (vision/biobuzz-raised-cells.fmap). off: our alliance's
+    // pipeline. aiming works on both, it picks tags by id
+    public void useMegaTag(boolean on) {
+        tagsPipeline = on ? megaTag : alliance == Alliance.RED ? redTags : blueTags;
+        switchToShootPipeline();
+    }
+
+    public boolean isUsingMegaTag() {
+        return tagsPipeline == megaTag;
+    }
+
     public boolean onTagPipeline() {
         return currentPipeline == tagsPipeline;
     }
@@ -243,7 +264,8 @@ public class Limelight {
             rawTx.put(tag.getFiducialId(), tag.getTargetXDegrees());
             readings.add(reading(tag));
 
-            // the pipeline only detects our alliance's tags, so the closest tag is on one of our 2 goals
+            // our alliance's pipeline only detects our tags, so the closest tag is on one of our 2 goals. the
+            // MegaTag pipeline sees the other alliance's too, so ask for a cell's tags by id there
             if (Double.isNaN(closest) || d < closest) {
                 closest = d;
                 closestAngle = a;
@@ -429,9 +451,18 @@ public class Limelight {
         return Math.sqrt(Math.max(0, p.y * p.y + p.z * p.z - h * h));
     }
 
-    private static TagReading reading(LLResultTypes.FiducialResult tag) {
+    private TagReading reading(LLResultTypes.FiducialResult tag) {
         Position p = tag.getCameraPoseTargetSpace().getPosition().toUnit(DistanceUnit.INCH);
-        return new TagReading(tag.getFiducialId(), p.x, p.y, p.z, tag.getTargetXDegrees(), tag.getTargetYDegrees());
+        return new TagReading(tag.getFiducialId(), p.x, p.y, p.z, tag.getTargetXDegrees(), tag.getTargetYDegrees(),
+                currentPipeline == megaTag ? turretOnField(tag.getRobotPoseFieldSpace()) : null);
+    }
+
+    // the limelight calls this the robot, but the camera's position on its web page is measured from the turret's
+    // center, so it's the turret
+    private static double[] turretOnField(Pose3D pose) {
+        Position p = pose.getPosition().toUnit(DistanceUnit.INCH);
+        if (p.x == 0 && p.y == 0 && p.z == 0) return null; // no field map uploaded, or the tag isn't in it
+        return new double[] {p.x, p.y, pose.getOrientation().getYaw(AngleUnit.RADIANS)};
     }
 
     public static CameraFromTag sight(TagReading tag) {
