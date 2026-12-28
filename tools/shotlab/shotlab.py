@@ -27,7 +27,7 @@ import cv2
 
 from analyze import EXPECTED_G, Settings, ShotError, background_points, ball_widths, first_picture, frame_count, join_runs, \
     match_log, measure_video, read_log, same_place, summarize, summary, to_csv, with_width
-from hive import distances_in, filmed_to_opening, rest_of_path
+from hive import EXIT_FROM_CENTER, distances_in, filmed_to_opening, rest_of_path
 from links import mark_logs, read_json, runs_of
 from move import load_all, save_all
 from phone import Phone, PhoneError
@@ -286,7 +286,8 @@ def add_hive(shots, info):
         return
     x, y = (statistics.median(s["path"][0][k] for s in seen) for k in (0, 1))
     side = 1 if statistics.median(s["path"][-1][0] - s["path"][0][0] for s in seen) > 0 else -1
-    info["hive"] = dict(start=[x, y], side=side, px_per_inch=1 / next(iter(size.values())), exit_height=exit_height())
+    info["hive"] = dict(start=[x, y], side=side, px_per_inch=1 / next(iter(size.values())), exit_height=exit_height(),
+                        exit_from_center=EXIT_FROM_CENTER)
     for s in shots:
         inch = size[s["color"]]
         path = [((px - x) * side * inch, (y - py) * inch) for px, py in s["path"]]

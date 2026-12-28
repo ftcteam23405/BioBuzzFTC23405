@@ -545,12 +545,18 @@ class HiveTest(unittest.TestCase):
         near, far = distances_in(self.shot(speed, angle), 240, height, 2.8)
         # where the middle of the ball is when it's level with the middle of the opening, on the way down
         vx, vy, up = speed * math.cos(math.radians(angle)), speed * math.sin(math.radians(angle)), 59.56 - height
-        middle = vx * (vy + math.sqrt(vy ** 2 - 2 * G * up)) / G - 3.5  # and that's 3.5 in behind the bottom edge
+        middle = vx * (vy + math.sqrt(vy ** 2 - 2 * G * up)) / G - 3.5 + 0.85  # 3.5 in behind the bottom edge
         self.assertTrue(near < middle < far)
         self.assertAlmostEqual((near + far) / 2, middle, delta=1.5)
         self.assertTrue(4 < far - near < 12)
         smaller = distances_in(self.shot(speed, angle), 240, height, 0.1)
         self.assertGreater(smaller[1] - smaller[0], far - near + 2)
+
+    def test_distances_start_at_the_robots_center(self):
+        path = self.shot(235, 70)
+        now = distances_in(path, 240, 16, 2.8)
+        with mock.patch("hive.EXIT_FROM_CENTER", 10.85):  # as if the ball left the shooter 10 in further forward
+            self.assertEqual(distances_in(path, 240, 16, 2.8), [d + 10 for d in now])
 
     def test_a_path_that_ends_early_goes_on(self):
         whole = distances_in(self.shot(235, 70), 240, 16, 2.8)
