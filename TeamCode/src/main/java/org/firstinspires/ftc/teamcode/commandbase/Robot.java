@@ -173,7 +173,7 @@ public class Robot {
 
         poses.update(System.nanoTime(), pose, turret.getAngle(),
                 limelight.hasNewTagFrame() ? limelight.tagReadings() : null, limelight.hasTarget(),
-                limelight.getFrameCaptureNanos());
+                limelight.getFrameCaptureNanos(), limelight.turretFromAllTags());
         logEverything(pose);
         t2 = System.nanoTime();
         logMs = (t2 - t) / 1e6;

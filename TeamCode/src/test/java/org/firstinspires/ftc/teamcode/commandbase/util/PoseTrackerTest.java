@@ -204,10 +204,11 @@ public class PoseTrackerTest {
     }
 
     // what the limelight sends for a robot in front of a raised cell, with the lowered cell's tags in the same image.
-    // the lowered ones come with a position 30 in off, like the field map gives them
+    // the lowered ones come with a position 30 in off, like the field map gives them, and so does the position from the
+    // whole image. with only raised tags in it, that one is right and the single tags are 2 in off
     @Test
     public void megaTagOnlyUsesTheRaisedCell() {
-        int bothInView = 0;
+        int bothInView = 0, raisedOnly = 0;
         for (Alliance alliance : Alliance.values()) {
             for (double up : new double[] {Shooter.audienceGoalY, Shooter.farGoalY}) {
                 double down = up == Shooter.farGoalY ? Shooter.audienceGoalY : Shooter.farGoalY;
@@ -222,28 +223,34 @@ public class PoseTrackerTest {
 
                     List<Limelight.TagReading> tags = new ArrayList<>();
                     boolean upSeen = false, downSeen = false;
-                    for (Limelight.TagReading t : see(robot, turretDegrees, alliance, down)) {
+                    List<Limelight.TagReading> seen = see(robot, turretDegrees, alliance, down);
+                    // half the time the lowered cell is out of the picture, like it usually is from further back
+                    if (i % 2 == 0) seen.removeIf(t -> !has(Collections.singletonList(t), raised));
+                    for (Limelight.TagReading t : seen) downSeen |= !has(Collections.singletonList(t), raised);
+                    for (Limelight.TagReading t : seen) {
                         boolean isUp = has(Collections.singletonList(t), raised);
                         upSeen |= isUp;
-                        downSeen |= !isUp;
-                        double off = isUp ? 0 : 30;
+                        double off = !isUp ? 30 : downSeen ? 0 : 2;
                         tags.add(new Limelight.TagReading(t.id, t.x, t.y, t.z, t.tx, t.ty,
                                 new double[] {onField[0] / 0.0254 + off, onField[1] / 0.0254, onField[2]}));
                     }
                     if (tags.isEmpty()) continue;
 
                     PoseTracker tracker = new PoseTracker(alliance, new ComplementaryPoseFilter());
-                    tracker.update((long) 1e9, new Pose(0, 0, 0), turretDegrees, tags, true, (long) 1e9);
+                    tracker.update((long) 1e9, new Pose(0, 0, 0), turretDegrees, tags, true, (long) 1e9,
+                            new double[] {onField[0] / 0.0254 + (downSeen ? 30 : 0), onField[1] / 0.0254, onField[2]});
                     if (!upSeen) {
                         assertNull(tracker.getMegaTag());
                         continue;
                     }
                     assertPose(alliance + " " + robot, robot, tracker.getMegaTag(), 1e-6, 1e-6);
                     if (downSeen) bothInView++;
+                    else raisedOnly++;
                 }
             }
         }
         assertTrue("both cells in view only " + bothInView + " times", bothInView > 200);
+        assertTrue("only the raised cell in view only " + raisedOnly + " times", raisedOnly > 20);
     }
 
     @Test

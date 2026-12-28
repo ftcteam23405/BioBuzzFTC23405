@@ -47,6 +47,7 @@ public class Limelight {
     private Map<Integer, Double> tagRawTx = new LinkedHashMap<>(); // the limelight's own tx, nothing applied
     private List<Integer> tagIds = new ArrayList<>();
     private List<TagReading> tagReadings = new ArrayList<>();
+    private double[] turretFromAllTags = null;         // MegaTag's answer from the whole image, see turretFromAllTags()
     private boolean newTagFrame = false;               // true only on the loop a new limelight frame arrived
     private long lastFrameStamp = Long.MIN_VALUE;      // hub timestamp of the last frame we used
     private double lastFrameTs = Double.NaN;           // limelight-local timestamp of the same frame
@@ -287,6 +288,9 @@ public class Limelight {
         tagAngles = angles;
         tagRawTx = rawTx;
         tagReadings = readings;
+        // skipped if we dropped a tag above, because then PoseTracker can't check if its cell is up
+        turretFromAllTags = currentPipeline == megaTag && readings.size() == result.getFiducialResults().size()
+                ? turretOnField(result.getBotpose()) : null;
         goalDistance = closest;
         goalAngle = closestAngle;
         newTagFrame = true;
@@ -306,6 +310,7 @@ public class Limelight {
         tagRawTx = new LinkedHashMap<>();
         tagIds = new ArrayList<>();
         tagReadings = new ArrayList<>();
+        turretFromAllTags = null;
     }
 
     // ground distance to the center of the closest goal
@@ -419,6 +424,12 @@ public class Limelight {
     // every visible tag from the cached frame, empty if none
     public List<TagReading> tagReadings() {
         return Collections.unmodifiableList(tagReadings);
+    }
+
+    // where MegaTag puts the turret using every tag in the image together, same units as TagReading.turretOnField.
+    // wrong if any of them is on a lowered cell. null if not on the MegaTag pipeline
+    public double[] turretFromAllTags() {
+        return turretFromAllTags;
     }
 
     // distance to the goal center from every visible tag, keyed by tag id

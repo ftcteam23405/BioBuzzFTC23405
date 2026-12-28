@@ -23,8 +23,8 @@ import java.util.List;
 // the tags are on the hive, which tips, so each tag is placed where it sits when its cell is up, and tags that don't
 // look like their cell is up are skipped
 //
-// MegaTag is the same idea with the limelight's own field map (pipeline 9). getBotpose() mixes in the lowered cell's
-// tags, so this averages the position the limelight gets from each raised tag instead
+// MegaTag is the same idea with the limelight's own field map (pipeline 9). getBotpose() is the most accurate, but it's
+// wrong if a lowered cell's tag is in the image (close to the hive). then this averages the raised tags' own positions
 @Configurable
 @Config
 public class PoseTracker {
@@ -86,6 +86,12 @@ public class PoseTracker {
     // tagsInView = the last image is still recent. captureNanos = when the image was taken
     public void update(long now, Pose odometry, double turretDegrees,
                        List<Limelight.TagReading> frame, boolean tagsInView, long captureNanos) {
+        update(now, odometry, turretDegrees, frame, tagsInView, captureNanos, null);
+    }
+
+    // turretFromAllTags = Limelight.turretFromAllTags() for that image, null if there isn't one
+    public void update(long now, Pose odometry, double turretDegrees,
+                       List<Limelight.TagReading> frame, boolean tagsInView, long captureNanos, double[] turretFromAllTags) {
         this.odometry = odometry;
         rawLoop = new double[] {now / 1e9, odometry.x(), odometry.y(), odometry.heading(), turretDegrees,
                 tagsInView ? 1 : 0, resets};
@@ -102,7 +108,7 @@ public class PoseTracker {
             Pose seen = fromTags(frame, then.turretDegrees);
             limelight = seen == null ? null : PoseMath.moveLike(seen, then.odometry, odometry);
             newLimelight = limelight != null;
-            seen = fromFieldMap(frame, then.turretDegrees);
+            seen = fromFieldMap(frame, turretFromAllTags, then.turretDegrees);
             megaTag = seen == null ? null : PoseMath.moveLike(seen, then.odometry, odometry);
             newMegaTag = megaTag != null;
         } else if (!tagsInView) {
@@ -149,15 +155,19 @@ public class PoseTracker {
     }
 
     // same, but from the limelight's field map. both alliances' tags count, the map has all 16
-    private Pose fromFieldMap(List<Limelight.TagReading> tags, double turretDegrees) {
+    private Pose fromFieldMap(List<Limelight.TagReading> tags, double[] turretFromAllTags, double turretDegrees) {
         List<Pose> robots = new ArrayList<>();
+        boolean allRaised = true;
         for (Limelight.TagReading tag : tags) {
-            if (tag.turretOnField == null) continue;
-            if (Limelight.sight(tag).tagPositionError > maxTagPositionErrorInches) continue;
-            robots.add(fromTurret(PoseMath.fromField(
-                    tag.turretOnField[0], tag.turretOnField[1], tag.turretOnField[2], alliance), turretDegrees));
+            if (Limelight.sight(tag).tagPositionError > maxTagPositionErrorInches) allRaised = false;
+            else if (tag.turretOnField != null) robots.add(fromTurretOnField(tag.turretOnField, turretDegrees));
         }
+        if (allRaised && turretFromAllTags != null) return fromTurretOnField(turretFromAllTags, turretDegrees);
         return average(robots);
+    }
+
+    private Pose fromTurretOnField(double[] turret, double turretDegrees) {
+        return fromTurret(PoseMath.fromField(turret[0], turret[1], turret[2], alliance), turretDegrees);
     }
 
     // null if there are none
