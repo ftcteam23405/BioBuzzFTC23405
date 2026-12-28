@@ -12,7 +12,10 @@ OPENING_BOTTOM = 53.5  # above the tiles
 OPENING = 14           # from the bottom of the opening to its highest point, along the opening
 TILT = math.radians(30)  # the opening leans back this much when its cell is up
 DRAG = 0.0013  # for a pollen, per inch. 100 filmed shots gave 0.00125
-DISTANCES = np.arange(20, 200.1, 0.5)  # from where the ball leaves the shooter to the bottom of the opening
+DISTANCES = np.arange(20, 200.1, 0.5)  # from the robot's center to the bottom front edge of the opening
+# how far the ball is in front of the robot's center when it leaves the shooter. measured from the turret's center, which
+# is 1.5 in behind the robot's, so it's up to 1.5 in more or less depending on which way the robot faces
+EXIT_FROM_CENTER = 0.85
 
 
 def rest_of_path(path, fps):
@@ -58,7 +61,7 @@ def distances_in(path, fps, exit_height, ball):
     inside = np.array([math.cos(TILT), -math.sin(TILT)])   # through it
     good = []
     for distance in DISTANCES:
-        p = path + [-distance, exit_height - OPENING_BOTTOM]  # from the bottom edge of the opening
+        p = path + [EXIT_FROM_CENTER - distance, exit_height - OPENING_BOTTOM]  # from the bottom edge of the opening
         depth = p @ inside
         through = np.flatnonzero((depth[:-1] < 0) & (depth[1:] >= 0))
         if len(through) and 0 < p[through[0]] @ up < OPENING:

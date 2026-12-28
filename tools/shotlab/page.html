@@ -213,7 +213,7 @@ function distanceSlider(ranges, value, change) {
   slide.oninput = () => set(slide.value); slide.value = value; text.textContent = num(value, 1) + ' in'
   label.append(slide); row.append(label, text)
   if (best) { const b = el('button', `Best: ${num(best.at, 1)} in`, 'button plain filter'); b.title = `${best.count} go in from ${best.from} to ${best.to} in`; b.onclick = () => set(best.at); row.append(b) }
-  row.append(el('span', 'From where the ball leaves the shooter to the bottom edge of the opening', 'soft')); return row
+  row.append(el('span', 'Robot center to front edge (the bottom front edge of the opening)', 'soft')); return row
 }
 let exitHeight = null
 function exitHeightForm() {
@@ -319,10 +319,11 @@ function makePlayer(id) {
 
   // the hive from the side, in the sizes from the manual. forward and up are inches from the bottom of the opening
   function drawHive(c, place, dpr) {
-    const inch = hive.px_per_inch, at = (forward, up) => place([hive.start[0] + hive.side * (distance + forward) * inch, hive.start[1] - (53.5 + up - hive.exit_height) * inch])
+    const inch = hive.px_per_inch, fromExit = distance - hive.exit_from_center  // the path starts where the ball leaves the shooter
+    const at = (forward, up) => place([hive.start[0] + hive.side * (fromExit + forward) * inch, hive.start[1] - (53.5 + up - hive.exit_height) * inch])
     const line = (points, color, width) => { c.beginPath(); points.forEach(p => c.lineTo(...at(...p))); c.strokeStyle = '#000'; c.lineWidth = (width + 3) * dpr; c.stroke(); c.strokeStyle = color; c.lineWidth = width * dpr; c.stroke() }
     c.globalAlpha = 1; c.lineCap = c.lineJoin = 'round'
-    const [px, py] = [hive.start[0] + hive.side * distance * inch, hive.start[1] - (53.5 - hive.exit_height) * inch]
+    const [px, py] = [hive.start[0] + hive.side * fromExit * inch, hive.start[1] - (53.5 - hive.exit_height) * inch]
     hiveOutside.textContent = px < 0 || py < 0 || px > overlay.width ? "The opening is outside the picture at this distance, so you can't see all of the hive." : ''
     const top = [7, 12.12], back = [10.43, -6.02], pivot = [19.26, -9.55]
     line([[pivot[0] - 19.5, -53.5], pivot, [pivot[0] + 19.5, -53.5]], '#aaa', 3)

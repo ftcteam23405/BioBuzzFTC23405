@@ -74,6 +74,10 @@ Set the exact ball diameters under Settings. A wrong size shifts every speed by 
 
 ## Shots that go in the hive
 **Show hive** on a video draws the raised cell from the side, and says which shots go in from the distance you pick.
+Distances are from the **center of the robot to the front edge** of the raised cell's opening (its bottom edge), like in
+the robot code. The ball leaves about 0.85 in in front of the robot's center, up to 1.5 in more or less depending on
+which way the robot faces.
+
 Under **All videos together** there's the same for every setting, with the best distance. The hive's size is from the
 game manual (section 9, version TU06). It can't see misses to the left or right, and doesn't count bounces.
 **Fully filmed** says how many shots stayed in the picture down to the opening. The rest are worked out from there.
