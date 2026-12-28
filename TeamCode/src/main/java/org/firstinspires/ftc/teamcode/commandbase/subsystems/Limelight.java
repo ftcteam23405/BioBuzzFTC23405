@@ -134,13 +134,16 @@ public class Limelight {
         public final double cameraOut;    // in, and this far out in front of it, along the floor
         public final double bearingRight; // deg along the floor, tag is this far right of where the camera points
         public final double tagPositionError;  // in, how much higher or lower the tag is than a raised cell's. ~14 = cell is down
+        public final boolean mirrored;    // the limelight got the tag's angle mirrored. fixed here, but not in its field position
 
-        public CameraFromTag(int id, double cameraRight, double cameraOut, double bearingRight, double tagPositionError) {
+        public CameraFromTag(int id, double cameraRight, double cameraOut, double bearingRight, double tagPositionError,
+                             boolean mirrored) {
             this.id = id;
             this.cameraRight = cameraRight;
             this.cameraOut = cameraOut;
             this.bearingRight = bearingRight;
             this.tagPositionError = tagPositionError;
+            this.mirrored = mirrored;
         }
     }
 
@@ -482,7 +485,9 @@ public class Limelight {
     }
 
     public static CameraFromTag sight(TagReading tag) {
-        Position p = new Position(DistanceUnit.INCH, tag.x, tag.y, tag.z, 0);
+        boolean mirrored = isMirrored(tag);
+        double flip = mirrored ? -1 : 1;
+        Position p = new Position(DistanceUnit.INCH, flip * tag.x, flip * tag.y, tag.z, 0);
         double tx = txReversed ? -tag.tx : tag.tx;
 
         // split the tag's lean out of y and z. abs because the camera is always in front of the tag
@@ -505,7 +510,16 @@ public class Limelight {
         double pitch = Math.toRadians(cameraPitchDegrees);
         double height = range * (Math.sin(pitch) + tanY * Math.cos(pitch)) / Math.sqrt(1 + tanX * tanX + tanY * tanY);
         double tagPositionError = Math.abs(height - tagHeightAboveCamera);
-        return new CameraFromTag(tag.id, p.x, depth, Math.toDegrees(bearing), tagPositionError);
+        return new CameraFromTag(tag.id, p.x, depth, Math.toDegrees(bearing), tagPositionError, mirrored);
+    }
+
+    // a small tag looks almost the same leaning one way or the other, so the limelight sometimes picks the wrong one: x and
+    // y come out with their signs flipped, and the distance stays right. a raised cell's tags always lean the same way, so
+    // it's whichever one puts the tag closer to its real height
+    private static boolean isMirrored(TagReading tag) {
+        double tilt = Math.toRadians(cellTiltDegrees);
+        double flat = Math.abs(tag.z) * Math.cos(tilt), lean = tag.y * Math.sin(tilt);
+        return Math.abs(flat - lean - tagHeightAboveCamera) < Math.abs(flat + lean - tagHeightAboveCamera);
     }
 
     // tx points at the tag, the goal center is off to the side of it, so add the angle between the two rays

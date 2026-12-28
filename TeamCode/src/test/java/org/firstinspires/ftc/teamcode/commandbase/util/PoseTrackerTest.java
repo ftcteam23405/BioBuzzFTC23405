@@ -339,6 +339,29 @@ public class PoseTrackerTest {
         assertTrue("only " + tested, tested > 500);
     }
 
+    // the limelight sometimes flips the signs of x and y. seen from 50 in out the position still has to come out right,
+    // and MegaTag has to skip a single tag like that
+    @Test
+    public void mirroredTagsGiveTheSamePosition() {
+        Limelight.cameraPitchDegrees = 34; // the real one
+        int tested = 0;
+        for (int i = 0; i < 2000; i++) {
+            Pose robot = new Pose(35 + 45 * random.nextDouble(), 5 + 15 * random.nextDouble(), 2 * Math.PI * random.nextDouble());
+            double turret = aim(robot);
+            for (Limelight.TagReading t : see(robot, turret, Alliance.RED)) {
+                if (Math.abs(t.y) < 5) continue; // almost no lean, nothing to tell the two apart by
+                Limelight.TagReading mirrored = new Limelight.TagReading(t.id, -t.x, -t.y, t.z, t.tx, t.ty, new double[] {0, 0, 0});
+                PoseTracker tracker = new PoseTracker(Alliance.RED, new ComplementaryPoseFilter());
+                tracker.update((long) 1e9, new Pose(0, 0, 0), turret, Collections.singletonList(mirrored), true, (long) 1e9,
+                        new double[] {0, 0, 0});
+                assertPose(robot.toString(), robot, tracker.getLimelight(), 1e-6, 1e-6);
+                assertNull(tracker.getMegaTag());
+                tested++;
+            }
+        }
+        assertTrue("only " + tested, tested > 500);
+    }
+
     // turret swinging, robot driving and turning, and the image is 60 ms old by the time it's used
     @Test
     public void rightWhileTheTurretMoves() {

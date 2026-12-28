@@ -85,6 +85,7 @@ public class PoseFilterTest extends OpMode {
     private int point = 0;
     private Pose raisedGoal = null; // null until a tag shows which cell is up
     private int otherGoalFrames = 0; // images in a row that say it's the other one
+    private long lastEncoderLogMs = 0;
     private boolean measuring = false;
     private double measureStart = 0;
     private final ArrayDeque<String> results = new ArrayDeque<>();
@@ -128,6 +129,17 @@ public class PoseFilterTest extends OpMode {
         }
     }
 
+    // to find out if the turret's motor counts drift from where the turret really is. a few times a second is enough
+    private void logTurretEncoders() {
+        long now = System.currentTimeMillis();
+        if (now - lastEncoderLogMs < 200) return;
+        lastEncoderLogMs = now;
+        robot.turret.readAbsolute();
+        robot.log.number("Turret/AbsoluteEncoderDeg", robot.turret.getEncoderDegrees());
+        robot.log.number("Turret/AbsoluteCheckDeg", robot.turret.getAbsoluteCheck());
+        robot.log.number("Turret/MotorTicks", robot.turret.getMotorTicks());
+    }
+
     @Override
     public void loop() {
         robot.follower.manual(ManualDrive.fieldCentric(
@@ -143,6 +155,7 @@ public class PoseFilterTest extends OpMode {
         aimAtRaisedCell();
 
         // the point is always on the field view, so you can see where to go. it only counts while measuring
+        logTurretEncoders();
         robot.log.pose("Pose/KnownPoint", POINTS[point].pose);
         robot.log.bool("KnownPoint/Measuring", measuring);
         if (measuring) measure();

@@ -159,9 +159,13 @@ public class PoseTracker {
         List<Pose> robots = new ArrayList<>();
         boolean allRaised = true;
         for (Limelight.TagReading tag : tags) {
-            if (Limelight.sight(tag).tagPositionError > maxTagPositionErrorInches) allRaised = false;
+            Limelight.CameraFromTag seen = Limelight.sight(tag);
+            if (seen.tagPositionError > maxTagPositionErrorInches) allRaised = false;
+            else if (seen.mirrored) continue; // the limelight's position from this tag is wrong
             else if (tag.turretOnField != null) robots.add(fromTurretOnField(tag.turretOnField, turretDegrees));
         }
+        // with one tag, the whole image is only as good as that tag
+        if (tags.size() == 1 && robots.isEmpty()) return null;
         if (allRaised && turretFromAllTags != null) return fromTurretOnField(turretFromAllTags, turretDegrees);
         return average(robots);
     }
