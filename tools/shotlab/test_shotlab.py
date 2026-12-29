@@ -230,6 +230,9 @@ class ShotLogTest(unittest.TestCase):
         self.assertAlmostEqual(first["dip"], 60, delta=2)
         self.assertAlmostEqual(second["turret_moved"], 13.6, delta=0.1)
         json.dumps([first, second], allow_nan=False)  # the page can't read nan
+        # the servo turret is logged in degrees
+        log = read_log("\n".join(rows).replace("shooting,turret", "shooting,turret_deg"))[0]
+        self.assertAlmostEqual(robot_values(log, 4.5, 2.0)["turret_moved"], 10, delta=0.01)
 
     def runs(self, gaps, **kwargs):
         """How often 5 filmed shots end up at the right and at a wrong time in a log with a few more balls in it."""

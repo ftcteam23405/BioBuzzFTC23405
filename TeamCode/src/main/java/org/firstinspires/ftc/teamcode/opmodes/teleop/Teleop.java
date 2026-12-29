@@ -98,6 +98,7 @@ public class Teleop extends OpMode {
 
         joinedTelemetry.addData("Robot Saved Pose", robot.getEnd()); //way to check saved pose after auto
         joinedTelemetry.addData("Follower Pose", robot.follower.pose().toString());
+        robot.checkTurret(joinedTelemetry);
         joinedTelemetry.addLine("Gamepad 1 back: reset pose to (70.5, 70.5, 0)");
         joinedTelemetry.update();
         robot.turret.setAimSource(Turret.AimSource.FUSED); // pedro + limelight through GoalAngleFilter
@@ -218,7 +219,7 @@ public class Teleop extends OpMode {
         double velocity = robot.shooter.getVelocity();
         shotLog.add(now, target, velocity, robot.shooter.getPower(), robot.shooter.getBatteryVoltage(),
                 robot.shooter.getHoodPos(), robot.shooter.getGoalDistance(), isShooting(),
-                robot.turret.getPosition(), robot.transfer.isFull(), robot.shooter.getPosition(),
+                robot.turret.getAngle(), robot.transfer.isFull(), robot.shooter.getPosition(),
                 Double.NaN, Double.NaN, Double.NaN); // current and hub voltages are extra hub commands
 
         if (!logShooter) return;
@@ -321,6 +322,7 @@ public class Teleop extends OpMode {
     }
 
     public void updateTelemetry() {
+        robot.showTurretWarning(joinedTelemetry);
         joinedTelemetry.addData("LoopTime Hz", robot.getLoopTimeHz());
         joinedTelemetry.addData("Worst loop (ms)", robot.getWorstLoopMs());
         joinedTelemetry.addData("Robot periodic (ms)", robot.getLoopBreakdown());
@@ -334,7 +336,6 @@ public class Teleop extends OpMode {
 
         joinedTelemetry.addData("Turret Angle (deg)", robot.turret.getAngle());
         joinedTelemetry.addData("Turret Target (deg)", robot.turret.getTargetDegrees());
-        joinedTelemetry.addData("Turret Position (ticks)", robot.turret.getPosition());
         joinedTelemetry.addData("Turret Trim (deg)", turretTrim);
         joinedTelemetry.addData("Turret Wraps", robot.turret.getWraps());
         joinedTelemetry.addData("Turret On Goal", robot.turret.atTarget());

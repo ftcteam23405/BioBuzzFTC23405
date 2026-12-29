@@ -27,8 +27,7 @@ import java.util.List;
 // dpad right/left = hood position +/- hoodStep (servo position 0-1, also editable in panels)
 // y = intake on   b = intake reverse   a = intake off (speeds are in Intake in panels)
 // x = latch open / closed (it doesn't move until the first press, which opens it)
-// the turret turns to 0 deg (forward) when you press start and holds there. after a power cycle or a code load, have it
-// within ~90 deg of forward before init, or it can't tell which way it's facing
+// the turret turns to 0 deg (forward) when you press start and holds there
 // every run is saved for shot lab (tools/shotlab) when you press stop, and as a .wpilog like teleop's
 // change velocity in panels while holding and it updates live. graph Target and Velocity in panels to watch it
 @Configurable
@@ -129,7 +128,7 @@ public class ShooterTester extends OpMode {
             // no goal here, so no distance
             shotLog.add(readNanos, shooter.getTargetVelocity(), shooter.getVelocity(), shooter.getPower(),
                     shooter.getBatteryVoltage(), shooter.getHoodPos(), Double.NaN, transfer.getPower() > 0,
-                    turret.getMotorTicks(), transfer.isFull(), shooter.getPosition(), current,
+                    turret.getAngle(), transfer.isFull(), shooter.getPosition(), current,
                     controlHubVolts, expansionHubVolts);
         }
         logToFile(readNanos, current);
@@ -152,10 +151,9 @@ public class ShooterTester extends OpMode {
         log.number("Transfer/Power", transfer.getPower());
         log.bool("Transfer/Full", transfer.isFull());
         log.bool("Latch/Open", latch.isOpen());
-        log.number("Turret/MotorTicks", turret.getMotorTicks());
         log.number("Turret/AngleDeg", turret.getAngle());
         log.number("Turret/TargetDeg", turret.getTargetDegrees());
-        log.number("Turret/Power", turret.getPower());
+        log.text("Turret/WrapCheck", turret.getCheckState().name());
         log.number("Robot/BatteryVolts", shooter.getBatteryVoltage());
         log.number("Robot/ControlHubVolts", controlHubVolts);
         log.number("Robot/ExpansionHubVolts", expansionHubVolts);
@@ -185,6 +183,7 @@ public class ShooterTester extends OpMode {
         joinedTelemetry.addData("Hood Pos", String.format("%.3f", hoodPos));
         joinedTelemetry.addData("Latch", latch.isOpen() ? "open" : "closed");
         joinedTelemetry.addData("Turret", String.format("%.1f deg, target %.1f", turret.getAngle(), turret.getTargetDegrees()));
+        if (turret.getWarning() != null) joinedTelemetry.addLine(turret.getWarning());
         joinedTelemetry.addLine();
         //joinedTelemetry.addData("Intake Full", intake.isFull());
         joinedTelemetry.addLine(intake.getCurrent());

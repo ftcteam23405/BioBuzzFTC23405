@@ -49,6 +49,12 @@ public class Complementary2Tip extends OpMode {
     }
 
     @Override
+    public void init_loop() {
+        robot.checkTurret(telemetry);
+        telemetry.update();
+    }
+
+    @Override
     public void start() {
         robot.turret.setTargetDegrees(0);
         //robot.flowerMech.up();
@@ -59,6 +65,7 @@ public class Complementary2Tip extends OpMode {
     public void loop() {
         Scheduler.execute();
         robot.periodic();
+        robot.showTurretWarning(telemetry);
 
         telemetry.addLine(robot.follower.debug().drivetrain().toString());
         telemetry.addData("X", robot.follower.pose().x());

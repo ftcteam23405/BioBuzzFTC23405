@@ -67,6 +67,12 @@ public class ComplementaryShootPreloadPark extends OpMode {
     }
 
     @Override
+    public void init_loop() {
+        robot.checkTurret(telemetry);
+        telemetry.update();
+    }
+
+    @Override
     public void start() {
         robot.flowerMech.toUp();
         robot.shooter.startTracking();
@@ -79,6 +85,7 @@ public class ComplementaryShootPreloadPark extends OpMode {
     public void loop() {
         Scheduler.execute();
         robot.periodic();
+        robot.showTurretWarning(telemetry);
         telemetry.addData("X", robot.follower.pose().x());
         telemetry.addData("Y", robot.follower.pose().y());
         telemetry.addData("Heading", Math.toDegrees(robot.follower.pose().heading()));

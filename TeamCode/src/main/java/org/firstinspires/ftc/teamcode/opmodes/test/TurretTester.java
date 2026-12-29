@@ -9,22 +9,39 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 
 
-// dpad up/down = target +/- bigStep   dpad left/right = target +/- smallStep (left = turret left)
-// a = 0 (forward)   x = leftPreset   b = rightPreset   y = motor off
-// back = zero here (motor off)   start = resync from the abs encoder (motor off)
+// a = go to 0 (forward)   dpad up/down = target +/- bigStep   dpad left/right = target +/- smallStep (left = turret left)
+// x = leftPreset   b = rightPreset   y = servos off
 //
-// ANGLE / POSITION come from the motor encoder (what the PID uses). ABS ANGLE comes from the analog encoder,
-// which is only used to set the starting position. see the setup steps in the tuning guide
+// FIRST, with the servos off, turn the turret left by hand and watch FEEDBACK and ENCODER (0-360 deg). they should go
+// up. if one goes down, set Turret.feedbackReversed / encoderReversed to true. if MISMATCH changes as you turn (once
+// forward is set), one of those two or a voltage range is wrong
+//
+// SETTING FORWARD (once, and again only if a gear, a servo horn or the encoder comes off or slips). hands off the
+// turret, servos can jump at the first press:
+// 1. turn the turret by hand to about forward, with FEEDBACK near 180
+// 2. left bumper = only servo 1 on. dpad up/down/left/right moves it until the shooter faces exactly forward.
+//    if dpad left turns the turret right, set Turret.servo1Reversed to true
+// 3. back = save
+// 4. right bumper = only servo 2 on. do the same, then back. this keeps the two servos from fighting each other
+// 5. copy the SAVED lines into Turret.java. until then they're gone when the robot restarts
+//
+// THEN press a, and go to 90 and 180 deg both ways. if ERROR grows with the angle, change Turret.servoRange
+//
+// the servos have to let go without a signal ("Loss-of-Signal behavior" in the axon programmer), or y can't free them
+//
+// WRAP TEST: press y, turn the turret by hand past the servos' range. the warning should show up and a, x, b do nothing.
+// turn it back to forward and let go: 1 s later the turret goes to its target and ANGLE is right again
 @Configurable
 @Config
 @TeleOp
 public class TurretTester extends OpMode {
     public static double bigStep = 15;   // deg
     public static double smallStep = 1;  // deg
-    public static double leftPreset = -270, rightPreset = -90; // the turret only goes clockwise, so left is -270
+    public static double leftPreset = 90, rightPreset = -90;
 
     private Turret turret;
     private double target = 0; // deg
+    private double minFeedbackSeen = Double.NaN, maxFeedbackSeen = Double.NaN;
     private double minVoltSeen = Double.NaN, maxVoltSeen = Double.NaN;
 
     @Override
@@ -37,8 +54,6 @@ public class TurretTester extends OpMode {
 
     @Override
     public void init_loop() {
-        if (gamepad1.backWasPressed()) turret.zeroHere();
-        if (gamepad1.startWasPressed()) turret.resync();
         update();
     }
 
@@ -49,61 +64,71 @@ public class TurretTester extends OpMode {
 
     @Override
     public void loop() {
-        if (gamepad1.dpadUpWasPressed()) goTo(target + bigStep);
-        if (gamepad1.dpadDownWasPressed()) goTo(target - bigStep);
-        if (gamepad1.dpadLeftWasPressed()) goTo(target + smallStep);
-        if (gamepad1.dpadRightWasPressed()) goTo(target - smallStep);
+        double step = 0;
+        if (gamepad1.dpadUpWasPressed()) step += bigStep;
+        if (gamepad1.dpadDownWasPressed()) step -= bigStep;
+        if (gamepad1.dpadLeftWasPressed()) step += smallStep;
+        if (gamepad1.dpadRightWasPressed()) step -= smallStep;
+
+        if (gamepad1.leftBumperWasPressed()) turret.moveOneServo(1, turret.estimateServo1Position());
+        if (gamepad1.rightBumperWasPressed()) turret.moveOneServo(2, Turret.servo2Forward);
+
+        boolean save = gamepad1.backWasPressed();
+        int servo = turret.getMovingServo();
+        if (servo != 0) {
+            if (step != 0) {
+                boolean reversed = servo == 1 ? Turret.servo1Reversed : Turret.servo2Reversed;
+                double change = step / Turret.turretPerServo / Turret.servoRange;
+                turret.moveOneServo(servo, turret.getMovingServoPosition() + (reversed ? -change : change));
+            }
+            if (save) turret.saveForward();
+        } else if (step != 0) {
+            goTo(target + step);
+        }
 
         if (gamepad1.aWasPressed()) goTo(0);
         if (gamepad1.xWasPressed()) goTo(leftPreset);
         if (gamepad1.bWasPressed()) goTo(rightPreset);
         if (gamepad1.yWasPressed()) turret.stop();
-        if (!turret.isEnabled()) {
-            if (gamepad1.backWasPressed()) turret.zeroHere();
-            if (gamepad1.startWasPressed()) turret.resync();
-        }
 
         update();
     }
 
     private void goTo(double degrees) {
-        target = Math.max(Turret.ticksToDegrees(Turret.minTicks), Math.min(Turret.ticksToDegrees(Turret.maxTicks), degrees));
-        turret.setTargetDegrees(target);
+        turret.setTargetDegrees(degrees);
+        target = turret.getTargetDegrees(); // within the limits
     }
 
     private void update() {
         turret.periodic();
-        turret.readAbsolute();
 
-        double v = turret.getVoltage();
+        double f = turret.getFeedbackVoltage(), v = turret.getVoltage();
+        if (Double.isNaN(minFeedbackSeen) || f < minFeedbackSeen) minFeedbackSeen = f;
+        if (Double.isNaN(maxFeedbackSeen) || f > maxFeedbackSeen) maxFeedbackSeen = f;
         if (Double.isNaN(minVoltSeen) || v < minVoltSeen) minVoltSeen = v;
         if (Double.isNaN(maxVoltSeen) || v > maxVoltSeen) maxVoltSeen = v;
 
-        telemetry.addData("Mode", turret.isEnabled() ? "PID" : "OFF (turn by hand)");
+        if (turret.getWarning() != null) telemetry.addLine(turret.getWarning());
+        int servo = turret.getMovingServo();
+        telemetry.addData("Mode", servo != 0 ? "MOVING ONLY SERVO " + servo + " (back = this is forward)"
+                : turret.isEnabled() ? "ON" : "OFF (turn by hand)");
+        telemetry.addData("Wrap check", turret.getCheckState());
         telemetry.addLine();
-        telemetry.addLine("--- motor encoder (control) ---");
         telemetry.addData("ANGLE", "%.2f deg", turret.getAngle());
-        telemetry.addData("POSITION", "%.0f ticks  (raw motor %.0f)", turret.getPosition(), turret.getMotorTicks());
-        telemetry.addData("Target", "%.2f deg  (%.0f ticks)", turret.isEnabled() ? turret.getTargetDegrees() : target,
-                turret.isEnabled() ? turret.getTarget() : Turret.degreesToTicks(target));
-        telemetry.addData("Error", "%.1f ticks  (%.2f deg)", turret.getError(), Turret.ticksToDegrees(turret.getError()));
+        telemetry.addData("Target", "%.2f deg", turret.isEnabled() ? turret.getTargetDegrees() : target);
+        telemetry.addData("ERROR", "%.2f deg", turret.isEnabled() ? turret.getError() : 0);
         telemetry.addData("At target", turret.atTarget());
-        telemetry.addData("Power", "%.3f", turret.getPower());
-        telemetry.addData("Velocity", "%.0f ticks/s", turret.getVelocity());
         telemetry.addLine();
-        telemetry.addLine("--- abs encoder (startup only) ---");
-        telemetry.addData("ABS ANGLE", "%.2f deg  (only right from %.0f to %.0f deg)", turret.getAbsoluteAngle(),
-                Turret.absoluteWindowTop() - 360 / Turret.encoderGearRatio, Turret.absoluteWindowTop());
-        telemetry.addData("ABS CHECK", "%.2f deg  (should stay ~0 everywhere)", turret.getAbsoluteCheck());
-        telemetry.addData("ENCODER", "%.1f deg  (offset %.1f)", turret.getEncoderDegrees(), Turret.encoderOffset);
-        telemetry.addData("VOLTAGE", "%.3f V  (seen %.3f to %.3f, set %.2f to %.2f)", v, minVoltSeen, maxVoltSeen,
-                Turret.minVoltage, Turret.maxVoltage);
+        telemetry.addData("FEEDBACK", "%.1f deg   %.3f V  (seen %.3f to %.3f, set %.2f to %.2f)", turret.getFeedbackDegrees(),
+                f, minFeedbackSeen, maxFeedbackSeen, Turret.minFeedbackVoltage, Turret.maxFeedbackVoltage);
+        telemetry.addData("ENCODER", "%.1f deg   %.3f V  (seen %.3f to %.3f, set %.2f to %.2f)", turret.getEncoderDegrees(),
+                v, minVoltSeen, maxVoltSeen, Turret.minVoltage, Turret.maxVoltage);
+        telemetry.addData("MISMATCH", "%.1f encoder deg  (should stay near 0 everywhere)", turret.getMismatch());
         telemetry.addLine();
-        telemetry.addData("Ratios", "%.1f motor ticks/rev x %.2f = %.1f ticks/turret turn, abs %.2f:1",
-                Turret.motorTicksPerRev, Turret.gearRatio, Turret.ticksPerTurretRev(), Turret.encoderGearRatio);
-        telemetry.addData("Reversed", "motor %b  abs %b", Turret.motorReversed, Turret.encoderReversed);
-        telemetry.addData("Limits", "%.0f to %.0f ticks", Turret.minTicks, Turret.maxTicks);
-        telemetry.addData("Gains", "kP %.4f  kD %.5f  kS %.3f", Turret.kP, Turret.kD, Turret.kS);
+        telemetry.addLine("SAVED, for Turret.java:");
+        telemetry.addLine(String.format("servo1Forward = %.4f   servo2Forward = %.4f", Turret.servo1Forward, Turret.servo2Forward));
+        telemetry.addLine(String.format("feedbackForward = %.1f   encoderForward = %.1f", Turret.feedbackForward, Turret.encoderForward));
+        telemetry.addData("Limits", "%.0f to %.0f deg", Turret.lowestAngle(), Turret.highestAngle());
         telemetry.update();
     }
 

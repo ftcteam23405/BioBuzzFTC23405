@@ -78,6 +78,12 @@ public class CloseStart1Tip extends OpMode {
     }
 
     @Override
+    public void init_loop() {
+        robot.checkTurret(telemetry);
+        telemetry.update();
+    }
+
+    @Override
     public void start() {
         robot.flowerMech.toUp();
         // fixed shooter velocity for now instead of distance tracking
@@ -90,6 +96,7 @@ public class CloseStart1Tip extends OpMode {
     public void loop() {
         Scheduler.execute();
         robot.periodic();
+        robot.showTurretWarning(telemetry);
         telemetry.addData("X", robot.follower.pose().x());
         telemetry.addData("Y", robot.follower.pose().y());
         telemetry.addData("Heading", Math.toDegrees(robot.follower.pose().heading()));

@@ -8,6 +8,7 @@ import com.pedropathing.math.Pose;
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
+import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.FlowerIntake;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Latch;
@@ -212,9 +213,12 @@ public class Robot {
         log.bool("Turret/Killed", turretKilled);
         log.number("Turret/AngleDeg", turret.getAngle());
         log.number("Turret/TargetDeg", turret.getTargetDegrees());
-        log.number("Turret/ErrorTicks", turret.getError());
-        log.number("Turret/VelocityTicks", turret.getVelocity());
-        log.number("Turret/Power", turret.getPower());
+        log.number("Turret/ErrorDeg", turret.getError());
+        log.number("Turret/VelocityDegPerSec", turret.getVelocity());
+        log.text("Turret/WrapCheck", turret.getCheckState().name());
+        log.number("Turret/ServoFeedbackDeg", turret.getFeedbackDegrees());
+        log.number("Turret/EncoderDeg", turret.getEncoderDegrees());
+        log.number("Turret/EncoderMismatchDeg", turret.getMismatch());
         log.bool("Turret/AtTarget", turret.atTarget());
         log.bool("Turret/Clamped", turret.isClamped());
         log.number("Turret/Wraps", turret.getWraps());
@@ -289,10 +293,24 @@ public class Robot {
         setPose(new Pose(cornerX, cornerY, Math.toRadians(cornerHeadingDeg)));
     }
 
+    // call in init_loop, so a wrapped turret shows up while someone can still reach it
+    public void checkTurret(Telemetry telemetry) {
+        for (LynxModule hub : hubs) hub.clearBulkCache();
+        turret.periodic();
+        telemetry.addData("Turret Angle (deg)", turret.getAngle());
+        showTurretWarning(telemetry);
+    }
+
+    // adds a line only when the turret can't move
+    public void showTurretWarning(Telemetry telemetry) {
+        String warning = turret.getWarning();
+        if (warning != null) telemetry.addLine(warning);
+    }
+
     // turret kill switch. on: hold at 0 (forward) and stop tracking. off: go back to tracking the goal
     public void setTurretKilled(boolean killed) {
         turretKilled = killed;
-        if (killed) turret.setTarget(0);
+        if (killed) turret.setTargetDegrees(0);
         else turret.startTracking();
     }
 
