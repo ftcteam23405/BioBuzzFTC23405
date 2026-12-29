@@ -62,6 +62,8 @@ Android Studio's SDK Manager.
   Keep the phone in the same place.
 - Under the main numbers there's a button for every shot. Click a false one to stop counting it, and click it again to
   count it. The numbers and plots update by themselves.
+- **Don't count this video** keeps a whole video out of **All videos together**, for example when the phone was tilted.
+  A red line there names videos where the balls fell at the wrong speed, because their speeds are probably off.
 - Every run is copied off the robot while Shot Lab is open, so you can do several runs before measuring.
 - Each video says which robot log it goes with. If **Robot logs** (`tools/robotlogs`) copied that log, it's marked with
   the video's name in the log list on GitHub too. Only the name is uploaded, never the video.

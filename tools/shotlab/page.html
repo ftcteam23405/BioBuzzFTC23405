@@ -455,6 +455,7 @@ const percent = s => s.sd == null ? '' : ` (${num(100 * s.sd / s.mean, 1)}%)`
 
 // mean and standard deviation: big numbers for one setting, a table for several
 function mainNumbers(groups) {
+  if (!groups.length) return el('div')  // the line below says that every shot is left out
   const setting = v => v == null ? '–' : v
   if (groups.length > 1) return table(['Target', 'Hood', 'kP', 'Shots', 'Exit speed, ft/s', 'Standard deviation', 'Exit angle', 'Standard deviation'], groups.map(g => [(g.target == null ? 'Not matched to the robot' : g.target) + (g.each.some(star) ? '*' : ''), num(g.hood, 2), setting(g.kp) + (g.kp_worked_out ? ' (worked out)' : ''), g.shots,
     num(ft(g.speed.mean), 1), num(ft(g.speed.sd), 2) + percent(g.speed), num(g.angle.mean, 1) + '°', unit(g.angle.sd, 1, '°')]))
@@ -638,7 +639,7 @@ function section(title, ...inside) { const d = el('details'); d.append(el('summa
 // a button for every shot, to stop counting a false one or count it again
 function countedShots(job) {
   const row = el('div', null, 'row'); row.append(el('span', 'Shots counted (click one to stop or start counting it):', 'soft'))
-  const all = [...job.result.shots.map(s => s.n), ...job.left_out].sort((a, b) => a - b)
+  const all = [...job.result.shots.map(s => s.n), ...job.left_out.filter(n => n)].sort((a, b) => a - b)
   for (const n of all) {
     const b = leaveOutButton(job, n), counted = !job.left_out.includes(n)
     b.textContent = n; b.className = 'button plain count'; b.title = counted ? "Don't count this shot" : 'Count this shot again'
@@ -657,6 +658,12 @@ function leaveOutButton(job, n) {
   b.onclick = () => { b.disabled = true; post('/api/leave_out', JSON.stringify({ id: job.id, shot: n })) }
   return b
 }
+// a button to keep a whole video out of the averages over all videos
+function wholeVideo(job) {
+  const counted = !job.left_out.includes(0), row = el('div', null, 'row'), b = el('button', counted ? "Don't count this video" : 'Count this video', 'button plain')
+  b.onclick = () => { b.disabled = true; post('/api/leave_out', JSON.stringify({ id: job.id, shot: 0 })) }
+  row.append(b, el('span', counted ? 'Counted in "All videos together".' : 'Not counted in "All videos together". Its own results stay here.', 'soft')); return row
+}
 const timeLeft = s => s == null ? 'Working out how long it takes…' : s < 60 ? `About ${Math.max(1, Math.round(s))} s left` : `About ${Math.floor(s / 60)} min ${Math.round(s % 60)} s left`
 
 function show(job) {
@@ -671,7 +678,7 @@ function show(job) {
     const p = el('progress'); p.max = 1; p.value = job.progress; if (job.status != 'copying') card.append(p); if (job.video) card.append(player(job)); return card
   }
   const r = job.result
-  card.append(player(job), mainNumbers(r.groups), countedShots(job), el('p', r.sync, 'soft'))
+  card.append(player(job), mainNumbers(r.groups), countedShots(job), wholeVideo(job), el('p', r.sync, 'soft'))
   if (job.robot_logs?.length) card.append(el('p', `Robot log${job.robot_logs.length > 1 ? 's' : ''}: ${job.robot_logs.map(l => l + '.wpilog').join(', ')}`, 'soft'))
   if (r.notes.length) { const ul = el('ul'); r.notes.forEach(n => ul.append(el('li', n))); card.append(ul) }
   const paths = section('Paths of the shots', players[job.id].picture)
@@ -679,7 +686,8 @@ function show(job) {
   const shots = [table(['Shot', 'Ball', 'Exit speed, ft/s', 'Exit angle', 'Flywheel, ticks/s', 'Target', 'Speed drop', 'Since last shot', 'Battery', 'Turret moved', ''], r.shots.map(s => [s.n, s.color,
     num(ft(s.speed), 2), num(s.angle, 1) + '°', num(s.robot?.velocity, 0), num(s.robot?.target, 0), num(s.robot?.dip, 0),
     unit(s.robot?.since, 1, ' s'), unit(s.robot?.battery, 2, ' V'), unit(s.robot?.turret_moved, 1, '°'), leaveOutButton(job, s.n)]))]
-  if (job.left_out.length) { const p = el('p', 'Not counted: '); job.left_out.forEach(n => p.append(`shot ${n} `, leaveOutButton(job, n), ' ')); shots.push(p) }
+  const gone = job.left_out.filter(n => n)  // 0 is the whole video
+  if (gone.length) { const p = el('p', 'Not counted: '); gone.forEach(n => p.append(`shot ${n} `, leaveOutButton(job, n), ' ')); shots.push(p) }
   const a = el('a', 'Download CSV'); a.href = `/result/${job.id}/shots.csv`; a.download = 'shots.csv'
   const details = r.groups.filter(g => g.velocity).map(g => el('p', `${settingName(g)}: the flywheel was at ${num(g.velocity.mean, 0)} ticks/s just before each shot on average` + (g.velocity.sd == null ? '.' : `, standard deviation ${num(g.velocity.sd, 0)}.`)))
   details.push(el('p', `${r.info.fps} fps video. In it the balls fell at ${num(r.info.gravity, 0)} in/s², and about 425 is right. If yours is far off, check the ball size and that the phone was level.`),
@@ -776,7 +784,7 @@ function showAll(all) {
     return row
   })
   const groups = all.groups.filter(g => FILTERS.every(([, key]) => !picked[key].size || picked[key].has(g[key])))
-  const shown = groups.length ? [numbersWithVideos(groups), el('p', groups.some(g => g.each.some(s => otherSpot.has(s.video))) ? OTHER_SPOT_NOTE : '', 'soft'), section('Plots', comparePlots(groups)), section('Compare any two things', axisPlot(groups)), section('Shots that go in the hive', hiveTable(groups))]
+  const shown = groups.length ? [numbersWithVideos(groups), el('p', groups.some(g => g.each.some(s => otherSpot.has(s.video))) ? OTHER_SPOT_NOTE : '', 'soft'), el('p', all.wrong_gravity.length ? `Check ${all.wrong_gravity.join(', ')}: the balls fell at the wrong speed in the video, so its speeds and angles are probably off. The phone may have been tilted. You can stop counting a video on its card.` : '', 'error'), section('Plots', comparePlots(groups)), section('Compare any two things', axisPlot(groups)), section('Shots that go in the hive', hiveTable(groups))]
     : [el('p', "None of your shots used these settings together.", 'soft')]
   card.replaceChildren(el('h2', `All ${all.videos} videos together`), ...rows, ...shown, a)
   openAll.forEach(i => { const d = card.querySelectorAll('details')[i]; if (d) d.open = true })
