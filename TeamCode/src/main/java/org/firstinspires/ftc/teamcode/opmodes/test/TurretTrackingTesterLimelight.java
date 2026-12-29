@@ -27,7 +27,6 @@ import java.util.Locale;
 // pedro isn't used for aiming or feedforward, it's only read for the AIM ERROR (pedro) line
 // sticks = field-centric drive   start = reset heading   dpad up = set pose to startX/Y/Heading
 // a = tracking on/off   b = center turret   x = reset stats
-// init: back = resync turret (point the shooter forward first)
 //
 // AIM ERROR (LL) = tx - cameraYawOffset, how far the shooter is off the goal according to the limelight
 // graph LL Goal Angle, Target Angle and Turret Angle in Panels/Dashboard
@@ -38,9 +37,9 @@ import java.util.Locale;
 //    LL goal tx must go POSITIVE. If it goes negative, the turret will run away from the tag: flip
 //    Limelight.txReversed (or fix the orientation in the limelight UI)
 // 2. Press a. AIM ERROR (LL) should settle near 0 and stay there while sitting still.
-//    If it settles off by a constant, that's cameraYawOffset. If it oscillates, the PID is chasing
-//    the ~20Hz frame steps: lower kP or check LL frames Hz.
-// 3. Turn slowly. It should follow, but lag behind (no kV feedforward here) and catch up each frame.
+//    If it settles off by a constant, that's cameraYawOffset. If it swings back and forth,
+//    check LL frames Hz.
+// 3. Turn slowly. It should follow, but lag behind and catch up each frame.
 //    This lag is what pedro fixes in the fused tracking tester.
 // 4. Turn faster. Once Turret speed passes the LL cutoff the frames are ignored and the turret freezes,
 //    so it can fall off the goal. That's expected, raise Turret.maxCorrectionSpeed only if the frames look clean.
@@ -74,13 +73,11 @@ public class TurretTrackingTesterLimelight extends OpMode {
 
     @Override
     public void init_loop() {
-        if (gamepad1.backWasPressed()) robot.turret.resync();
-
         robot.periodic();
         joinedTelemetry.addData("Aim source", robot.turret.getAimSource());
         joinedTelemetry.addData("Alliance", robot.alliance);
         joinedTelemetry.addData("Turret Angle", robot.turret.getAngle());
-        joinedTelemetry.addLine("back to resync if the shooter faces forward and Turret Angle isn't ~0");
+        robot.showTurretWarning(joinedTelemetry);
         joinedTelemetry.addLine("a after start to begin tracking");
         joinedTelemetry.update();
     }
@@ -92,7 +89,7 @@ public class TurretTrackingTesterLimelight extends OpMode {
             else robot.turret.startTracking();
             maxAimError = 0;
         }
-        if (gamepad1.bWasPressed()) robot.turret.setTarget(0);
+        if (gamepad1.bWasPressed()) robot.turret.setTargetDegrees(0);
         if (gamepad1.xWasPressed()) maxAimError = 0;
         if (gamepad1.startWasPressed()) robot.resetHeading();
         if (gamepad1.dpadUpWasPressed()) robot.setPose(startPose());
@@ -145,12 +142,12 @@ public class TurretTrackingTesterLimelight extends OpMode {
         Pose pose = robot.follower.pose();
         JoinedTelemetry t = joinedTelemetry;
 
+        robot.showTurretWarning(t);
         t.addData("Aim source", turret.getAimSource());
         t.addData("LL Goal Angle", turret.getLimelightAngle());
         t.addData("Target Angle", turret.getTargetDegrees());
         t.addData("Turret Angle", turret.getAngle());
-        t.addData("Error (deg)", Turret.ticksToDegrees(turret.getError()));
-        t.addData("Power", turret.getPower());
+        t.addData("Error (deg)", turret.getError());
         t.addLine();
 
         t.addData("Mode", !turret.isEnabled() ? "OFF" : turret.isTracking() ? "TRACKING" : "HOLDING");
@@ -173,7 +170,7 @@ public class TurretTrackingTesterLimelight extends OpMode {
         t.addData("LL latency", String.format(Locale.US, "%.0f ms  (turret moved %.2f deg since, compensated)",
                 robot.limelight.getFrameLatencyMs(), turret.getLatencyCompensation()));
         t.addData("Turret speed", String.format(Locale.US, "%.0f deg/s  (LL ignored above %.0f)",
-                Turret.ticksToDegrees(Math.abs(turret.getVelocity())), Turret.ticksToDegrees(Turret.maxCorrectionSpeed)));
+                Math.abs(turret.getVelocity()), Turret.maxCorrectionSpeed));
         t.addLine();
 
         t.addData("Pose", String.format(Locale.US, "x %.1f  y %.1f  h %.1f deg",

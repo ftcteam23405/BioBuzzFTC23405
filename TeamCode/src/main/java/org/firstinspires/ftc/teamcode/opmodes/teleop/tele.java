@@ -15,7 +15,6 @@ import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
 public class tele extends OpMode {
     Robot robot;
     DcMotorEx shooterMotor;
-    DcMotorEx turretMotor;
     DcMotorEx intakeMotor;
     Servo latchServo,hoodServo;
     Servo leftFlowerMech,rightFlowerMech;
@@ -26,7 +25,6 @@ public class tele extends OpMode {
     @Override
     public void init() {
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter");
-        turretMotor = hardwareMap.get(DcMotorEx.class, "turret");
         intakeMotor = hardwareMap.get(DcMotorEx.class, "intake");
         latchServo = hardwareMap.get(Servo.class, "latch");
         leftFlowerMech = hardwareMap.get(Servo.class, "leftFlowerServo");
@@ -38,16 +36,6 @@ public class tele extends OpMode {
 
     @Override
     public void loop() {
-        if (gamepad1.right_bumper) {
-            turretMotor.setPower(0.25);
-        }
-        else if (gamepad1.left_bumper) {
-            turretMotor.setPower(-0.25);
-        }
-        else {
-            turretMotor.setPower(0);
-        }
-
         if (gamepad1.left_trigger_pressed) {
             intakeMotor.setPower(1);
             light.toFull();
