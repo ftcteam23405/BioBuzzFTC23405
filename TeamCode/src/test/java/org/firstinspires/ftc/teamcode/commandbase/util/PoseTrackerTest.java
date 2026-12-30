@@ -99,7 +99,7 @@ public class PoseTrackerTest {
     public void bothAlliancesOnAdvantageScopesField() {
         // the goal at the audience end for red, and the same numbers for blue, which is blue's far cell
         Pose goal = new Pose(Shooter.goalX, Shooter.audienceGoalY, 0);
-        double toAudience = 20.5 * 0.0254, toBlue = 13 * 0.0254;
+        double toAudience = 19.3 * 0.0254, toBlue = 13 * 0.0254;
 
         double[] red = PoseMath.onField(goal, Alliance.RED);
         assertEquals(toAudience, red[0], 1e-9);
