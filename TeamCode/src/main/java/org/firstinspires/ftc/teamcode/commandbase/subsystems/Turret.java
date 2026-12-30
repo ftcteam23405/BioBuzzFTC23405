@@ -91,8 +91,9 @@ public class Turret {
     private long positionNanos = 0;          // when angle / velocity were read
     private double latencyCompensation = 0;  // deg, turret now - turret when the last frame was taken
 
-    // deg added to the goal angle after the filter (shoot on the move, see SOTMTest). 0 = aim straight at the goal
+    // deg added to the goal angle after the filter (shoot on the move, see ShootOnTheMove). 0 = aim straight at the goal
     private double aimOffset = 0;
+    private double aimOffsetRate = 0; // deg/s aimOffset is changing at, for lead
     private int wraps = 0; // times tracking has wrapped (swung a full turn at a limit)
 
     public Turret(HardwareMap hardwareMap) {
@@ -273,7 +274,7 @@ public class Turret {
         switch (aimSource) {
             case ODOMETRY:
                 // pedro only, the limelight is still read above but only for telemetry
-                targetRate = lastLoop ? motion / dt : 0;
+                targetRate = lastLoop ? motion / dt + aimOffsetRate : 0;
                 updateTarget(unwrap(odometryAngle + aimOffset));
                 break;
             case LIMELIGHT:
@@ -282,7 +283,7 @@ public class Turret {
                 if (!Double.isNaN(measurement)) updateTarget(unwrap(measurement + aimOffset));
                 break;
             default:
-                targetRate = lastLoop ? motion / dt : 0;
+                targetRate = lastLoop ? motion / dt + aimOffsetRate : 0;
                 fusedAngle = angleFilter.update(odometryAngle, measurement);
                 updateTarget(unwrap(fusedAngle + aimOffset));
         }
@@ -293,7 +294,13 @@ public class Turret {
     // deg, added to the filtered goal angle before it's turned into a target. the filters still see the real goal,
     // so limelight corrections keep working. set it every loop before aim(), or 0 to turn it off
     public void setAimOffset(double degrees) {
+        setAimOffset(degrees, 0);
+    }
+
+    // same, for an offset that keeps changing at degreesPerSecond
+    public void setAimOffset(double degrees, double degreesPerSecond) {
         aimOffset = degrees;
+        aimOffsetRate = degreesPerSecond;
     }
 
     public double getAimOffset() {

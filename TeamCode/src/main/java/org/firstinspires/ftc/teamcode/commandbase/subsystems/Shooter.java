@@ -244,6 +244,15 @@ public class Shooter {
         return velocityTable.interpolate(d);
     }
 
+    // the tables are clamped outside these distances, so the shot would be short or long
+    public static double minDistance() {
+        return DISTANCES[0];
+    }
+
+    public static double maxDistance() {
+        return DISTANCES[DISTANCES.length - 1];
+    }
+
     // helper for hood lookup, clamped to the ends of the table
     public static double hoodFor(double distance) {
         double d = Range.clip(distance, DISTANCES[0], DISTANCES[DISTANCES.length - 1]);
