@@ -53,7 +53,7 @@ public class SOTMTest extends OpMode {
     public static double tofPerInch = 0;
     public static double tofScale = 1.0;
 
-    public static double releaseLatency = 0.05; // s, from this loop to the ball leaving (feed time). turret lag is handled by Turret.kV
+    public static double releaseLatency = 0.05; // s, from this loop to the ball leaving (feed time). the turret has its own lag on top
     public static double velocitySmoothing = 0.4; // 0..1, low pass on the robot velocity (1 = raw, lower = smoother)
     public static boolean velocityRobotFrame = false; // true if follower.velocity() comes back robot centric
     public static int iterations = 3;
@@ -172,7 +172,7 @@ public class SOTMTest extends OpMode {
             return;
         }
 
-        // where the robot will be when the ball leaves. heading kept as-is: turret kV feedforward handles turning
+        // where the robot will be when the ball leaves. heading kept as-is: the turret follows the turning by itself
         Pose release = new Pose(pose.x() + vx * releaseLatency, pose.y() + vy * releaseLatency, pose.heading());
 
         Pose vg = goal;
@@ -213,7 +213,7 @@ public class SOTMTest extends OpMode {
 
         joinedTelemetry.addData("Turret Target (deg)", robot.turret.getTargetDegrees());
         joinedTelemetry.addData("Turret Angle (deg)", robot.turret.getAngle());
-        joinedTelemetry.addData("Turret Position (ticks)", robot.turret.getPosition());
+        robot.showTurretWarning(joinedTelemetry);
         joinedTelemetry.addData("Turret Wraps", robot.turret.getWraps());
         joinedTelemetry.addData("Turret On Goal", robot.turret.atTarget());
         joinedTelemetry.addData("Turret Clamped", robot.turret.isClamped());

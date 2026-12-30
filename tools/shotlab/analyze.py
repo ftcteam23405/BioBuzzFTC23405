@@ -23,7 +23,7 @@ EXPECTED_G = G * 1.1
 REAL_FPS = [30, 60, 120, 240, 480, 960]
 FIT_SECONDS = 0.2  # only fit the start of the flight, drag bends the path after that (0.4% error at 0.2 s)
 MAX_SIDE = 1280
-TURRET_DEG_PER_TICK = 360 / (145.1 * 97 / 53)  # same as Turret.java
+TURRET_DEG_PER_TICK = 360 / (145.1 * 97 / 53)  # the motor turret, up to december 2026
 SAME_SIZE, SAME_SPOT = 0.03, 0.02  # how far off the background can be when the phone was in the same spot
 BURST = 0.5  # s, balls closer together than this were shot in one go
 NOMINAL_VOLTS = 12  # same as Shooter.java
@@ -729,8 +729,10 @@ def read_log(text):
                ("t", "target", "velocity", "battery", "hood", "distance", "shooting")}
     except (KeyError, TypeError, ValueError):
         raise ShotError("That isn't a shot log from the robot.")
-    for k in ("power", "turret", "current", "kP"):  # older logs don't have all of these
+    for k in ("power", "turret_deg", "current", "kP"):  # older logs don't have all of these
         log[k] = np.array([float(r.get(k) or "nan") for r in table])
+    if table and "turret" in table[0]:  # from the motor turret, in motor ticks
+        log["turret_deg"] = np.array([float(r["turret"] or "nan") for r in table]) * TURRET_DEG_PER_TICK
     if "kP" in meta and np.isnan(log["kP"]).all():  # added by hand to an older log, when it's known what it was set to
         log["kP"][:] = meta["kP"]
     if len(log["t"]) < 10:
@@ -807,13 +809,13 @@ def robot_values(log, when, last):
     t, v = log["t"], log["velocity"]
     row = min(int(np.searchsorted(t, when)), len(t) - 1)
     before = float(mean_between(t, v, when - BEFORE[0], when - BEFORE[1]))
-    around = log["turret"][(t > when - 0.3) & (t < when + 0.1)]
+    around = log["turret_deg"][(t > when - 0.3) & (t < when + 0.1)]
     kp, worked_out = shooter_kp(log, when)
     return dict(t=float(when), velocity=before, kp=kp, kp_worked_out=worked_out,
                 target=float(log["target"][row]), hood=known(log["hood"][row]),
                 battery=known(log["battery"][row]), distance=known(log["distance"][row]),
                 since=None if last is None else float(when - last),
-                turret_moved=known(np.ptp(around) * TURRET_DEG_PER_TICK),
+                turret_moved=known(np.ptp(around)),
                 dip=known(before - float(mean_between(t, v, when + 0.05, when + 0.25))))
 
 
