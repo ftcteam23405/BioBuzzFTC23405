@@ -32,6 +32,7 @@ proguard/
 
 # Log Files
 *.log
+*.wpilog
 
 # Android Studio Navigation editor temp files
 .navigation/

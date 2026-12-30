@@ -7,7 +7,9 @@ import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 import org.firstinspires.ftc.robotcore.external.navigation.Position;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
 import org.firstinspires.ftc.teamcode.commandbase.vision.PollenDetector;
@@ -26,8 +28,8 @@ public class Limelight {
     private final Limelight3A limelight;
 
     private Alliance alliance;
-    private static final int redTags = 0, blueTags = 1, blob = 2;
-    private final int tagsPipeline;
+    private static final int redTags = 0, blueTags = 1, blob = 2, megaTag = 9;
+    private int tagsPipeline;
 
     private int currentPipeline = -1; // -1 so the first setPipleline() always goes through
     private final PollenDetector pollenDetector;
@@ -44,6 +46,8 @@ public class Limelight {
     private Map<Integer, Double> tagAngles = new LinkedHashMap<>();
     private Map<Integer, Double> tagRawTx = new LinkedHashMap<>(); // the limelight's own tx, nothing applied
     private List<Integer> tagIds = new ArrayList<>();
+    private List<TagReading> tagReadings = new ArrayList<>();
+    private double[] turretFromAllTags = null;         // MegaTag's answer from the whole image, see turretFromAllTags()
     private boolean newTagFrame = false;               // true only on the loop a new limelight frame arrived
     private long lastFrameStamp = Long.MIN_VALUE;      // hub timestamp of the last frame we used
     private double lastFrameTs = Double.NaN;           // limelight-local timestamp of the same frame
@@ -54,7 +58,8 @@ public class Limelight {
 
     public static double distanceOffset = 0; // inches added to the camera-to-goal distance (camera to shooter)
     // tag center height - limelight lens height (inches, hive at its tallest point), ground = sqrt(r^2 - h^2)
-    public static double tagHeightAboveCamera = 35;
+    // 49.9 for the tags (from the game manual's drawings) - 14.3 for the lens (measured 360 to 365 mm)
+    public static double tagHeightAboveCamera = 35.6;
     public static double minGroundDepth = 6; // inches. tags that solve closer than this along the floor are ignored
     public static long maxStalenessMs = 150; // ignore results older than this
     public static long tagTimeoutMs = 250;   // forget the last tag reading after this long with no new frame
@@ -87,6 +92,59 @@ public class Limelight {
         GOAL_OFFSETS.put(midLeft, INNER_TAG);    // 2.75 in to its right
         GOAL_OFFSETS.put(midRight, -INNER_TAG);  // 2.75 in to its left
         GOAL_OFFSETS.put(right, -OUTER_TAG);     // 6.5 in to its left
+    }
+
+    // deg the camera points up from flat. gives how high a tag is, which tells if its cell is up. worked out from a robot
+    // log (2026-12-27): it's the angle that puts raised tags 14.3 in above lowered ones, like the manual. it isn't the 50
+    // from measuring by hand, which made every raised tag look lowered
+    public static double cameraPitchDegrees = 34;
+
+    // deg the tags lean when their cell is up. only used to tell which side of the tag the camera is on, so it
+    // doesn't have to be exact
+    public static double cellTiltDegrees = 30;
+
+    // one tag exactly as the limelight sent it. logged, so a run can be replayed later (see PoseReplay)
+    public static class TagReading {
+        public final int id;
+        public final double x, y, z;  // camera in the tag's space (in): right, down the tag, straight out of it
+        public final double tx, ty;   // deg from the crosshair
+        // where the limelight's field map puts the turret, from this tag alone: {x, y (in), heading (rad)}, measured
+        // from the field center. only on the MegaTag pipeline, null otherwise. wrong if the tag's cell is down
+        public final double[] turretOnField;
+
+        public TagReading(int id, double x, double y, double z, double tx, double ty) {
+            this(id, x, y, z, tx, ty, null);
+        }
+
+        public TagReading(int id, double x, double y, double z, double tx, double ty, double[] turretOnField) {
+            this.id = id;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.tx = tx;
+            this.ty = ty;
+            this.turretOnField = turretOnField;
+        }
+    }
+
+    // where the camera was compared to one tag, for working out the robot's position (PoseTracker)
+    public static class CameraFromTag {
+        public final int id;
+        public final double cameraRight;  // in, camera is this far to the tag's right as you face it, along the floor
+        public final double cameraOut;    // in, and this far out in front of it, along the floor
+        public final double bearingRight; // deg along the floor, tag is this far right of where the camera points
+        public final double tagPositionError;  // in, how much higher or lower the tag is than a raised cell's. ~14 = cell is down
+        public final boolean mirrored;    // the limelight got the tag's angle mirrored. fixed here, but not in its field position
+
+        public CameraFromTag(int id, double cameraRight, double cameraOut, double bearingRight, double tagPositionError,
+                             boolean mirrored) {
+            this.id = id;
+            this.cameraRight = cameraRight;
+            this.cameraOut = cameraOut;
+            this.bearingRight = bearingRight;
+            this.tagPositionError = tagPositionError;
+            this.mirrored = mirrored;
+        }
     }
 
     // live offset tuning from the dashboard: set tuneTagId to a tag, then drag tuneOffset until that tag
@@ -143,6 +201,17 @@ public class Limelight {
             limelight.start();
     }
 
+    // on: read tags with pipeline 9, which has the field map (vision/ftc2026BIOBUZZ.fmap). off: our alliance's
+    // pipeline. aiming works on both, it picks tags by id
+    public void useMegaTag(boolean on) {
+        tagsPipeline = on ? megaTag : alliance == Alliance.RED ? redTags : blueTags;
+        switchToShootPipeline();
+    }
+
+    public boolean isUsingMegaTag() {
+        return tagsPipeline == megaTag;
+    }
+
     public boolean onTagPipeline() {
         return currentPipeline == tagsPipeline;
     }
@@ -187,6 +256,7 @@ public class Limelight {
         Map<Integer, Double> distances = new LinkedHashMap<>();
         Map<Integer, Double> angles = new LinkedHashMap<>();
         Map<Integer, Double> rawTx = new LinkedHashMap<>();
+        List<TagReading> readings = new ArrayList<>();
         double closest = Double.NaN;
         double closestAngle = Double.NaN;
 
@@ -201,8 +271,10 @@ public class Limelight {
             distances.put(tag.getFiducialId(), d);
             angles.put(tag.getFiducialId(), a);
             rawTx.put(tag.getFiducialId(), tag.getTargetXDegrees());
+            readings.add(reading(tag));
 
-            // the pipeline only detects our alliance's tags, so the closest tag is on one of our 2 goals
+            // our alliance's pipeline only detects our tags, so the closest tag is on one of our 2 goals. the
+            // MegaTag pipeline sees the other alliance's too, so ask for a cell's tags by id there
             if (Double.isNaN(closest) || d < closest) {
                 closest = d;
                 closestAngle = a;
@@ -223,6 +295,10 @@ public class Limelight {
         tagDistances = distances;
         tagAngles = angles;
         tagRawTx = rawTx;
+        tagReadings = readings;
+        // skipped if we dropped a tag above, because then PoseTracker can't check if its cell is up
+        turretFromAllTags = currentPipeline == megaTag && readings.size() == result.getFiducialResults().size()
+                ? turretOnField(result.getBotpose()) : null;
         goalDistance = closest;
         goalAngle = closestAngle;
         newTagFrame = true;
@@ -241,6 +317,8 @@ public class Limelight {
         tagAngles = new LinkedHashMap<>();
         tagRawTx = new LinkedHashMap<>();
         tagIds = new ArrayList<>();
+        tagReadings = new ArrayList<>();
+        turretFromAllTags = null;
     }
 
     // ground distance to the center of the closest goal
@@ -351,6 +429,17 @@ public class Limelight {
         return Collections.unmodifiableList(tagIds);
     }
 
+    // every visible tag from the cached frame, empty if none
+    public List<TagReading> tagReadings() {
+        return Collections.unmodifiableList(tagReadings);
+    }
+
+    // where MegaTag puts the turret using every tag in the image together, same units as TagReading.turretOnField.
+    // wrong if any of them is on a lowered cell. null if not on the MegaTag pipeline
+    public double[] turretFromAllTags() {
+        return turretFromAllTags;
+    }
+
     // distance to the goal center from every visible tag, keyed by tag id
     // tags on the same cell should all read about the same, if not fix that tag's offset
     public Map<Integer, Double> tagDistances() {
@@ -379,6 +468,58 @@ public class Limelight {
     private static double groundDepth(Position p) {
         double h = tagHeightAboveCamera;
         return Math.sqrt(Math.max(0, p.y * p.y + p.z * p.z - h * h));
+    }
+
+    private TagReading reading(LLResultTypes.FiducialResult tag) {
+        Position p = tag.getCameraPoseTargetSpace().getPosition().toUnit(DistanceUnit.INCH);
+        return new TagReading(tag.getFiducialId(), p.x, p.y, p.z, tag.getTargetXDegrees(), tag.getTargetYDegrees(),
+                currentPipeline == megaTag ? turretOnField(tag.getRobotPoseFieldSpace()) : null);
+    }
+
+    // the limelight calls this the robot, but the camera's position on its web page is measured from the turret's
+    // center, so it's the turret
+    private static double[] turretOnField(Pose3D pose) {
+        Position p = pose.getPosition().toUnit(DistanceUnit.INCH);
+        if (p.x == 0 && p.y == 0 && p.z == 0) return null; // no field map uploaded, or the tag isn't in it
+        return new double[] {p.x, p.y, pose.getOrientation().getYaw(AngleUnit.RADIANS)};
+    }
+
+    public static CameraFromTag sight(TagReading tag) {
+        boolean mirrored = isMirrored(tag);
+        double flip = mirrored ? -1 : 1;
+        Position p = new Position(DistanceUnit.INCH, flip * tag.x, flip * tag.y, tag.z, 0);
+        double tx = txReversed ? -tag.tx : tag.tx;
+
+        // split the tag's lean out of y and z. abs because the camera is always in front of the tag
+        double tilt = Math.toRadians(cellTiltDegrees);
+        double upTag = -p.y, offTag = Math.abs(p.z);
+        double out = upTag * Math.cos(tilt) + offTag * Math.sin(tilt);
+
+        // the distance is steadier than the lean, so that sets how far and the lean only sets which side
+        double depth = Math.copySign(groundDepth(p), out);
+
+        // the camera is pitched up, so tx isn't the angle along the floor. get that from the sideways distance
+        double tanX = Math.tan(Math.toRadians(tx)), tanY = Math.tan(Math.toRadians(tag.ty));
+        double range = Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+        double sideways = range * tanX / Math.sqrt(1 + tanX * tanX + tanY * tanY);
+        double ground = Math.hypot(p.x, depth);
+        double bearing = Math.asin(Math.max(-1, Math.min(1, sideways / ground)));
+
+        // how high the tag is comes from its distance and where it is in the picture. the lean isn't used: it's too noisy
+        // far away, and close up a lowered cell's tags fit a raised cell's lean
+        double pitch = Math.toRadians(cameraPitchDegrees);
+        double height = range * (Math.sin(pitch) + tanY * Math.cos(pitch)) / Math.sqrt(1 + tanX * tanX + tanY * tanY);
+        double tagPositionError = Math.abs(height - tagHeightAboveCamera);
+        return new CameraFromTag(tag.id, p.x, depth, Math.toDegrees(bearing), tagPositionError, mirrored);
+    }
+
+    // a small tag looks almost the same leaning one way or the other, so the limelight sometimes picks the wrong one: x and
+    // y come out with their signs flipped, and the distance stays right. a raised cell's tags always lean the same way, so
+    // it's whichever one puts the tag closer to its real height
+    private static boolean isMirrored(TagReading tag) {
+        double tilt = Math.toRadians(cellTiltDegrees);
+        double flat = Math.abs(tag.z) * Math.cos(tilt), lean = tag.y * Math.sin(tilt);
+        return Math.abs(flat - lean - tagHeightAboveCamera) < Math.abs(flat + lean - tagHeightAboveCamera);
     }
 
     // tx points at the tag, the goal center is off to the side of it, so add the angle between the two rays

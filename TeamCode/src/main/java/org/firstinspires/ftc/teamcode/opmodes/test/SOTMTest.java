@@ -8,36 +8,31 @@ import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.follower.ManualDrive;
 import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.math.Pose;
-import com.pedropathing.math.Velocity;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.commandbase.Robot;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
-import org.firstinspires.ftc.teamcode.commandbase.util.GoalAngleFilter;
+import org.firstinspires.ftc.teamcode.commandbase.util.ShootOnTheMove;
 
-// SHOOT ON THE MOVE test. same driving / intake / shooting as Teleop, plus velocity compensation.
+import java.util.List;
+
+// SHOOT ON THE MOVE test. same driving / intake / shooting as Teleop, plus ShootOnTheMove, which has the math and the
+// numbers to tune. with it off this drives exactly like Teleop.
 //
-// the ball leaves with the robot's velocity added to it, so instead of the real goal we aim at a "virtual goal"
-// moved back along the robot's motion: virtualGoal = goal - v_robot * flightTime. flightTime depends on the
-// distance, which depends on the virtual goal, so it's iterated a few times (settles fast).
-//
-// the turret filter (GoalAngleFilter) and the shooter's pinpoint distance keep seeing the REAL goal so limelight
-// corrections still work. the difference real -> virtual (from odometry) is added on top with turret.setAimOffset() and
-// shooter.setDistanceOffset(). with SOTM off both offsets are 0 and this drives exactly like Teleop.
-//
-// gamepad1: drive, RT intake, LT reverse, RB feed, start reset heading, back reset pose (init),
-//           dpad left = toggle SOTM on/off (compare the same run with and without)
+// gamepad1: drive, RT intake, LT reverse, RB feed (only shoots when "Waiting for" is empty), start reset heading,
+//           back reset pose (init), dpad left = toggle shooting on the move (compare the same run with and without)
 // gamepad2: RT toggle shooter tracking, B shooter off, back turret kill switch, X turret tracking
 //
-// tuning order:
-// 1. push the robot by hand with SOTM on, check "v field" signs match the pedro axes (if they look rotated
-//    with heading, flip velocityRobotFrame), and that the aim offset points BEHIND the direction of travel
-// 2. strafe past the goal at a steady speed. balls land behind the direction of travel -> raise flight time,
-//    ahead -> lower it (tofScale is the quick knob, tofBase / tofPerInch once it's close)
-// 3. drive straight at / away from the goal. short / long -> tofScale again, then the shooter table
-// 4. maxShootSpeed: feeding is blocked above this so bad shots don't waste balls (0 = no limit)
+// tuning order, one thing at a time:
+// 1. standing still: shots go in from every distance in the shooter table. fix the table first if they don't
+// 2. push the robot by hand, check "v field" signs match the pedro axes (if they look rotated with heading, flip
+//    velocityRobotFrame), and that the aim offset points BEHIND the direction of travel
+// 3. drive straight at / away from the goal at a steady speed. too far in the direction of travel -> raise
+//    flightTimeScale, not far enough -> lower it
+// 4. strafe past the goal. same as 3, and if it only misses while strafing look at the turret error
+// 5. drive and turn together
 @Config
 @Configurable
 @TeleOp(name = "SOTMTest", group = "test")
@@ -46,25 +41,11 @@ public class SOTMTest extends OpMode {
     public static boolean red = true;           // alliance, change before init
     public static boolean sotmEnabled = true;   // also toggled with gamepad1 dpad left
 
-    // flight time (s) = (tofBase + tofPerInch * distance) * tofScale. measured ~0.7 s, one number for all
-    // distances for now. to make it depend on distance, time a close and a far shot: tofPerInch = (t2 - t1) / (d2 - d1),
-    // tofBase = t1 - tofPerInch * d1
-    public static double tofBase = 0.7;
-    public static double tofPerInch = 0;
-    public static double tofScale = 1.0;
-
-    public static double releaseLatency = 0.05; // s, from this loop to the ball leaving (feed time). turret lag is handled by Turret.kV
-    public static double velocitySmoothing = 0.4; // 0..1, low pass on the robot velocity (1 = raw, lower = smoother)
-    public static boolean velocityRobotFrame = false; // true if follower.velocity() comes back robot centric
-    public static int iterations = 3;
-    public static double maxShootSpeed = 0; // in/s, block feeding above this. 0 = no limit
-
     private JoinedTelemetry joinedTelemetry;
     private Robot robot;
 
-    private double vx = 0, vy = 0; // in/s, field frame, smoothed
-    private double flightTime = 0, aimOffset = 0, distanceOffset = 0;
-    private Pose virtualGoal = null;
+    private final ShootOnTheMove moving = new ShootOnTheMove();
+    private List<String> waitingFor; // from last loop, empty = shoot
     private boolean lastRightTrigger = false;
 
     @Override
@@ -91,6 +72,7 @@ public class SOTMTest extends OpMode {
     public void start() {
         robot.turret.startTracking();
         robot.periodic();
+        waitingFor = moving.waitingFor(robot.turret, robot.shooter);
     }
 
     @Override
@@ -105,19 +87,22 @@ public class SOTMTest extends OpMode {
         if (gamepad1.startWasPressed()) robot.resetHeading();
         if (gamepad1.dpadLeftWasPressed()) sotmEnabled = !sotmEnabled;
 
-        // offsets have to be set before robot.periodic(), which runs aim() and the shooter lookup
-        updateCompensation();
+        // has to run before robot.periodic(), which aims the turret and looks up the shooter velocity.
+        // getGoal() is last loop's pick
+        if (sotmEnabled) moving.update(robot.follower.pose(), robot.follower.velocity(), robot.getGoal(),
+                robot.turret, robot.shooter, System.nanoTime());
+        else moving.off(robot.turret, robot.shooter);
 
-        boolean speedOk = maxShootSpeed <= 0 || Math.hypot(vx, vy) <= maxShootSpeed;
+        boolean ready = !sotmEnabled || waitingFor.isEmpty();
 
         if (gamepad1.right_trigger_pressed) robot.intake();
         else if (gamepad1.left_trigger_pressed) robot.intake.intakeReverse();
         else robot.intake.intakeOff();
 
-        if (gamepad1.right_bumper && speedOk) {
+        if (gamepad1.right_bumper && ready) {
             robot.latch.open();
             robot.transfer.transferOn();
-        } else if (gamepad1.rightBumperWasReleased() || (gamepad1.right_bumper && !speedOk)) {
+        } else if (gamepad1.rightBumperWasReleased() || (gamepad1.right_bumper && !ready)) {
             robot.latch.close();
             robot.transfer.transferOff();
             robot.intake.intakeOff();
@@ -135,85 +120,43 @@ public class SOTMTest extends OpMode {
         if (gamepad2.xWasPressed()) robot.turret.startTracking();
 
         robot.periodic();
+        waitingFor = moving.waitingFor(robot.turret, robot.shooter);
 
-        updateTelemetry(speedOk);
+        robot.log.bool("ShootOnTheMove/On", sotmEnabled);
+        robot.log.poseIfAny("ShootOnTheMove/AimPoint", sotmEnabled ? moving.getAimPoint() : null);
+        robot.log.number("ShootOnTheMove/FlightTime", moving.getFlightTime());
+        robot.log.number("ShootOnTheMove/ShotDistance", moving.getShotDistance());
+        robot.log.text("ShootOnTheMove/WaitingFor", String.join(", ", waitingFor));
+        updateTelemetry();
     }
 
     @Override
     public void stop() {
-        robot.turret.setAimOffset(0);
-        robot.shooter.setDistanceOffset(0);
+        moving.off(robot.turret, robot.shooter);
         robot.setEnd();
         Scheduler.reset();
     }
 
-    private void updateCompensation() {
-        Pose pose = robot.follower.pose();
-        Velocity v = robot.follower.velocity();
-
-        double rawVx = v.vx, rawVy = v.vy;
-        if (velocityRobotFrame) { // rotate robot frame -> field frame
-            double c = Math.cos(pose.heading()), s = Math.sin(pose.heading());
-            rawVx = v.vx * c - v.vy * s;
-            rawVy = v.vx * s + v.vy * c;
-        }
-        vx += velocitySmoothing * (rawVx - vx);
-        vy += velocitySmoothing * (rawVy - vy);
-
-        Pose goal = robot.getGoal(); // last loop's pick, periodic() re-picks it after this
-
-        if (!sotmEnabled) {
-            flightTime = 0;
-            aimOffset = 0;
-            distanceOffset = 0;
-            virtualGoal = goal;
-            robot.turret.setAimOffset(0);
-            robot.shooter.setDistanceOffset(0);
-            return;
-        }
-
-        // where the robot will be when the ball leaves. heading kept as-is: turret kV feedforward handles turning
-        Pose release = new Pose(pose.x() + vx * releaseLatency, pose.y() + vy * releaseLatency, pose.heading());
-
-        Pose vg = goal;
-        double t = 0;
-        for (int i = 0; i < Math.max(1, iterations); i++) {
-            t = flightTime(release.distance(vg));
-            vg = new Pose(goal.x() - vx * t, goal.y() - vy * t);
-        }
-
-        flightTime = t;
-        virtualGoal = vg;
-        aimOffset = GoalAngleFilter.wrap(Turret.angleTo(release, vg) - Turret.angleTo(pose, goal));
-        distanceOffset = release.distance(vg) - pose.distance(goal);
-
-        robot.turret.setAimOffset(aimOffset);
-        robot.shooter.setDistanceOffset(distanceOffset);
-    }
-
-    private static double flightTime(double distance) {
-        return Math.max(0, (tofBase + tofPerInch * distance) * tofScale);
-    }
-
-    private void updateTelemetry(boolean speedOk) {
+    private void updateTelemetry() {
         joinedTelemetry.addData("SOTM (gp1 dpad left)", sotmEnabled);
         joinedTelemetry.addData("LoopTime Hz", robot.getLoopTimeHz());
         joinedTelemetry.addData("Follower Pose", robot.follower.pose().toString());
         joinedTelemetry.addLine();
 
-        joinedTelemetry.addData("v field (in/s)", "%.1f, %.1f", vx, vy);
-        joinedTelemetry.addData("Speed (in/s)", Math.hypot(vx, vy));
-        joinedTelemetry.addData("Speed OK to shoot", speedOk);
-        joinedTelemetry.addData("Flight time (s)", flightTime);
-        joinedTelemetry.addData("Aim offset (deg)", aimOffset);
-        joinedTelemetry.addData("Distance offset (in)", distanceOffset);
-        if (virtualGoal != null)
-            joinedTelemetry.addData("Virtual goal", "%.1f, %.1f", virtualGoal.x(), virtualGoal.y());
+        joinedTelemetry.addData("Waiting for", sotmEnabled ? String.join(", ", waitingFor) : "");
+        joinedTelemetry.addData("v field (in/s)", "%.1f, %.1f", moving.getVx(), moving.getVy());
+        joinedTelemetry.addData("Speed (in/s)", moving.getSpeed());
+        joinedTelemetry.addData("Flight time (s)", moving.getFlightTime());
+        joinedTelemetry.addData("Aim offset (deg)", moving.getAimOffset());
+        joinedTelemetry.addData("Distance offset (in)", moving.getDistanceOffset());
+        Pose aimPoint = moving.getAimPoint();
+        if (aimPoint != null)
+            joinedTelemetry.addData("Aim point", "%.1f, %.1f", aimPoint.x(), aimPoint.y());
         joinedTelemetry.addLine();
 
         joinedTelemetry.addData("Turret Target (deg)", robot.turret.getTargetDegrees());
         joinedTelemetry.addData("Turret Angle (deg)", robot.turret.getAngle());
-        joinedTelemetry.addData("Turret Position (ticks)", robot.turret.getPosition());
+        robot.showTurretWarning(joinedTelemetry);
         joinedTelemetry.addData("Turret Wraps", robot.turret.getWraps());
         joinedTelemetry.addData("Turret On Goal", robot.turret.atTarget());
         joinedTelemetry.addData("Turret Clamped", robot.turret.isClamped());

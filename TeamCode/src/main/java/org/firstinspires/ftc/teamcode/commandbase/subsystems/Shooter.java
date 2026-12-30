@@ -5,18 +5,17 @@ import com.bylazar.configurables.annotations.Configurable;
 import com.pedropathing.ivy.CommandBuilder;
 import com.pedropathing.ivy.commands.Commands;
 import com.pedropathing.math.Pose;
+import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
-import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
-
-import java.util.List;
+import org.firstinspires.ftc.robotcore.external.navigation.VoltageUnit;
 
 import smile.interpolation.Interpolation;
 import smile.interpolation.LinearInterpolation;
@@ -27,32 +26,43 @@ public class Shooter {
 
 
     // tune with ShooterAutoTuner
-    public static double kS = 0.1455;     // power to overcome friction
-    public static double kV = 0.000386;   // linear term for ff
-    public static double kP = 0.0005;
+    public static double kS = 0.13142;    // power to overcome friction
+    public static double kV = 0.00037144; // linear term for ff
+    public static double kP = 0.0062;
     public static double tolerance = 10; // ticks/s
     public static double nominalVoltage = 12;
 
 
 
     //nothing should ever be mirrored
+    // the goal is the bottom front edge of the raised cell's opening, 19.3 in from the field center along the floor (from
+    // the game manual). every shooting distance is measured from the robot's center to here
     public static double goalX = 57.5;
-    public static double audienceGoalY = 50;
-    public static double farGoalY = 91;
+    public static double audienceGoalY = 51.2;
+    public static double farGoalY = 89.8;
     public static double goalSwitchMargin = 6; // in. the other goal has to be this much closer before we switch to it,
-    // flips which tag ids belong to the audience vs far cell (Robot.cellTags), per alliance. turn on if seeing the
-    // near cell's tags makes the goal jump to the far one (ShooterTuner: "Goal picked" doesn't match the cell
-    // the camera is pointed at). red confirmed swapped on the field, blue swapped to match
-    public static boolean swapRedCellTags = true;
-    public static boolean swapBlueCellTags = true;
+    // flips which tag ids belong to the audience vs far cell (Robot.cellTags), per alliance. off = the game manual's
+    // layout: red audience 34-37, red far 30-33, blue audience 38-41, blue far 42-45. only turn on if the stickers on
+    // the hive are really the other way around (each one has its side printed on it). careful when checking with the
+    // camera: from the raised cell's side you can see the lowered cell's tags too
+    public static boolean swapRedCellTags = false;
+    public static boolean swapBlueCellTags = false;
 
 
     // distance -> target velocity and distance -> hood servo position, two separate linear interpolations
-    // on the same distances. distances must be increasing. build them with ShooterTuner, it prints these
-    // lines ready to paste. placeholder hoods are all closePos, so the hood doesn't move until this is tuned
-    private static final double[] DISTANCES = {57.7, 60.5, 67.0, 78.1};
-    private static final double[] VELOCITIES = {1440, 1450, 1450, 1560};
-    private static final double[] HOODS = {0.94, 0.94, 0.94, 0.94};
+    // on the same distances. distances must be increasing. from the shots filmed on 2026-12-26 with kP 0.0062, at the
+    // distance where the most balls would go in the hive. calculated from the filmed paths. at a
+    // real hive on 2026-12-27, 11 shots at 1400 and 0.80 took the same path as at home, but this table wasn't used yet.
+    // 0.80 at 1400 and 0.94 at 1400 both go in from 53.3 to 57.3 in, so that's where the hood moves.
+    // these are from the robot's center to the goal. the videos give the distance from where the ball leaves the shooter,
+    // 0.85 in in front of the turret's center (shooter side plates measured 85 mm in front, the ball 2.5 in behind their
+    // edge in the videos), so 0.8 in is added. the turret's center is 1.5 in behind the robot's, so they're up to 1.5 in
+    // off depending on which way the robot faces.
+    // 85.8 in is the least certain: 1 of its 12 shots was filmed all the way down, and it could be up to 6 in too far.
+    // to replace them, shoot at a real hive with ShooterTuner, it prints these lines ready to paste
+    private static final double[] DISTANCES = {36.3, 55.3, 57.3, 71.8, 85.8};
+    private static final double[] VELOCITIES = {1300, 1400, 1400, 1500, 1600};
+    private static final double[] HOODS = {0.80, 0.80, 0.94, 0.94, 0.94};
     private static final Interpolation velocityTable = new LinearInterpolation(DISTANCES, VELOCITIES);
     private static final Interpolation hoodTable = new LinearInterpolation(DISTANCES, HOODS);
 
@@ -64,9 +74,9 @@ public class Shooter {
     private Servo hood;
     private double hoodPos = Double.NaN; // last position sent to the hood, NaN so the first one always goes through
 
-    public static double closePos = 0.94;
+    public static double closePos = 0.8;
 
-    private final List<VoltageSensor> voltageSensors;
+    private LynxModule controlHub; // null if there isn't one
 
     // only read voltage every period cuz we want low loop time
     private static final double VOLTAGE_PERIOD = 0.1; // s
@@ -78,13 +88,15 @@ public class Shooter {
     private double openLoopPower = Double.NaN; // not NaN = fixed power, no PID (for tuning the feedforward)
     private double power = 0;
 
-    // pinpoint (pedro pose) ground distance to the goal center, no limelight
+    // pinpoint (pedro pose) ground distance from the robot's center to the goal, no limelight
     private double goalDistance = 0;
     private double distanceOffset = 0; // in, added to the distance before the table (shoot on the move)
 
     public Shooter(HardwareMap hardwareMap) {
         shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter1");
-        voltageSensors = hardwareMap.getAll(VoltageSensor.class);
+        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
+            if (hub.isParent()) controlHub = hub;
+        }
 
         hood = hardwareMap.get(Servo.class, "hood");
         shooterMotor.setDirection(DcMotorSimple.Direction.FORWARD);
@@ -132,6 +144,11 @@ public class Shooter {
         return shooterMotor.getVelocity();
     }
 
+    // encoder ticks. getVelocity() comes in steps of 20 ticks/s, so shot lab uses this to see small slowdowns
+    public double getPosition() {
+        return shooterMotor.getCurrentPosition();
+    }
+
     public boolean atTarget() {
         return (targetVelocity > 0) && Math.abs(targetVelocity - getVelocity()) < tolerance;
     }
@@ -155,16 +172,13 @@ public class Shooter {
         setPower(Range.clip((feedforward + feedback) * compensation, 0, 1));
     }
 
-    // get lowest hub voltage
+    // the control hub's voltage, because shooter1 is plugged into it. the expansion hub reads lower while the intake
+    // and transfer run, and correcting for that gave the flywheel too much power
     public double getBatteryVoltage() {
         if (Double.isNaN(batteryVoltage) || voltageTimer.seconds() > VOLTAGE_PERIOD) {
             voltageTimer.reset();
-            double lowest = Double.NaN;
-            for (VoltageSensor sensor : voltageSensors) {
-                double voltage = sensor.getVoltage();
-                if (voltage > 0 && (Double.isNaN(lowest) || voltage < lowest)) lowest = voltage;
-            }
-            batteryVoltage = Double.isNaN(lowest) ? nominalVoltage : lowest;
+            double voltage = controlHub == null ? Double.NaN : controlHub.getInputVoltage(VoltageUnit.VOLTS);
+            batteryVoltage = voltage > 0 ? voltage : nominalVoltage;
         }
         return batteryVoltage;
     }
@@ -228,6 +242,15 @@ public class Shooter {
     public static double velocityFor(double distance) {
         double d = Range.clip(distance, DISTANCES[0], DISTANCES[DISTANCES.length - 1]);
         return velocityTable.interpolate(d);
+    }
+
+    // the tables are clamped outside these distances, so the shot would be short or long
+    public static double minDistance() {
+        return DISTANCES[0];
+    }
+
+    public static double maxDistance() {
+        return DISTANCES[DISTANCES.length - 1];
     }
 
     // helper for hood lookup, clamped to the ends of the table

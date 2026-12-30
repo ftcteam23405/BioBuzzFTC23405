@@ -21,11 +21,10 @@ import org.firstinspires.ftc.teamcode.commandbase.util.GoalAngleFilter;
 import java.util.Locale;
 
 // aims the turret off PINPOINT (pedro's pose) ONLY (Turret.AimSource.ODOMETRY): target = angle from the robot
-// pose to the goal, with kV feedforward from how fast that angle is changing. the limelight is still read, but
+// pose to the goal. the limelight is still read, but
 // only for the AIM ERROR (LL) line, which shows how far off pedro's pose really is
 // sticks = field-centric drive   start = reset heading   dpad up = set pose to startX/Y/Heading
 // a = tracking on/off   b = center turret   y = spin in place at spinPower (watch it wrap)   x = reset stats
-// init: back = resync turret (point the shooter forward first)
 //
 // graph Odometry Angle, Target Angle and Turret Angle in Panels/Dashboard
 //
@@ -33,8 +32,7 @@ import java.util.Locale;
 // 1. Set blue to your alliance BEFORE init. Put the robot EXACTLY at startX/Y/Heading, any pose error
 //    shows up straight in the aim since nothing corrects it.
 // 2. Press a. AIM ERROR (pedro) is the control error: it should settle near 0.
-// 3. Drive and turn. AIM ERROR (pedro) should stay within a few deg. If it lags while turning, raise
-//    Turret.kV. If it overshoots after a turn stops, lower it. This tester is the cleanest place to tune kV.
+// 3. Drive and turn. AIM ERROR (pedro) should stay within a few deg.
 // 4. Watch AIM ERROR (LL) whenever a tag is in view. Right after a dpad up reset it should be near 0
 //    (if not, check startX/Y/Heading, cameraYawOffset or pivotForward/pivotLeft). As you drive around it
 //    grows as pedro drifts, that drift is what the limelight corrects in the fused tracking tester.
@@ -71,13 +69,11 @@ public class TurretTrackingTesterPinpoint extends OpMode {
 
     @Override
     public void init_loop() {
-        if (gamepad1.backWasPressed()) robot.turret.resync();
-
         robot.periodic();
         joinedTelemetry.addData("Aim source", robot.turret.getAimSource());
         joinedTelemetry.addData("Alliance", robot.alliance);
         joinedTelemetry.addData("Turret Angle", robot.turret.getAngle());
-        joinedTelemetry.addLine("back to resync if the shooter faces forward and Turret Angle isn't ~0");
+        robot.showTurretWarning(joinedTelemetry);
         joinedTelemetry.addLine("a after start to begin tracking");
         joinedTelemetry.update();
     }
@@ -89,7 +85,7 @@ public class TurretTrackingTesterPinpoint extends OpMode {
             else robot.turret.startTracking();
             resetStats();
         }
-        if (gamepad1.bWasPressed()) robot.turret.setTarget(0);
+        if (gamepad1.bWasPressed()) robot.turret.setTargetDegrees(0);
         if (gamepad1.yWasPressed()) spinning = !spinning;
         if (gamepad1.xWasPressed()) resetStats();
         if (gamepad1.startWasPressed()) robot.resetHeading();
@@ -119,8 +115,8 @@ public class TurretTrackingTesterPinpoint extends OpMode {
             return;
         }
 
-        double target = turret.getTarget();
-        if (!Double.isNaN(lastTarget) && Math.abs(target - lastTarget) > Turret.ticksPerTurretRev() / 2) wraps++;
+        double target = turret.getTargetDegrees();
+        if (!Double.isNaN(lastTarget) && Math.abs(target - lastTarget) > 180) wraps++;
         lastTarget = target;
 
         // only count it once the turret has had a chance to get there, not mid-wrap or pinned at a limit
@@ -156,12 +152,12 @@ public class TurretTrackingTesterPinpoint extends OpMode {
         Pose pose = robot.follower.pose();
         JoinedTelemetry t = joinedTelemetry;
 
+        robot.showTurretWarning(t);
         t.addData("Aim source", turret.getAimSource());
         t.addData("Odometry Angle", turret.getOdometryAngle());
         t.addData("Target Angle", turret.getTargetDegrees());
         t.addData("Turret Angle", turret.getAngle());
-        t.addData("Error (deg)", Turret.ticksToDegrees(turret.getError()));
-        t.addData("Power", turret.getPower());
+        t.addData("Error (deg)", turret.getError());
         t.addLine();
 
         t.addData("Mode", !turret.isEnabled() ? "OFF" : turret.isTracking() ? "TRACKING" : "HOLDING");
@@ -179,14 +175,12 @@ public class TurretTrackingTesterPinpoint extends OpMode {
         t.addData("At target", turret.atTarget());
         t.addData("Clamped", turret.isClamped());
         t.addData("Wraps", wraps);
-        t.addData("Target rate", String.format(Locale.US, "%.1f deg/s", Turret.ticksToDegrees(turret.getTargetRate())));
         t.addLine();
 
         t.addData("LL tx (not used)", String.format(Locale.US, "%.2f deg  (camera yaw %.2f)", robot.limelight.angle(), Turret.cameraYawOffset));
         t.addData("LL tags", robot.limelight.visibleTagIds().toString());
         t.addData("Limits", String.format(Locale.US, "%.0f to %.0f deg  wrap buffer %.1f deg",
-                Turret.ticksToDegrees(Turret.minTicks), Turret.ticksToDegrees(Turret.maxTicks),
-                Turret.ticksToDegrees(Turret.wrapBuffer)));
+                Turret.lowestAngle(), Turret.highestAngle(), Turret.wrapBuffer));
         t.addData("Loop", String.format(Locale.US, "%.0f Hz", robot.getLoopTimeHz()));
         t.update();
     }
