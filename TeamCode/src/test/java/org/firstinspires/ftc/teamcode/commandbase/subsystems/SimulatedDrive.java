@@ -6,6 +6,9 @@ import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.ServoControllerEx;
+import com.qualcomm.robotcore.hardware.ServoImplEx;
+import com.qualcomm.robotcore.hardware.configuration.typecontainers.ServoConfigurationType;
 
 import org.firstinspires.ftc.teamcode.commandbase.util.PoseMath;
 import org.firstinspires.ftc.teamcode.commandbase.util.ShootOnTheMove;
@@ -86,7 +89,7 @@ class SimulatedDrive {
     final List<Shot> shots = new ArrayList<>();
     final ShootOnTheMove moving = new ShootOnTheMove();
     boolean compensate = true;
-    private final Motor turretMotor = new Motor(Turret.kS, Turret.kV, TURRET_TIME_CONSTANT);
+    private double turretTarget = 0, turretAngle = 0; // deg from forward
     private final Motor flywheel = new Motor(Shooter.kS, Shooter.kV, FLYWHEEL_TIME_CONSTANT);
     final Turret turret;
     final Shooter shooter;
@@ -105,7 +108,7 @@ class SimulatedDrive {
         HardwareMap hardware = new HardwareMap(null, null) {
             @Override
             public <T> T get(Class<? extends T> type, String name) {
-                if (name.equals("turret")) return type.cast(turretMotor.device());
+                if (name.startsWith("turretServo")) return type.cast(turretServo());
                 if (name.equals("shooter1")) return type.cast(flywheel.device());
                 if (type == Servo.class) return type.cast(Proxy.newProxyInstance(Servo.class.getClassLoader(),
                         new Class[] {Servo.class}, (proxy, method, args) -> {
@@ -114,8 +117,9 @@ class SimulatedDrive {
                         }));
                 return type.cast(new AnalogInput(null, 0) {
                     @Override
-                    public double getVoltage() { // facing forward
-                        return Turret.encoderOffset / 360 * Turret.maxVoltage;
+                    public double getVoltage() {
+                        double degrees = Turret.encoderForward + turretAngle * Turret.encoderPerTurret;
+                        return ((degrees % 360 + 360) % 360) / 360 * Turret.maxVoltage;
                     }
                 });
             }
@@ -126,11 +130,22 @@ class SimulatedDrive {
             }
         };
         turret = new Turret(hardware);
-        turret.resync(); // the zero is static, so it's still there from the last drive
+        Turret.lead = TURRET_TIME_CONSTANT; // what TurretServoTuner would find
         shooter = new Shooter(hardware);
         shooter.closeHood();
         turret.startTracking();
         shooter.startTracking();
+    }
+
+    // both turret servos get the same angle, so it doesn't matter which one this is
+    private ServoImplEx turretServo() {
+        ServoControllerEx controller = (ServoControllerEx) Proxy.newProxyInstance(ServoControllerEx.class.getClassLoader(),
+                new Class[] {ServoControllerEx.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("setServoPosition"))
+                        turretTarget = ((double) args[1] - Turret.servo1Forward) / Turret.degreesToPosition(1);
+                    return null;
+                });
+        return new ServoImplEx(controller, 0, new ServoConfigurationType());
     }
 
     // speeds up to this field velocity (in/s, in/s, deg/s) at this many in/s^2, keeps going for this many seconds
@@ -151,7 +166,7 @@ class SimulatedDrive {
             x += vx * STEP;
             y += vy * STEP;
             heading += omega * STEP;
-            turretMotor.step();
+            turretAngle += (turretTarget - turretAngle) * STEP / TURRET_TIME_CONSTANT;
             flywheel.step();
             hood += Math.max(-HOOD_SPEED * STEP, Math.min(HOOD_SPEED * STEP, hoodTarget - hood));
 
@@ -192,7 +207,7 @@ class SimulatedDrive {
     // flies the ball from where the turret is now until it comes down to the hive's height
     private Shot leave(Shot shot) {
         Pose center = PoseMath.offset(new Pose(x, y, heading), Turret.pivotForward, Turret.pivotLeft);
-        double direction = heading + Math.toRadians(Turret.ticksToDegrees(-turretMotor.ticks));
+        double direction = heading + Math.toRadians(turretAngle);
         double tableDistance = shooter.getGoalDistance() + shooter.getDistanceOffset();
         // the turret's center is up to 1.5 in from the robot's, and the table is by the robot's
         double turretFromRobot = center.distance(GOAL) - new Pose(x, y).distance(GOAL);

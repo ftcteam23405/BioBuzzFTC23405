@@ -139,7 +139,7 @@ public class ShootOnTheMove {
     public List<String> waitingFor(Turret turret, Shooter shooter) {
         List<String> waiting = new ArrayList<>();
         if (!turret.isTracking() || turret.isClamped()
-                || Math.abs(Turret.ticksToDegrees(turret.getError())) > maxTurretError) waiting.add("turret");
+                || Math.abs(turret.getError()) > maxTurretError) waiting.add("turret");
         if (!shooter.isTracking()
                 || Math.abs(shooter.getTargetVelocity() - shooter.getVelocity()) > maxFlywheelError) waiting.add("flywheel");
         if (Math.abs(hoodTarget - hoodPosition) > maxHoodError) waiting.add("hood");

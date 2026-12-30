@@ -14,6 +14,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
+import org.firstinspires.ftc.teamcode.commandbase.util.ShotLog;
 import org.firstinspires.ftc.teamcode.commandbase.Robot;
 
 import java.util.ArrayDeque;
@@ -71,6 +72,9 @@ public class Teleop extends OpMode {
     private final ElapsedTime shooterLogTimer = new ElapsedTime();
     private long lastLogNanos = 0;
 
+    // the whole run, saved when the opmode stops. tools/shotlab lines it up with phone slow-mo video
+    private final ShotLog shotLog = new ShotLog();
+
 
 
     public Teleop(Alliance alliance) {
@@ -105,6 +109,7 @@ public class Teleop extends OpMode {
 
         shooterLog.clear();
         shooterLogTimer.reset();
+        shotLog.start();
         lastLogNanos = System.nanoTime();
 
         robot.periodic();
@@ -196,6 +201,7 @@ public class Teleop extends OpMode {
     public void stop() { //what happens when stop button is clicked
         robot.setEnd();
         Scheduler.reset();
+        shotLog.save();
     }
 
     // one row per loop while the shooter has a target, oldest dropped past shooterLogRows. values are what
@@ -205,11 +211,17 @@ public class Teleop extends OpMode {
         double loopMs = (now - lastLogNanos) / 1e6;
         lastLogNanos = now;
 
-        if (!logShooter) return;
         double target = robot.shooter.getTargetVelocity();
         if (target <= 0) return;
 
+        // everything here is already cached, so this one stays on even with logShooter off
         double velocity = robot.shooter.getVelocity();
+        shotLog.add(now, target, velocity, robot.shooter.getPower(), robot.shooter.getBatteryVoltage(),
+                robot.shooter.getHoodPos(), robot.shooter.getGoalDistance(), isShooting(),
+                robot.turret.getAngle(), robot.transfer.isFull(), robot.shooter.getPosition(),
+                Double.NaN, Double.NaN, Double.NaN); // current and hub voltages are extra hub commands
+
+        if (!logShooter) return;
         double current = robot.shooter.getCurrent();
         robot.log.number("Shooter/CurrentAmps", current); // already read for the history, so free to log
         shooterLog.addLast(String.format(Locale.US, "%.3f,%.1f,%.0f,%.0f,%.0f,%.4f,%.2f,%.2f,%d,%d",
@@ -309,6 +321,7 @@ public class Teleop extends OpMode {
     }
 
     public void updateTelemetry() {
+        robot.showTurretWarning(joinedTelemetry);
         joinedTelemetry.addData("LoopTime Hz", robot.getLoopTimeHz());
         joinedTelemetry.addData("Worst loop (ms)", robot.getWorstLoopMs());
         joinedTelemetry.addData("Robot periodic (ms)", robot.getLoopBreakdown());
@@ -322,7 +335,6 @@ public class Teleop extends OpMode {
 
         joinedTelemetry.addData("Turret Angle (deg)", robot.turret.getAngle());
         joinedTelemetry.addData("Turret Target (deg)", robot.turret.getTargetDegrees());
-        joinedTelemetry.addData("Turret Position (ticks)", robot.turret.getPosition());
         joinedTelemetry.addData("Turret Trim (deg)", turretTrim);
         joinedTelemetry.addData("Turret Wraps", robot.turret.getWraps());
         joinedTelemetry.addData("Turret On Goal", robot.turret.atTarget());
