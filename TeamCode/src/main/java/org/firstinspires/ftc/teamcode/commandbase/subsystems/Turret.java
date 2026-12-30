@@ -44,9 +44,9 @@ public class Turret {
     public static double encoderForward = 232.7;   // tuner: reading (0-360 deg) when the shooter faces forward
     public static boolean encoderReversed = false; // tuner: true if the reading goes down as the turret turns left
 
-    // 416 deg of turning, so there are two ways to face most of the back. tracking stays on the side it's on until the
-    // goal is wrapBuffer past the limit, then swings a full turn to the other side
-    public static double minDegrees = -208, maxDegrees = 208;
+    // half a turn each way. when the goal goes behind the robot the turret holds at +/-180 until the goal is wrapBuffer
+    // past it, then swings a full turn to the other side. the buffer keeps it from swinging back and forth
+    public static double minDegrees = -180, maxDegrees = 180;
     public static double wrapBuffer = 5;
     public static double wrapError = 90; // the testers don't count aim error above this (mid swing)
     public static double tolerance = 2;

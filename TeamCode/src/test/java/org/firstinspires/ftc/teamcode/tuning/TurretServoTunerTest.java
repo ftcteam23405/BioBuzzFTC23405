@@ -113,7 +113,7 @@ public class TurretServoTunerTest {
         tuner.measure();
         for (double t = 0; t < 120 && !tuner.isDone(); t += LOOP) {
             loop();
-            assertTrue("went to " + angle, Math.abs(angle) < 209);
+            assertTrue("went to " + angle, Math.abs(angle) < 182);
         }
         assertTrue(tuner.isDone());
     }
@@ -133,7 +133,7 @@ public class TurretServoTunerTest {
         assertEquals(delay, Turret.lead, 0.025);
 
         // and with those values it really goes where it's told
-        for (double target : new double[]{0, 150, -150, 200, -200, 35}) {
+        for (double target : new double[]{0, 150, -150, 180, -180, 35}) {
             turret.setTargetDegrees(target);
             run(2);
             assertEquals(target, angle, 2);
@@ -206,6 +206,43 @@ public class TurretServoTunerTest {
             moveTime();
         }
         return worst;
+    }
+
+    // holds at the limit until the goal is 5 deg past it, swings around once, and doesn't swing back until the goal is
+    // 5 deg past the other limit
+    @Test
+    public void swingsAroundAt180() {
+        Turret.servo1Forward = middle1;
+        Turret.servo2Forward = middle2;
+        Turret.servoRange = range;
+        Turret.encoderForward = encoderAtForward;
+        turret.setAimSource(Turret.AimSource.ODOMETRY);
+        turret.setTargetDegrees(170);
+        run(1.5);
+        turret.startTracking();
+        for (int side = 1; side >= -1; side -= 2) {
+            int wraps = turret.getWraps();
+            for (double goal : new double[]{175, 181, 184, 179, 184}) {
+                aimAt(side * goal);
+                assertEquals(side * Math.min(goal, 180), angle, 2);
+            }
+            assertEquals(wraps, turret.getWraps());
+            aimAt(side * 186);
+            assertEquals(-side * 174, angle, 2);
+            for (double goal : new double[]{179, 184, 177, 186}) aimAt(side * goal);
+            assertEquals(wraps + 1, turret.getWraps());
+        }
+    }
+
+    // the goal sits still at this angle from the robot for 2 s
+    private void aimAt(double degrees) {
+        double turn = Math.toRadians(degrees);
+        Pose robot = new Pose(0, 0, 0);
+        Pose goal = new Pose(Turret.pivotForward + 100 * Math.cos(turn), Turret.pivotLeft + 100 * Math.sin(turn), 0);
+        for (double t = 0; t < 2; t += LOOP) {
+            turret.aim(robot, goal, Double.NaN);
+            run(LOOP / 2);
+        }
     }
 
     // a servo turned past its range by hand goes a full servo turn away from the target
