@@ -23,7 +23,7 @@ import fi.iki.elonen.NanoHTTPD;
 // add() only fills an array, so it costs nothing in the loop. save() writes the file on its own thread after
 // the opmode stops, and the robot's web server hands it out at http://192.168.43.1:8080/shotlog
 public class ShotLog {
-    private static final String HEADER = "t,target,velocity,power,battery,hood,distance,shooting,turret,"
+    private static final String HEADER = "t,target,velocity,power,battery,hood,distance,shooting,turret_deg,"
             + "laser,position,current,control_hub_volts,expansion_hub_volts,kP,kS,kV";
     private static final int COLUMNS = 17;
     private static final int MAX_ROWS = 60000; // ~10 min at 100 hz, new rows are dropped after that
@@ -43,8 +43,8 @@ public class ShotLog {
         startWallMs = System.currentTimeMillis();
     }
 
-    // call once per loop, right after the shooter was updated. turret and position (the flywheel's encoder) are in
-    // motor ticks. use NaN for anything that wasn't read. readNanos is System.nanoTime() when the encoders were read
+    // call once per loop, right after the shooter was updated. turret is in deg, position (the flywheel's
+    // encoder) in motor ticks. use NaN for anything that wasn't read. readNanos is System.nanoTime() when the encoders were read
     public void add(long readNanos, double target, double velocity, double power, double battery, double hood,
                     double distance, boolean shooting, double turret, boolean laser, double position, double current,
                     double controlHubVolts, double expansionHubVolts) {

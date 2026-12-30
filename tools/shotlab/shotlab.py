@@ -25,9 +25,9 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 
-from analyze import EXPECTED_G, Settings, ShotError, background_points, ball_widths, first_picture, frame_count, join_runs, \
-    match_log, measure_video, read_log, same_place, summarize, summary, to_csv, with_width
-from hive import distances_in, filmed_to_opening, rest_of_path
+from analyze import Settings, ShotError, background_points, ball_widths, first_picture, frame_count, join_runs, \
+    match_log, measure_video, read_log, right_gravity, same_place, summarize, summary, to_csv, with_width
+from hive import EXIT_FROM_CENTER, distances_in, filmed_to_opening, rest_of_path
 from links import mark_logs, read_json, runs_of
 from move import load_all, save_all
 from phone import Phone, PhoneError
@@ -244,7 +244,7 @@ def share_widths(changed=None):
             fall = statistics.median(with_width(measured[k]["shots"], measured[k]["info"], measured[k]["own"],
                                                 {c: scale * getattr(settings, c + "_in") for c in measured[k]["own"]}
                                                 )[1]["gravity"] for k in spot)
-            if 0.87 < fall / EXPECTED_G < 1.15:
+            if right_gravity(fall):
                 shared = size
             else:
                 scale = 0
@@ -286,7 +286,8 @@ def add_hive(shots, info):
         return
     x, y = (statistics.median(s["path"][0][k] for s in seen) for k in (0, 1))
     side = 1 if statistics.median(s["path"][-1][0] - s["path"][0][0] for s in seen) > 0 else -1
-    info["hive"] = dict(start=[x, y], side=side, px_per_inch=1 / next(iter(size.values())), exit_height=exit_height())
+    info["hive"] = dict(start=[x, y], side=side, px_per_inch=1 / next(iter(size.values())), exit_height=exit_height(),
+                        exit_from_center=EXIT_FROM_CENTER)
     for s in shots:
         inch = size[s["color"]]
         path = [((px - x) * side * inch, (y - py) * inch) for px, py in s["path"]]
@@ -337,7 +338,8 @@ def measure_job(job):
     before = measured.get(job["id"], dict(shots=[]))["shots"]
     gone = [s["video_t"] for s in before if s["n"] in job["left_out"]]
     measured[job["id"]] = data
-    job["left_out"] = [s["n"] for s in data["shots"] if any(abs(s["video_t"] - t) < 0.1 for t in gone)]
+    whole = [n for n in job["left_out"] if n == WHOLE_VIDEO]
+    job["left_out"] = whole + [s["n"] for s in data["shots"] if any(abs(s["video_t"] - t) < 0.1 for t in gone)]
     (folder / "left_out.json").write_text(json.dumps(job["left_out"]))
 
 
@@ -415,10 +417,14 @@ def queue_job(job):
     work.put((job["id"], True))
 
 
+WHOLE_VIDEO = 0  # in a video's left_out next to shot numbers: it isn't counted with the other videos
+
+
 def matched_videos():
-    """(name, shots) of every video on the page, with only the shots that were matched to the robot."""
+    """(name, shots) of every video that counts, with only the shots that were matched to the robot."""
     with lock:
-        done = [(j["name"], j["result"]["shots"]) for j in jobs.values() if j["status"] == "done"]
+        done = [(j["name"], j["result"]["shots"]) for j in jobs.values()
+                if j["status"] == "done" and WHOLE_VIDEO not in j["left_out"]]
     videos = [(name, [s for s in shots if s.get("robot")]) for name, shots in done]
     return [v for v in videos if v[1]]
 
@@ -431,7 +437,9 @@ def all_together():
     shots = [dict(s, video=name) for name, video in videos for s in video]
     with lock:
         finished = [j for j in jobs.values() if j["status"] == "done" and j["result"]["info"]["shared_px"]]
-    return dict(videos=len(videos), groups=summarize(shots), other_spot=other_spot(finished))
+    names = [name for name, _ in videos]
+    wrong = [j["name"] for j in finished if j["name"] in names and not right_gravity(j["result"]["info"]["gravity"])]
+    return dict(videos=len(videos), groups=summarize(shots), other_spot=other_spot(finished), wrong_gravity=wrong)
 
 
 def other_spot(finished):
@@ -702,7 +710,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"ok": True})
 
     def change_video(self, path, body):
-        """Measure a video again, or leave a shot out of the numbers (or put it back)."""
+        """Measure a video again, or leave a shot (or 0, the whole video) out of the numbers, or put it back."""
         try:
             asked = json.loads(body)
             job, shot = jobs[asked["id"]], int(asked.get("shot", 0))

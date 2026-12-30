@@ -230,6 +230,9 @@ class ShotLogTest(unittest.TestCase):
         self.assertAlmostEqual(first["dip"], 60, delta=2)
         self.assertAlmostEqual(second["turret_moved"], 13.6, delta=0.1)
         json.dumps([first, second], allow_nan=False)  # the page can't read nan
+        # the servo turret is logged in degrees
+        log = read_log("\n".join(rows).replace("shooting,turret", "shooting,turret_deg"))[0]
+        self.assertAlmostEqual(robot_values(log, 4.5, 2.0)["turret_moved"], 10, delta=0.01)
 
     def runs(self, gaps, **kwargs):
         """How often 5 filmed shots end up at the right and at a wrong time in a log with a few more balls in it."""
@@ -453,10 +456,29 @@ class TogetherTest(PageTest):
             shotlab.jobs.clear()
             for i, w in enumerate(widths):
                 shots = AverageTest.shots(np.random.default_rng(i), settings=(1500,))
-                info = dict(shared_px=dict(yellow=w), px_per_inch=known if i else None)
-                job = dict(id=str(i), name=f"{i}.mp4", status="done", result=dict(shots=shots, info=info))
+                info = dict(shared_px=dict(yellow=w), px_per_inch=known if i else None, gravity=425)
+                job = dict(id=str(i), name=f"{i}.mp4", status="done", left_out=[],
+                           result=dict(shots=shots, info=info))
                 shotlab.jobs[str(i)] = job
             self.assertEqual(shotlab.all_together()["other_spot"], marked)
+
+
+class WholeVideoTest(PageTest):
+    def test_a_video_can_be_left_out_of_the_averages(self):
+        for i, gravity in enumerate((425, 420, 330)):
+            shots = AverageTest.shots(np.random.default_rng(i), settings=(1500,))
+            job = shotlab.new_job(f"{i}.mp4", "done")
+            job["result"] = dict(shots=shots, info=dict(shared_px=dict(yellow=25.0), gravity=gravity))
+            shotlab.measured[job["id"]] = {}
+        before = shotlab.all_together()
+        self.assertEqual((before["videos"], before["wrong_gravity"]), (3, ["2.mp4"]))
+        url = f"http://127.0.0.1:{self.server.server_port}/api/leave_out"
+        with mock.patch.object(shotlab, "compare"):
+            urllib.request.urlopen(url, json.dumps(dict(id=job["id"], shot=0)).encode(), timeout=10).close()
+        after = shotlab.all_together()
+        self.assertEqual((after["videos"], after["wrong_gravity"]), (2, []))
+        self.assertLess(after["groups"][0]["shots"], before["groups"][0]["shots"])
+        self.assertEqual(json.loads(Path(job["path"]).with_name("left_out.json").read_text()), [0])
 
 
 class SameSpotTest(PageTest):
@@ -545,12 +567,18 @@ class HiveTest(unittest.TestCase):
         near, far = distances_in(self.shot(speed, angle), 240, height, 2.8)
         # where the middle of the ball is when it's level with the middle of the opening, on the way down
         vx, vy, up = speed * math.cos(math.radians(angle)), speed * math.sin(math.radians(angle)), 59.56 - height
-        middle = vx * (vy + math.sqrt(vy ** 2 - 2 * G * up)) / G - 3.5  # and that's 3.5 in behind the bottom edge
+        middle = vx * (vy + math.sqrt(vy ** 2 - 2 * G * up)) / G - 3.5 + 0.85  # 3.5 in behind the bottom edge
         self.assertTrue(near < middle < far)
         self.assertAlmostEqual((near + far) / 2, middle, delta=1.5)
         self.assertTrue(4 < far - near < 12)
         smaller = distances_in(self.shot(speed, angle), 240, height, 0.1)
         self.assertGreater(smaller[1] - smaller[0], far - near + 2)
+
+    def test_distances_start_at_the_robots_center(self):
+        path = self.shot(235, 70)
+        now = distances_in(path, 240, 16, 2.8)
+        with mock.patch("hive.EXIT_FROM_CENTER", 10.85):  # as if the ball left the shooter 10 in further forward
+            self.assertEqual(distances_in(path, 240, 16, 2.8), [d + 10 for d in now])
 
     def test_a_path_that_ends_early_goes_on(self):
         whole = distances_in(self.shot(235, 70), 240, 16, 2.8)

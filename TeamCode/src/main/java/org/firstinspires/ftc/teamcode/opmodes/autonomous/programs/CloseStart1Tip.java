@@ -90,6 +90,7 @@ public class CloseStart1Tip extends OpMode {
     public void loop() {
         Scheduler.execute();
         robot.periodic();
+        robot.showTurretWarning(telemetry);
         telemetry.addData("X", robot.follower.pose().x());
         telemetry.addData("Y", robot.follower.pose().y());
         telemetry.addData("Heading", Math.toDegrees(robot.follower.pose().heading()));

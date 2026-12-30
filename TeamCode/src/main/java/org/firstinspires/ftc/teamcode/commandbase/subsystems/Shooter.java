@@ -35,9 +35,11 @@ public class Shooter {
 
 
     //nothing should ever be mirrored
+    // the goal is the bottom front edge of the raised cell's opening, 19.3 in from the field center along the floor (from
+    // the game manual). every shooting distance is measured from the robot's center to here
     public static double goalX = 57.5;
-    public static double audienceGoalY = 50;
-    public static double farGoalY = 91;
+    public static double audienceGoalY = 51.2;
+    public static double farGoalY = 89.8;
     public static double goalSwitchMargin = 6; // in. the other goal has to be this much closer before we switch to it,
     // flips which tag ids belong to the audience vs far cell (Robot.cellTags), per alliance. off = the game manual's
     // layout: red audience 34-37, red far 30-33, blue audience 38-41, blue far 42-45. only turn on if the stickers on
@@ -48,16 +50,24 @@ public class Shooter {
 
 
     // distance -> target velocity and distance -> hood servo position, two separate linear interpolations
-    // on the same distances. distances must be increasing. build them with ShooterTuner, it prints these
-    // lines ready to paste. placeholder hoods are all closePos, so the hood doesn't move until this is tuned
-    private static final double[] DISTANCES = {57.7, 60.5, 67.0, 78.1};
-    private static final double[] VELOCITIES = {1440, 1450, 1450, 1560};
-    private static final double[] HOODS = {0.94, 0.94, 0.94, 0.94};
+    // on the same distances. distances must be increasing. from the shots filmed on 2026-12-26 with kP 0.0062, at the
+    // distance where the most balls would go in the hive. calculated from the filmed paths. at a
+    // real hive on 2026-12-27, 11 shots at 1400 and 0.80 took the same path as at home, but this table wasn't used yet.
+    // 0.80 at 1400 and 0.94 at 1400 both go in from 53.3 to 57.3 in, so that's where the hood moves.
+    // these are from the robot's center to the goal. the videos give the distance from where the ball leaves the shooter,
+    // 0.85 in in front of the turret's center (shooter side plates measured 85 mm in front, the ball 2.5 in behind their
+    // edge in the videos), so 0.8 in is added. the turret's center is 1.5 in behind the robot's, so they're up to 1.5 in
+    // off depending on which way the robot faces.
+    // 85.8 in is the least certain: 1 of its 12 shots was filmed all the way down, and it could be up to 6 in too far.
+    // to replace them, shoot at a real hive with ShooterTuner, it prints these lines ready to paste
+    private static final double[] DISTANCES = {36.3, 55.3, 57.3, 71.8, 85.8};
+    private static final double[] VELOCITIES = {1300, 1400, 1400, 1500, 1600};
+    private static final double[] HOODS = {0.80, 0.80, 0.94, 0.94, 0.94};
     private static final Interpolation velocityTable = new LinearInterpolation(DISTANCES, VELOCITIES);
     private static final Interpolation hoodTable = new LinearInterpolation(DISTANCES, HOODS);
 
     // true = the hood follows the table whenever the velocity follows the distance (setVelocityFromDistance/applyTable)
-    public static boolean autoHood = false;
+    public static boolean autoHood = true;
 
     private final DcMotorEx shooterMotor;  // shooter1, the only shooter motor
 
@@ -78,7 +88,7 @@ public class Shooter {
     private double openLoopPower = Double.NaN; // not NaN = fixed power, no PID (for tuning the feedforward)
     private double power = 0;
 
-    // pinpoint (pedro pose) ground distance to the goal center, no limelight
+    // pinpoint (pedro pose) ground distance from the robot's center to the goal, no limelight
     private double goalDistance = 0;
     private double distanceOffset = 0; // in, added to the distance before the table (shoot on the move)
 
@@ -232,6 +242,15 @@ public class Shooter {
     public static double velocityFor(double distance) {
         double d = Range.clip(distance, DISTANCES[0], DISTANCES[DISTANCES.length - 1]);
         return velocityTable.interpolate(d);
+    }
+
+    // the tables are clamped outside these distances, so the shot would be short or long
+    public static double minDistance() {
+        return DISTANCES[0];
+    }
+
+    public static double maxDistance() {
+        return DISTANCES[DISTANCES.length - 1];
     }
 
     // helper for hood lookup, clamped to the ends of the table
