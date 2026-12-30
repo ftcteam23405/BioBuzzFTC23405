@@ -20,8 +20,11 @@ import java.util.List;
 // the limelight is on the turret, so it goes: tags -> where the camera is and which way it points -> take off the
 // turret angle -> robot. the turret angle is the one from when the image was taken. no odometry in it, so the two
 // can be compared.
-// the tags are on the hive, which tips, so the limelight's own field map can't be used. instead each tag is
-// placed where it sits when its cell is up, and tags that don't look like their cell is up are skipped
+// the tags are on the hive, which tips, so each tag is placed where it sits when its cell is up, and tags that don't
+// look like their cell is up are skipped
+//
+// MegaTag is the same idea with the limelight's own field map (pipeline 9). getBotpose() is the most accurate, but it's
+// wrong if a lowered cell's tag is in the image (close to the hive). then this averages the raised tags' own positions
 @Configurable
 @Config
 public class PoseTracker {
@@ -30,12 +33,13 @@ public class PoseTracker {
     // the game manual (TU15, figures 9-8, 9-9, 9-10 and 9-15): the middle of the tags is 14.27 along the hive from the
     // pivot and 1.36 below it, tilted 30 deg. the same math puts them 49.9 above the floor
     public static double fieldCenterToTagsInches = 13.0;
-    // how far the limelight's lens is in front of the point the turret spins around (in)
-    public static double turretCenterToLimelightInches = 90.57 / 25.4; // 90.57 mm
+    // how far the limelight's lens is in front of the point the turret spins around (in), negative = behind it. measured
+    // 90.57 mm. behind, because two robot logs (2026-12-27) come out 7 in too far from the hive with it in front
+    public static double turretCenterToLimelightInches = -90.57 / 25.4;
 
-    // skip a tag if it's further than this (in) from where a raised cell's would be. a lowered cell's tags are. if
-    // every tag gets skipped, check Limelight.tagHeightAboveCamera and cellTiltDegrees
-    public static double maxTagPositionErrorInches = 12;
+    // skip a tag if its height is further than this (in) from a raised cell's. a lowered cell's tags are 14.3 lower, so
+    // this is half of that. if every tag gets skipped, check Limelight.tagHeightAboveCamera and cameraPitchDegrees
+    public static double maxTagPositionErrorInches = 7;
 
     private static final double FIELD_CENTER = 70.5;
     private static final long HISTORY_NANOS = 500_000_000L;
@@ -67,10 +71,10 @@ public class PoseTracker {
     private final PoseFilter filter;
     private final ArrayDeque<Sample> history = new ArrayDeque<>(); // oldest first
 
-    private Pose odometry, limelight, fused;
+    private Pose odometry, limelight, megaTag, fused;
     private double[] rawLoop, rawFrame; // what went into the last update(), for the log
     private int resets = 0;
-    private boolean newLimelight = false;
+    private boolean newLimelight = false, newMegaTag = false;
     private int tagsUsed = 0;
     private double tagPositionError = Double.NaN;
 
@@ -83,6 +87,12 @@ public class PoseTracker {
     // tagsInView = the last image is still recent. captureNanos = when the image was taken
     public void update(long now, Pose odometry, double turretDegrees,
                        List<Limelight.TagReading> frame, boolean tagsInView, long captureNanos) {
+        update(now, odometry, turretDegrees, frame, tagsInView, captureNanos, null);
+    }
+
+    // turretFromAllTags = Limelight.turretFromAllTags() for that image, null if there isn't one
+    public void update(long now, Pose odometry, double turretDegrees,
+                       List<Limelight.TagReading> frame, boolean tagsInView, long captureNanos, double[] turretFromAllTags) {
         this.odometry = odometry;
         rawLoop = new double[] {now / 1e9, odometry.x(), odometry.y(), odometry.heading(), turretDegrees,
                 tagsInView ? 1 : 0, resets};
@@ -92,14 +102,19 @@ public class PoseTracker {
         while (now - history.peekFirst().nanos > HISTORY_NANOS) history.removeFirst();
 
         newLimelight = false;
+        newMegaTag = false;
         if (frame != null) {
             // the image is old by now: use the turret angle from when it was taken, then add the driving since
             Sample then = at(captureNanos);
             Pose seen = fromTags(frame, then.turretDegrees);
             limelight = seen == null ? null : PoseMath.moveLike(seen, then.odometry, odometry);
             newLimelight = limelight != null;
+            seen = fromFieldMap(frame, turretFromAllTags, then.turretDegrees);
+            megaTag = seen == null ? null : PoseMath.moveLike(seen, then.odometry, odometry);
+            newMegaTag = megaTag != null;
         } else if (!tagsInView) {
             limelight = null;
+            megaTag = null;
         }
 
         fused = filter.update(odometry, newLimelight ? limelight : null);
@@ -125,8 +140,7 @@ public class PoseTracker {
 
     // average of what each usable tag says, null if none are usable
     private Pose fromTags(List<Limelight.TagReading> tags, double turretDegrees) {
-        double x = 0, y = 0, cos = 0, sin = 0;
-        tagsUsed = 0;
+        List<Pose> robots = new ArrayList<>();
         tagPositionError = Double.NaN;
         for (Limelight.TagReading reading : tags) {
             Pose cell = cellOf(reading.id);
@@ -135,14 +149,43 @@ public class PoseTracker {
             if (Double.isNaN(tagPositionError) || tag.tagPositionError < tagPositionError) tagPositionError = tag.tagPositionError;
             if (tag.tagPositionError > maxTagPositionErrorInches) continue;
 
-            Pose robot = fromTag(tag, cell, turretDegrees);
-            x += robot.x();
-            y += robot.y();
-            cos += Math.cos(robot.heading());
-            sin += Math.sin(robot.heading());
-            tagsUsed++;
+            robots.add(fromTag(tag, cell, turretDegrees));
         }
-        return tagsUsed == 0 ? null : new Pose(x / tagsUsed, y / tagsUsed, Math.atan2(sin, cos));
+        tagsUsed = robots.size();
+        return average(robots);
+    }
+
+    // same, but from the limelight's field map. both alliances' tags count, the map has all 16
+    private Pose fromFieldMap(List<Limelight.TagReading> tags, double[] turretFromAllTags, double turretDegrees) {
+        List<Pose> robots = new ArrayList<>();
+        boolean allRaised = true;
+        for (Limelight.TagReading tag : tags) {
+            Limelight.CameraFromTag seen = Limelight.sight(tag);
+            if (seen.tagPositionError > maxTagPositionErrorInches) allRaised = false;
+            else if (seen.mirrored) continue; // the limelight's position from this tag is wrong
+            else if (tag.turretOnField != null) robots.add(fromTurretOnField(tag.turretOnField, turretDegrees));
+        }
+        // with one tag, the whole image is only as good as that tag
+        if (tags.size() == 1 && robots.isEmpty()) return null;
+        if (allRaised && turretFromAllTags != null) return fromTurretOnField(turretFromAllTags, turretDegrees);
+        return average(robots);
+    }
+
+    private Pose fromTurretOnField(double[] turret, double turretDegrees) {
+        return fromTurret(PoseMath.fromField(turret[0], turret[1], turret[2], alliance), turretDegrees);
+    }
+
+    // null if there are none
+    private static Pose average(List<Pose> poses) {
+        if (poses.isEmpty()) return null;
+        double x = 0, y = 0, cos = 0, sin = 0;
+        for (Pose pose : poses) {
+            x += pose.x();
+            y += pose.y();
+            cos += Math.cos(pose.heading());
+            sin += Math.sin(pose.heading());
+        }
+        return new Pose(x / poses.size(), y / poses.size(), Math.atan2(sin, cos));
     }
 
     private static Pose fromTag(Limelight.CameraFromTag tag, Pose cell, double turretDegrees) {
@@ -157,18 +200,26 @@ public class PoseTracker {
         // the direction to the tag is known now, so how far off center it was gives the way the camera pointed
         double toTag = Math.atan2(tagY - cameraY, tagX - cameraX);
         double cameraHeading = toTag + Math.toRadians(tag.bearingRight);
-        double heading = PoseMath.wrap(cameraHeading - Math.toRadians(turretDegrees + Turret.cameraYawOffset));
-
-        Pose pivot = PoseMath.offset(new Pose(cameraX, cameraY, cameraHeading), -turretCenterToLimelightInches, 0);
-        return PoseMath.offset(pivot.withHeading(heading), -Turret.pivotForward, -Turret.pivotLeft);
+        return fromTurret(PoseMath.offset(new Pose(cameraX, cameraY, cameraHeading), -turretCenterToLimelightInches, 0),
+                turretDegrees);
     }
 
-    // the goal whose cell has this tag, null if it isn't one of ours
+    // turret = its center on the field, with the heading the camera points
+    private static Pose fromTurret(Pose turret, double turretDegrees) {
+        double heading = PoseMath.wrap(turret.heading() - Math.toRadians(turretDegrees + Turret.cameraYawOffset));
+        return PoseMath.offset(turret.withHeading(heading), -Turret.pivotForward, -Turret.pivotLeft);
+    }
+
+    // the goal whose cell has this tag, either alliance's, in our coordinates. null if it isn't a hive tag
     private Pose cellOf(int id) {
         for (double y : new double[] {Shooter.audienceGoalY, Shooter.farGoalY}) {
             Pose goal = new Pose(Shooter.goalX, y);
             for (int cellId : Robot.cellTags(goal, alliance)) {
                 if (cellId == id) return goal;
+            }
+            // the other alliance's coordinates are ours with the field turned 180 deg
+            for (int cellId : Robot.cellTags(goal, alliance == Alliance.RED ? Alliance.BLUE : Alliance.RED)) {
+                if (cellId == id) return new Pose(2 * FIELD_CENTER - goal.x(), 2 * FIELD_CENTER - goal.y());
             }
         }
         return null;
@@ -214,6 +265,8 @@ public class PoseTracker {
         filter.reset();
         limelight = null;
         newLimelight = false;
+        megaTag = null;
+        newMegaTag = false;
     }
 
     // in AdvantageScope's 2D field, add these as robots / ghosts. Pose/Limelight is empty when no tag is usable
@@ -221,6 +274,7 @@ public class PoseTracker {
         log.pose("Pose/Odometry", odometry);
         log.pose("Pose/Fused", fused);
         log.poseIfAny("Pose/Limelight", limelight);
+        log.poseIfAny("Pose/MegaTag", megaTag);
         // everything update() was given, untouched, so the run can go through another filter later (PoseReplay).
         // Raw/Limelight: image time (s), then id, x, y, z, tx, ty for each tag. only when there's a new image
         // Raw/OdometryAndTurret: time (s), odometry x, y, heading (rad), turret deg, tags in view, times the pose was reset
@@ -245,6 +299,16 @@ public class PoseTracker {
     // true only on the loop a new limelight pose came in
     public boolean hasNewLimelight() {
         return newLimelight;
+    }
+
+    // null when no usable tag is in view, or the limelight isn't on the MegaTag pipeline
+    public Pose getMegaTag() {
+        return megaTag;
+    }
+
+    // true only on the loop a new MegaTag pose came in
+    public boolean hasNewMegaTag() {
+        return newMegaTag;
     }
 
     public Pose getFused() {

@@ -12,6 +12,7 @@ import org.firstinspires.ftc.teamcode.commandbase.subsystems.Limelight;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -24,15 +25,24 @@ import java.util.Random;
 // checks the limelight robot position against a made up camera on a made up turret. the camera here is plain 3d
 // geometry, written separately from the robot code's shortcuts, so the two can't share a mistake
 public class PoseTrackerTest {
-    private static final double CAMERA_PITCH = Math.toRadians(20), CAMERA_HEIGHT = 14;
+    private static final double CAMERA_HEIGHT = 14;
     private static final double TAG_HEIGHT = Limelight.tagHeightAboveCamera; // above the camera, cell up
     private static final double MS = 1e6;
 
     private final Random random = new Random(1);
     private final double turretCenterToLimelight = PoseTracker.turretCenterToLimelightInches;
 
+    private final double cameraPitch = Limelight.cameraPitchDegrees;
+
+    // flatter than the real one, so more tags are in view, and both cells' more often
+    @Before
+    public void flatterCamera() {
+        Limelight.cameraPitchDegrees = 20;
+    }
+
     @After
     public void restore() {
+        Limelight.cameraPitchDegrees = cameraPitch;
         PoseTracker.turretCenterToLimelightInches = turretCenterToLimelight;
     }
 
@@ -55,7 +65,7 @@ public class PoseTrackerTest {
                 robot.y() + Turret.pivotForward * Math.sin(h) + Turret.pivotLeft * Math.cos(h)
                         + PoseTracker.turretCenterToLimelightInches * Math.sin(a),
                 CAMERA_HEIGHT};
-        double cp = Math.cos(CAMERA_PITCH), sp = Math.sin(CAMERA_PITCH);
+        double cp = Math.cos(Math.toRadians(Limelight.cameraPitchDegrees)), sp = Math.sin(Math.toRadians(Limelight.cameraPitchDegrees));
         double[] ahead = {Math.cos(a) * cp, Math.sin(a) * cp, sp};
         double[] right = {Math.sin(a), -Math.cos(a), 0};
         double[] up = {-Math.cos(a) * sp, -Math.sin(a) * sp, cp};
@@ -168,6 +178,51 @@ public class PoseTrackerTest {
         assertTrue(wrong < 0.05 * both);
     }
 
+    // whichever cell the turret turns to first, it has to end up at the raised one. not from the field center: the camera
+    // points up 34 deg, so right under the hive the tags are above the picture
+    @Test
+    public void findsTheRaisedCell() {
+        Limelight.cameraPitchDegrees = 34; // the real one
+        Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY), far = new Pose(Shooter.goalX, Shooter.farGoalY);
+        for (Alliance alliance : Alliance.values()) {
+            for (Pose up : new Pose[] {audience, far}) {
+                Pose down = up == far ? audience : far;
+                for (Pose first : new Pose[] {audience, far}) {
+                    Pose robot = new Pose(Shooter.goalX, up == audience ? 10 : 131, 0); // the raised cell's side, both cells' tags face it
+                    Pose found = Robot.raisedGoal(see(robot, Turret.angleTo(robot, first), alliance, down.y()), alliance);
+                    assertNotNull(alliance + " no tags toward " + first, found);
+                    assertEquals(up.y(), found.y(), 0);
+                }
+            }
+        }
+        assertNull(Robot.raisedGoal(Collections.emptyList(), Alliance.RED));
+    }
+
+    // close to the hive a lowered tag's lean looks like a raised one's, so this has to go by how high it is. the distance
+    // is off by 3% and the lean by a few deg, like a real camera's
+    @Test
+    public void tellsRaisedFromLoweredEverywhere() {
+        Limelight.cameraPitchDegrees = 34;
+        int raised = 0, lowered = 0;
+        Pose audience = new Pose(Shooter.goalX, Shooter.audienceGoalY), far = new Pose(Shooter.goalX, Shooter.farGoalY);
+        for (int i = 0; i < 20000; i++) {
+            Pose robot = new Pose(8 + 125 * random.nextDouble(), 8 + 125 * random.nextDouble(), 0);
+            Pose target = random.nextBoolean() ? audience : far;
+            for (Limelight.TagReading t : see(robot, Turret.angleTo(robot, target), Alliance.RED, far.y())) {
+                double scale = 1 + 0.03 * random.nextGaussian(), lean = Math.toRadians(4 * random.nextGaussian());
+                Limelight.TagReading noisy = new Limelight.TagReading(t.id, t.x * scale,
+                        scale * (t.y * Math.cos(lean) - t.z * Math.sin(lean)),
+                        scale * (t.y * Math.sin(lean) + t.z * Math.cos(lean)), t.tx, t.ty);
+                boolean isUp = has(Collections.singletonList(t), Robot.cellTags(audience, Alliance.RED));
+                double error = Limelight.sight(noisy).tagPositionError;
+                assertEquals(robot + " tag " + t.id + " error " + error, isUp, error <= PoseTracker.maxTagPositionErrorInches);
+                if (isUp) raised++;
+                else lowered++;
+            }
+        }
+        assertTrue(raised + " raised, " + lowered + " lowered", raised > 1000 && lowered > 1000);
+    }
+
     private static boolean has(List<Limelight.TagReading> tags, int[] cell) {
         for (Limelight.TagReading tag : tags) {
             for (int id : cell) if (tag.id == id) return true;
@@ -194,6 +249,117 @@ public class PoseTrackerTest {
             }
             for (int n : tested) assertTrue("not every turret angle got tested", n > 200);
         }
+    }
+
+    @Test
+    public void fieldCenterCoordinatesToPedro() {
+        // 50 in toward the audience, 10 in toward blue, facing the far side
+        assertPose("red", new Pose(80.5, 20.5, Math.PI / 2), PoseMath.fromField(50, 10, Math.PI, Alliance.RED), 1e-9, 1e-9);
+        assertPose("blue", new Pose(60.5, 120.5, -Math.PI / 2), PoseMath.fromField(50, 10, Math.PI, Alliance.BLUE), 1e-9, 1e-9);
+    }
+
+    // what the limelight sends for a robot in front of a raised cell, with the lowered cell's tags in the same image.
+    // the lowered ones come with a position 30 in off, like the field map gives them, and so does the position from the
+    // whole image. with only raised tags in it, that one is right and the single tags are 2 in off
+    @Test
+    public void megaTagOnlyUsesTheRaisedCell() {
+        int bothInView = 0, raisedOnly = 0;
+        for (Alliance alliance : Alliance.values()) {
+            for (double up : new double[] {Shooter.audienceGoalY, Shooter.farGoalY}) {
+                double down = up == Shooter.farGoalY ? Shooter.audienceGoalY : Shooter.farGoalY;
+                int[] raised = Robot.cellTags(new Pose(Shooter.goalX, up), alliance);
+                for (int i = 0; i < 500; i++) {
+                    Pose robot = new Pose(20 + 80 * random.nextDouble(), up < 70.5 ? 8 + 25 * random.nextDouble()
+                            : 133 - 25 * random.nextDouble(), 2 * Math.PI * random.nextDouble());
+                    double turretDegrees = Turret.angleTo(robot, new Pose(Shooter.goalX, up));
+                    Pose turret = PoseMath.offset(robot, Turret.pivotForward, Turret.pivotLeft);
+                    double[] onField = PoseMath.onField(
+                            turret.withHeading(robot.heading() + Math.toRadians(turretDegrees + Turret.cameraYawOffset)), alliance);
+
+                    List<Limelight.TagReading> tags = new ArrayList<>();
+                    boolean upSeen = false, downSeen = false;
+                    List<Limelight.TagReading> seen = see(robot, turretDegrees, alliance, down);
+                    // half the time the lowered cell is out of the picture, like it usually is from further back
+                    if (i % 2 == 0) seen.removeIf(t -> !has(Collections.singletonList(t), raised));
+                    for (Limelight.TagReading t : seen) downSeen |= !has(Collections.singletonList(t), raised);
+                    for (Limelight.TagReading t : seen) {
+                        boolean isUp = has(Collections.singletonList(t), raised);
+                        upSeen |= isUp;
+                        double off = !isUp ? 30 : downSeen ? 0 : 2;
+                        tags.add(new Limelight.TagReading(t.id, t.x, t.y, t.z, t.tx, t.ty,
+                                new double[] {onField[0] / 0.0254 + off, onField[1] / 0.0254, onField[2]}));
+                    }
+                    if (tags.isEmpty()) continue;
+
+                    PoseTracker tracker = new PoseTracker(alliance, new ComplementaryPoseFilter());
+                    tracker.update((long) 1e9, new Pose(0, 0, 0), turretDegrees, tags, true, (long) 1e9,
+                            new double[] {onField[0] / 0.0254 + (downSeen ? 30 : 0), onField[1] / 0.0254, onField[2]});
+                    if (!upSeen) {
+                        assertNull(tracker.getMegaTag());
+                        continue;
+                    }
+                    assertPose(alliance + " " + robot, robot, tracker.getMegaTag(), 1e-6, 1e-6);
+                    if (downSeen) bothInView++;
+                    else raisedOnly++;
+                }
+            }
+        }
+        assertTrue("both cells in view only " + bothInView + " times", bothInView > 200);
+        assertTrue("only the raised cell in view only " + raisedOnly + " times", raisedOnly > 20);
+    }
+
+    @Test
+    public void noMegaTagWithoutTheFieldMap() {
+        Pose robot = new Pose(57.5, 8, 0);
+        PoseTracker tracker = new PoseTracker(Alliance.RED, new ComplementaryPoseFilter());
+        tracker.update((long) 1e9, robot, aim(robot), see(robot, aim(robot), Alliance.RED), true, (long) 1e9);
+        assertNotNull(tracker.getLimelight());
+        assertNull(tracker.getMegaTag());
+    }
+
+    // the same robot, seen by the other alliance's tags. its coordinates are ours with the field turned 180 deg
+    @Test
+    public void otherAlliancesTagsGiveTheSamePosition() {
+        int tested = 0;
+        for (Alliance alliance : Alliance.values()) {
+            Alliance other = alliance == Alliance.RED ? Alliance.BLUE : Alliance.RED;
+            for (int i = 0; i < 2000; i++) {
+                Pose theirs = new Pose(8 + 125 * random.nextDouble(), 8 + 125 * random.nextDouble(),
+                        2 * Math.PI * random.nextDouble());
+                double turret = aim(theirs);
+                List<Limelight.TagReading> tags = see(theirs, turret, other);
+                if (tags.isEmpty()) continue;
+                Pose ours = new Pose(141 - theirs.x(), 141 - theirs.y(), theirs.heading() + Math.PI);
+                PoseTracker tracker = new PoseTracker(alliance, new ComplementaryPoseFilter());
+                tracker.update((long) 1e9, new Pose(0, 0, 0), turret, tags, true, (long) 1e9);
+                assertPose(ours.toString(), ours, tracker.getLimelight(), 1e-6, 1e-6);
+                tested++;
+            }
+        }
+        assertTrue("only " + tested, tested > 500);
+    }
+
+    // the limelight sometimes flips the signs of x and y. seen from 50 in out the position still has to come out right,
+    // and MegaTag has to skip a single tag like that
+    @Test
+    public void mirroredTagsGiveTheSamePosition() {
+        Limelight.cameraPitchDegrees = 34; // the real one
+        int tested = 0;
+        for (int i = 0; i < 2000; i++) {
+            Pose robot = new Pose(35 + 45 * random.nextDouble(), 5 + 15 * random.nextDouble(), 2 * Math.PI * random.nextDouble());
+            double turret = aim(robot);
+            for (Limelight.TagReading t : see(robot, turret, Alliance.RED)) {
+                if (Math.abs(t.y) < 5) continue; // almost no lean, nothing to tell the two apart by
+                Limelight.TagReading mirrored = new Limelight.TagReading(t.id, -t.x, -t.y, t.z, t.tx, t.ty, new double[] {0, 0, 0});
+                PoseTracker tracker = new PoseTracker(Alliance.RED, new ComplementaryPoseFilter());
+                tracker.update((long) 1e9, new Pose(0, 0, 0), turret, Collections.singletonList(mirrored), true, (long) 1e9,
+                        new double[] {0, 0, 0});
+                assertPose(robot.toString(), robot, tracker.getLimelight(), 1e-6, 1e-6);
+                assertNull(tracker.getMegaTag());
+                tested++;
+            }
+        }
+        assertTrue("only " + tested, tested > 500);
     }
 
     // turret swinging, robot driving and turning, and the image is 60 ms old by the time it's used
