@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Light;
 
-// tests only the ball sensors and the intake light ("light"). the light follows the front sensor ("laser"),
+// tests only the ball sensors and the intake light ("light"). the light follows the front sensor ("laserFront"),
 // the back one ("laserBack") is only shown. no motors are touched,
 // so you can push a ball past the sensor by hand and watch the light + telemetry.
 //
@@ -23,7 +23,7 @@ public class LightSensorTester extends LinearOpMode {
 
     @Override
     public void runOpMode() throws InterruptedException {
-        DigitalChannel laser = hardwareMap.get(DigitalChannel.class, "laser");
+        DigitalChannel laser = hardwareMap.get(DigitalChannel.class, "laserFront");
         laser.setMode(DigitalChannel.Mode.INPUT);
         DigitalChannel laserBack = hardwareMap.get(DigitalChannel.class, "laserBack");
         laserBack.setMode(DigitalChannel.Mode.INPUT);

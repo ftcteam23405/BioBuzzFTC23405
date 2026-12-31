@@ -120,7 +120,7 @@ public class ResistanceTest extends LinearOpMode {
         new Intake(hardwareMap);
         Transfer transfer = new Transfer(hardwareMap);
         DcMotorEx intakeDevice = hardwareMap.get(DcMotorEx.class, "intake");
-        DcMotorEx transferDevice = hardwareMap.get(DcMotorEx.class, "transfer");
+        DcMotorEx transferDevice = hardwareMap.get(DcMotorEx.class, "transferFront");
         battery = hardwareMap.voltageSensor.iterator().next();
         log = new RobotLogger(Alliance.RED); // the alliance doesn't matter here
 
