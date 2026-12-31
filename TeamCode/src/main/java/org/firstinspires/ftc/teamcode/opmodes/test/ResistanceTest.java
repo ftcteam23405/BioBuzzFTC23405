@@ -33,7 +33,7 @@ import java.util.List;
 import java.util.Locale;
 
 // how much drag the intake and transfer have. run it with NO balls loaded and hands clear, it takes about a
-// minute: press start and it spins the intake, then the transfer. only those two motors ever get power (it
+// minute: press start and it spins the intake, then the front of the transfer. only those two motors ever get power (it
 // doesn't make a Robot, so the turret, shooter and drive never move)
 //
 // each motor warms up, then runs at a few fixed voltages, then has its power cut and coasts to a stop. that
@@ -127,7 +127,8 @@ public class ResistanceTest extends LinearOpMode {
         while (opModeInInit()) {
             joinedTelemetry.addLine("Resistance test: spins the intake, then the transfer, for about a minute.");
             joinedTelemetry.addLine("Take all balls out and keep hands clear, then press start.");
-            if (transfer.isFull()) joinedTelemetry.addLine("WARNING: the laser sees a ball in the transfer");
+            if (transfer.ballAtFront() || transfer.ballAtBack())
+                joinedTelemetry.addLine("WARNING: a laser sees a ball in the transfer");
             joinedTelemetry.addData("Battery (V)", battery.getVoltage());
             joinedTelemetry.update();
             sleep(100);

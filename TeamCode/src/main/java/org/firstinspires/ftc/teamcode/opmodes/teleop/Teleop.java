@@ -218,7 +218,7 @@ public class Teleop extends OpMode {
         double velocity = robot.shooter.getVelocity();
         shotLog.add(now, target, velocity, robot.shooter.getPower(), robot.shooter.getBatteryVoltage(),
                 robot.shooter.getHoodPos(), robot.shooter.getGoalDistance(), isShooting(),
-                robot.turret.getAngle(), robot.transfer.isFull(), robot.shooter.getPosition(),
+                robot.turret.getAngle(), robot.transfer.ballAtFront(), robot.shooter.getPosition(),
                 Double.NaN, Double.NaN, Double.NaN); // current and hub voltages are extra hub commands
 
         if (!logShooter) return;
@@ -267,7 +267,7 @@ public class Teleop extends OpMode {
     // gamepad1 left trigger (hold): shoot command above. the left trigger has priority: while it's held (or the
     // shoot command is still running) the right trigger and right bumper are ignored, so holding both triggers
     // shoots and the intake controls can't fight the shoot command over the latch, intake and transfer.
-    // otherwise right trigger (hold): intake only (transfer off), latch closed. right bumper (hold): reverse intake + transfer
+    // otherwise right trigger (hold): intake + front of the transfer, latch closed. right bumper (hold): reverse intake + transfer
     private void intakeAndShootControls() {
         if (gamepad1.left_trigger_pressed) {
             // level, not edge: if the trigger is held and no shoot command is running, start one
@@ -284,9 +284,7 @@ public class Teleop extends OpMode {
         if (gamepad1.right_bumper) {
             robot.reverseIntake();
         } else if (gamepad1.right_trigger_pressed) {
-            // intake only: the transfer runs only while shooting (left trigger)
-            robot.intake.intakeOn();
-            robot.transfer.transferOff();
+            robot.intake();
         } else {
             robot.intakeOff();
         }
@@ -331,6 +329,7 @@ public class Teleop extends OpMode {
         joinedTelemetry.addLine();
 
         joinedTelemetry.addData("Intake full", robot.transfer.isFull());
+        joinedTelemetry.addData("Ball at front / back", robot.transfer.ballAtFront() + " / " + robot.transfer.ballAtBack());
         joinedTelemetry.addLine();
 
         joinedTelemetry.addData("Turret Angle (deg)", robot.turret.getAngle());

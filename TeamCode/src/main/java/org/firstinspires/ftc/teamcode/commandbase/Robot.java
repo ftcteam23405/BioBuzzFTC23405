@@ -233,7 +233,10 @@ public class Robot {
         log.number("Limelight/GoalAngleDeg", limelight.angle());
 
         log.number("Intake/Power", intake.getPower());
-        log.number("Transfer/Power", transfer.getPower());
+        log.number("Transfer/FrontPower", transfer.getFrontPower());
+        log.number("Transfer/BackPower", transfer.getBackPower());
+        log.bool("Transfer/BallAtFront", transfer.ballAtFront());
+        log.bool("Transfer/BallAtBack", transfer.ballAtBack());
         log.bool("Transfer/Full", transfer.isFull());
         log.bool("Latch/Open", latch.isOpen());
         log.number("FlowerIntake/Pos", flowerMech.getPos());
@@ -429,9 +432,11 @@ public class Robot {
         return !closestCellTagsVisible();
     }
 
+    // the back of the transfer stays off, it only runs in feed()
     public void intake() {
         latch.close();
         intake.intakeOn();
+        transfer.transferIntake();
     }
 
 

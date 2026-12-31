@@ -8,7 +8,8 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Light;
 
-// tests only the ball sensor ("laser") and the intake light ("light"). no motors are touched,
+// tests only the ball sensors and the intake light ("light"). the light follows the front sensor ("laser"),
+// the back one ("laserBack") is only shown. no motors are touched,
 // so you can push a ball past the sensor by hand and watch the light + telemetry.
 //
 // A: toggle manual light mode (ignore the sensor, light is driven by the buttons below)
@@ -24,6 +25,8 @@ public class LightSensorTester extends LinearOpMode {
     public void runOpMode() throws InterruptedException {
         DigitalChannel laser = hardwareMap.get(DigitalChannel.class, "laser");
         laser.setMode(DigitalChannel.Mode.INPUT);
+        DigitalChannel laserBack = hardwareMap.get(DigitalChannel.class, "laserBack");
+        laserBack.setMode(DigitalChannel.Mode.INPUT);
         Light light = new Light(hardwareMap);
 
         boolean manual = false;
@@ -68,6 +71,7 @@ public class LightSensorTester extends LinearOpMode {
             telemetry.addData("Mode", manual ? "MANUAL (X full / B default)" : "SENSOR");
             telemetry.addData("Ball detected", detected ? "YES" : "no");
             telemetry.addData("Raw sensor state", raw);
+            telemetry.addData("Raw back sensor state", laserBack.getState());
             telemetry.addData("Invert sensor", invertSensor);
             telemetry.addData("Light", (manual ? manualFull : detected)
                     ? "FULL (" + Light.intakeFullColor + ")"
