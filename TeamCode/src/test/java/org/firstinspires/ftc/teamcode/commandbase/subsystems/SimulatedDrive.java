@@ -108,8 +108,8 @@ class SimulatedDrive {
         HardwareMap hardware = new HardwareMap(null, null) {
             @Override
             public <T> T get(Class<? extends T> type, String name) {
-                if (name.startsWith("turretServo")) return type.cast(turretServo());
-                if (name.equals("shooter1")) return type.cast(flywheel.device());
+                if (name.startsWith("turret")) return type.cast(turretServo());
+                if (name.equals("shooter")) return type.cast(flywheel.device());
                 if (type == Servo.class) return type.cast(Proxy.newProxyInstance(Servo.class.getClassLoader(),
                         new Class[] {Servo.class}, (proxy, method, args) -> {
                             if (method.getName().equals("setPosition")) hoodTarget = (double) args[0];

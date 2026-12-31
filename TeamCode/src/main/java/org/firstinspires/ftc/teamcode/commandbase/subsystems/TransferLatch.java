@@ -10,13 +10,13 @@ import com.qualcomm.robotcore.hardware.Servo;
 
 @Configurable
 @Config
-public class Latch {
+public class TransferLatch {
     private Servo latchServo;
     public static double closePos = 0.43;
     public static double intakePos = 0.3; //do not use
     public static double openPos = 0.7;
 
-    public Latch(HardwareMap hardwareMap){
+    public TransferLatch(HardwareMap hardwareMap){
         latchServo = hardwareMap.get(Servo.class, "latch");
     }
 

@@ -11,11 +11,12 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.FlowerIntake;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Intake;
-import org.firstinspires.ftc.teamcode.commandbase.subsystems.Latch;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Light;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Limelight;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.ShooterLatch;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.TransferLatch;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
 import org.firstinspires.ftc.teamcode.commandbase.util.Alliance;
 import org.firstinspires.ftc.teamcode.commandbase.util.ComplementaryPoseFilter;
@@ -31,7 +32,8 @@ import java.util.concurrent.TimeUnit;
 // Structure: Subsystems & Commands -> Robot Class -> Teleop
 public class Robot {
     public final Intake intake;
-    public final Latch latch;
+    public final TransferLatch transferLatch;
+    public final ShooterLatch shooterLatch; // only teleop uses it for now, the autos still use the transfer latch
     public final Shooter shooter;
     public final Turret turret;
     public final Limelight limelight;
@@ -65,7 +67,8 @@ public class Robot {
     public Robot(HardwareMap hardwareMap, Alliance alliance) {
         this.alliance = alliance;
         intake = new Intake(hardwareMap);
-        latch = new Latch(hardwareMap);
+        transferLatch = new TransferLatch(hardwareMap);
+        shooterLatch = new ShooterLatch(hardwareMap);
         shooter = new Shooter(hardwareMap);
         turret = new Turret(hardwareMap);
         limelight = new Limelight(hardwareMap, alliance);
@@ -238,7 +241,8 @@ public class Robot {
         log.bool("Transfer/BallAtFront", transfer.ballAtFront());
         log.bool("Transfer/BallAtBack", transfer.ballAtBack());
         log.bool("Transfer/Full", transfer.isFull());
-        log.bool("Latch/Open", latch.isOpen());
+        log.bool("TransferLatch/Open", transferLatch.isOpen());
+        log.bool("ShooterLatch/Open", shooterLatch.isOpen());
         log.number("FlowerIntake/Pos", flowerMech.getPos());
 
         log.number("Robot/BatteryVolts", shooter.getBatteryVoltage());
@@ -434,14 +438,14 @@ public class Robot {
 
     // the back of the transfer stays off, it only runs in feed()
     public void intake() {
-        latch.close();
+        transferLatch.close();
         intake.intakeOn();
         transfer.transferIntake();
     }
 
 
     public void feed() {
-        //latch.open();
+        //transferLatch.open();
         intake.intakeOn();
         transfer.transferOn();
     }
@@ -460,7 +464,7 @@ public class Robot {
 
     public void stopFeed() {
         intakeOff();
-        latch.close();
+        transferLatch.close();
     }
 
 

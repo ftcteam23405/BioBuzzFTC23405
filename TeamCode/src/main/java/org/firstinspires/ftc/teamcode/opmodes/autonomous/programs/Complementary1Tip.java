@@ -48,7 +48,7 @@ public class Complementary1Tip extends OpMode {
                         Commands.waitUntil(() -> robot.shooter.atTarget() && robot.turret.atTarget()),
                         Commands.waitMs(aimTimeoutMs)
                 ),
-                Commands.instant(robot.latch::open),
+                Commands.instant(robot.transferLatch::open),
                 Commands.waitMs(latchDelayMs),
                 Commands.instant(robot::feed),
                 Commands.waitMs(launchMs),
@@ -101,7 +101,7 @@ public class Complementary1Tip extends OpMode {
         Scheduler.reset();
         robot = new Robot(hardwareMap, alliance);
         robot.setPose(paths.startPose);
-        robot.latch.close();
+        robot.transferLatch.close();
     }
 
     @Override

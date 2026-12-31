@@ -29,7 +29,7 @@ public class TransferTest {
     });
 
     private void assertPowers(double front, double back) {
-        assertEquals(front, power.get("transfer"), 0);
+        assertEquals(front, power.get("transferFront"), 0);
         assertEquals(back, power.get("transferBack"), 0);
     }
 
@@ -50,11 +50,11 @@ public class TransferTest {
     @Test
     public void fullNeedsABallAtBothEnds() {
         assertFalse(transfer.isFull());
-        ball.put("laser", true);
+        ball.put("laserFront", true);
         assertFalse(transfer.isFull());
         ball.put("laserBack", true);
         assertTrue(transfer.isFull());
-        ball.put("laser", false);
+        ball.put("laserFront", false);
         assertFalse(transfer.isFull());
         assertTrue(transfer.ballAtBack());
     }

@@ -11,7 +11,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.navigation.VoltageUnit;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Intake;
-import org.firstinspires.ftc.teamcode.commandbase.subsystems.Latch;
+import org.firstinspires.ftc.teamcode.commandbase.subsystems.TransferLatch;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.commandbase.subsystems.Turret;
@@ -45,7 +45,7 @@ public class ShooterTester extends OpMode {
     private Intake intake;
 
     private Transfer transfer;
-    private Latch latch;
+    private TransferLatch latch;
     private Turret turret;
     private final ShotLog shotLog = new ShotLog();
     private RobotLogger log;
@@ -67,7 +67,7 @@ public class ShooterTester extends OpMode {
         shooter = new Shooter(hardwareMap);
         intake = new Intake(hardwareMap);
         transfer = new Transfer(hardwareMap);
-        latch = new Latch(hardwareMap);
+        latch = new TransferLatch(hardwareMap);
         turret = new Turret(hardwareMap);
         log = new RobotLogger(Alliance.RED); // only matters for field poses, and there are none here
         joinedTelemetry = new JoinedTelemetry(PanelsTelemetry.INSTANCE.getFtcTelemetry(), telemetry);
@@ -153,7 +153,7 @@ public class ShooterTester extends OpMode {
         log.bool("Transfer/BallAtFront", transfer.ballAtFront());
         log.bool("Transfer/BallAtBack", transfer.ballAtBack());
         log.bool("Transfer/Full", transfer.isFull());
-        log.bool("Latch/Open", latch.isOpen());
+        log.bool("TransferLatch/Open", latch.isOpen());
         log.number("Turret/AngleDeg", turret.getAngle());
         log.number("Turret/TargetDeg", turret.getTargetDegrees());
         log.bool("Turret/Wrapped", turret.isWrapped());
