@@ -39,6 +39,7 @@ KEEP_LOGS = 50  # robot runs
 
 lock = threading.Lock()
 comparing = threading.Lock()
+making_copy = threading.Lock()  # one at a time, because the page can ask for every video at once
 jobs = {}           # id -> job dict, newest last. all of it goes to the page
 measured = {}       # id -> dict(shots, info), before the robot log is added
 scales = {}         # file in data/scales -> (background points, pixels per inch)
@@ -383,24 +384,30 @@ def load_videos():
             pass  # never measured, so it waits for the button
 
 
+def convert(job, source, to):
+    import imageio_ffmpeg  # only needed here, so Shot Lab still runs without it
+    total = max(frame_count(source), 1)
+    run = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-y", "-i", str(source), "-an",
+                            "-vf", "scale='min(1280,iw)':-2", "-c:v", "libx264", "-preset", "superfast",
+                            "-crf", "23", "-pix_fmt", "yuv420p", "-g", "15", "-movflags", "+faststart",
+                            "-progress", "pipe:1", str(to)],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    for line in run.stdout:
+        if line.startswith("frame="):
+            job["copy_progress"] = min(int(line[6:]) / total, 1)
+    if run.wait():
+        raise OSError("ffmpeg failed")
+
+
 def make_playable(job):
     """Phones film in HEVC, which some browsers can't play. This makes an H.264 copy just for watching."""
     source = Path(job["path"])
     copy, part = source.with_name("play.mp4"), source.with_name("part.mp4")
     try:
-        import imageio_ffmpeg  # only needed here, so Shot Lab still runs without it
-        total = max(frame_count(source), 1)
-        run = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-y", "-i", str(source), "-an",
-                                "-vf", "scale='min(1280,iw)':-2", "-c:v", "libx264", "-preset", "superfast",
-                                "-crf", "23", "-pix_fmt", "yuv420p", "-g", "15", "-movflags", "+faststart",
-                                "-progress", "pipe:1", str(part)],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
-        for line in run.stdout:
-            if line.startswith("frame="):
-                job["copy_progress"] = min(int(line[6:]) / total, 1)
-        if run.wait():
-            raise OSError("ffmpeg failed")
-        part.replace(copy)
+        with making_copy:
+            if not copy.exists():
+                convert(job, source, part)
+                part.replace(copy)
         job["copy"] = "ready"
     except ImportError:
         job["copy"] = "missing"

@@ -4,6 +4,7 @@ import math
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -375,6 +376,34 @@ class PageTest(unittest.TestCase):
         for name in ("video.mp4", "play.mp4", "start.jpg"):
             Path(job["path"]).with_name(name).write_bytes(b"x")
         return job
+
+
+class PlayableCopyTest(unittest.TestCase):
+    def test_makes_one_copy_at_a_time_and_keeps_it(self):
+        running, most, made = [], [], []
+
+        def convert(job, source, to):
+            running.append(job["id"])
+            most.append(len(running))
+            time.sleep(0.05)
+            to.write_bytes(b"copy")
+            made.append(job["id"])
+            running.remove(job["id"])
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(shotlab, "convert", convert):
+            videos = []
+            for name in ("1", "2", "3"):
+                (Path(folder) / name).mkdir()
+                videos.append(dict(id=name, path=str(Path(folder) / name / "video.mp4")))
+            for _ in range(2):  # the second time is like after a restart
+                threads = [threading.Thread(target=shotlab.make_playable, args=(v,)) for v in videos]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+        self.assertEqual(max(most), 1)
+        self.assertEqual(sorted(made), ["1", "2", "3"])
+        self.assertEqual([v["copy"] for v in videos], ["ready"] * 3)
 
 
 class DeleteTest(PageTest):
