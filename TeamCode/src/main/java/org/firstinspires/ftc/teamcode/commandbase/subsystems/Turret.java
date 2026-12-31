@@ -97,8 +97,8 @@ public class Turret {
     private int wraps = 0; // times tracking has wrapped (swung a full turn at a limit)
 
     public Turret(HardwareMap hardwareMap) {
-        this(hardwareMap.get(ServoImplEx.class, "turretServo1"),
-                hardwareMap.get(ServoImplEx.class, "turretServo2"),
+        this(hardwareMap.get(ServoImplEx.class, "turret1"),
+                hardwareMap.get(ServoImplEx.class, "turret2"),
                 hardwareMap.get(AnalogInput.class, "encoder"));
     }
 

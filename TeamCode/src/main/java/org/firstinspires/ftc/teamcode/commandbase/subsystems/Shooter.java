@@ -93,7 +93,7 @@ public class Shooter {
     private double distanceOffset = 0; // in, added to the distance before the table (shoot on the move)
 
     public Shooter(HardwareMap hardwareMap) {
-        shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter1");
+        shooterMotor = hardwareMap.get(DcMotorEx.class, "shooter");
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
             if (hub.isParent()) controlHub = hub;
         }

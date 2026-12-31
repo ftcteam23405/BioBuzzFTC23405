@@ -20,7 +20,7 @@ public class FlowerIntake {
     public static double downPos = 0;
 
     public FlowerIntake(HardwareMap hardwareMap) {
-        rightFlowerServo = hardwareMap.get(Servo.class, "rightFlower");
+        rightFlowerServo = hardwareMap.get(Servo.class, "flower");
        // leftFlowerServo = hardwareMap.get(Servo.class, "leftFlower");
     }
 

@@ -25,7 +25,7 @@ public class Transfer {
     private final DigitalChannel frontLaser, backLaser;
 
     public Transfer(HardwareMap hardwareMap) {
-        frontMotor = hardwareMap.get(DcMotorEx.class, "transfer");
+        frontMotor = hardwareMap.get(DcMotorEx.class, "transferFront");
         frontMotor.setDirection(DcMotorSimple.Direction.FORWARD);
         frontMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
 
@@ -33,7 +33,7 @@ public class Transfer {
         backMotor.setDirection(DcMotorSimple.Direction.FORWARD);
         backMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
 
-        frontLaser = hardwareMap.get(DigitalChannel.class, "laser");
+        frontLaser = hardwareMap.get(DigitalChannel.class, "laserFront");
         frontLaser.setMode(DigitalChannel.Mode.INPUT);
 
         backLaser = hardwareMap.get(DigitalChannel.class, "laserBack");
