@@ -30,7 +30,7 @@ public class ParkLeft extends OpMode {
         Scheduler.reset();
         robot = new Robot(hardwareMap, alliance);
         robot.setPose(paths.startPose);
-        robot.latch.close();
+        robot.transferLatch.close();
     }
 
     @Override

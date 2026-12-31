@@ -44,9 +44,9 @@ public class Teleop extends OpMode {
     public static double turretTrimStep = 5;
     private double turretTrim = 0;
 
-    // shoot (gamepad1 left trigger, hold): intake + transfer reverse for shootOuttakeSeconds, latch opens,
+    // shoot (gamepad1 left trigger, hold): intake + transfer reverse for shootOuttakeSeconds, shooter latch opens,
     // wait shootLatchDelaySeconds, then intake + transfer feed.
-    // releasing the trigger ends the command: intake + transfer off, latch closed
+    // releasing the trigger ends the command: intake + transfer off, shooter latch closed. teleop never moves the transfer latch
     public static double shootOuttakeSeconds = 0.01;
     public static double shootLatchDelaySeconds = 0.15;
     private Command shootCommand = null;
@@ -227,7 +227,7 @@ public class Teleop extends OpMode {
         shooterLog.addLast(String.format(Locale.US, "%.3f,%.1f,%.0f,%.0f,%.0f,%.4f,%.2f,%.2f,%d,%d",
                 shooterLogTimer.seconds(), loopMs, target, velocity, target - velocity,
                 robot.shooter.getPower(), current, robot.shooter.getBatteryVoltage(),
-                isShooting() ? 1 : 0, robot.latch.isOpen() ? 1 : 0));
+                isShooting() ? 1 : 0, robot.shooterLatch.isOpen() ? 1 : 0));
         while (shooterLog.size() > Math.max(0, shooterLogRows)) shooterLog.removeFirst();
     }
 
@@ -251,13 +251,16 @@ public class Teleop extends OpMode {
                     if (t < shootOuttakeSeconds) return;
                     if (!latchOpened[0]) {
                         robot.intakeOff();
-                        robot.latch.open();
+                        robot.shooterLatch.open();
                         latchOpened[0] = true;
                     }
                     if (t >= shootOuttakeSeconds + shootLatchDelaySeconds) robot.feed();
                 })
                 .setDone(() -> !gamepad1.left_trigger_pressed)
-                .setEnd(end -> robot.stopFeed());
+                .setEnd(end -> {
+                    robot.intakeOff();
+                    robot.shooterLatch.close();
+                });
     }
 
     private boolean isShooting() {
@@ -280,11 +283,13 @@ public class Teleop extends OpMode {
 
         if (isShooting()) return;
 
-        robot.latch.close();
+        robot.shooterLatch.close();
         if (gamepad1.right_bumper) {
             robot.reverseIntake();
         } else if (gamepad1.right_trigger_pressed) {
-            robot.intake();
+            // not robot.intake(), that one also closes the transfer latch
+            robot.intake.intakeOn();
+            robot.transfer.transferIntake();
         } else {
             robot.intakeOff();
         }
@@ -352,7 +357,7 @@ public class Teleop extends OpMode {
         joinedTelemetry.addData("Shooter At Target", robot.shooter.atTarget());
         joinedTelemetry.addLine();
 
-        joinedTelemetry.addData("Latch Open", robot.latch.isOpen());
+        joinedTelemetry.addData("Shooter Latch Open", robot.shooterLatch.isOpen());
         joinedTelemetry.addData("Hold Position", hold);
 
         if (logShooter) {

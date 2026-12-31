@@ -96,7 +96,7 @@ public class SOTMTest extends OpMode {
         boolean ready = !sotmEnabled || waitingFor.isEmpty();
 
         if (gamepad1.right_bumper && ready) {
-            robot.latch.open();
+            robot.transferLatch.open();
             robot.transfer.transferOn();
             if (gamepad1.right_trigger_pressed) robot.intake.intakeOn();
             else if (gamepad1.left_trigger_pressed) robot.intake.intakeReverse();
@@ -104,7 +104,7 @@ public class SOTMTest extends OpMode {
         } else if (gamepad1.right_trigger_pressed) {
             robot.intake();
         } else if (gamepad1.left_trigger_pressed) {
-            robot.latch.close();
+            robot.transferLatch.close();
             robot.transfer.transferOff();
             robot.intake.intakeReverse();
         } else {
