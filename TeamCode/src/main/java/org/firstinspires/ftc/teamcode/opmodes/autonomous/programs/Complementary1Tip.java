@@ -56,12 +56,9 @@ public class Complementary1Tip extends OpMode {
         );
     }
 
-    // latch closed so balls stop at the transfer instead of going into the shooter
+    // latch closed and the back of the transfer off, so balls stop there instead of going into the shooter
     private Command startIntake() {
-        return Commands.instant(() -> {
-            robot.latch.close();
-            robot.feed();
-        });
+        return Commands.instant(robot::intake);
     }
 
     // keep intaking for intakeMs after the path ends

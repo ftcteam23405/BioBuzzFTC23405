@@ -15,65 +15,100 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 @Configurable
 @Config
 public class Transfer {
-    private final DcMotorEx transferMotor;
+    // front = intake side, back = shooter side. the back only runs while shooting (or reversing), so while
+    // intaking the front pushes balls up to it and they stop there
+    private final DcMotorEx frontMotor, backMotor;
     public static double transferOnSpeed = 1;
     public static double transferOffSpeed = 0;
     public static double transferReverseSpeed = -1;
 
-    private final DigitalChannel laser;
+    private final DigitalChannel frontLaser, backLaser;
 
     public Transfer(HardwareMap hardwareMap) {
-        transferMotor = hardwareMap.get(DcMotorEx.class, "transfer");
-        transferMotor.setDirection(DcMotorSimple.Direction.FORWARD);
-        transferMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        frontMotor = hardwareMap.get(DcMotorEx.class, "transfer");
+        frontMotor.setDirection(DcMotorSimple.Direction.FORWARD);
+        frontMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
 
-        laser = hardwareMap.get(DigitalChannel.class, "laser");
-        laser.setMode(DigitalChannel.Mode.INPUT);
+        backMotor = hardwareMap.get(DcMotorEx.class, "transferBack");
+        backMotor.setDirection(DcMotorSimple.Direction.FORWARD);
+        backMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+
+        frontLaser = hardwareMap.get(DigitalChannel.class, "laser");
+        frontLaser.setMode(DigitalChannel.Mode.INPUT);
+
+        backLaser = hardwareMap.get(DigitalChannel.class, "laserBack");
+        backLaser.setMode(DigitalChannel.Mode.INPUT);
     }
 
-    private double lastPower = Double.NaN; // last power sent, NaN so the first one always goes through
+    // last powers sent, NaN so the first ones always go through
+    private double lastFrontPower = Double.NaN, lastBackPower = Double.NaN;
 
-    // called every loop, so only send it to the hub when it changes (each write is a hub command)
-    public void setPower(double power){
-        if (power == lastPower) return;
-        lastPower = power;
-        transferMotor.setPower(power);
+    // called every loop, so only send a power to the hub when it changes (each write is a hub command)
+    private void setPower(double front, double back) {
+        if (front != lastFrontPower) {
+            lastFrontPower = front;
+            frontMotor.setPower(front);
+        }
+        if (back != lastBackPower) {
+            lastBackPower = back;
+            backMotor.setPower(back);
+        }
     }
 
     // last power sent, NaN if nothing has been sent yet
-    public double getPower() {
-        return lastPower;
+    public double getFrontPower() {
+        return lastFrontPower;
+    }
+
+    public double getBackPower() {
+        return lastBackPower;
     }
 
     public void transferOff() {
-        setPower(transferOffSpeed);
+        setPower(transferOffSpeed, transferOffSpeed);
     }
 
+    // shooting: both motors
     public void transferOn() {
-        setPower(transferOnSpeed);
+        setPower(transferOnSpeed, transferOnSpeed);
+    }
+
+    // intaking: front only
+    public void transferIntake() {
+        setPower(transferOnSpeed, transferOffSpeed);
     }
 
     public void transferReverse() {
-        setPower(transferReverseSpeed);
+        setPower(transferReverseSpeed, transferReverseSpeed);
     }
 
+    public boolean ballAtFront() {
+        return frontLaser.getState();
+    }
+
+    public boolean ballAtBack() {
+        return backLaser.getState();
+    }
+
+    // a ball at both ends
     public boolean isFull() {
-        return laser.getState();
+        return ballAtFront() && ballAtBack();
     }
 
     public CommandBuilder off() {
-        return Commands.instant(() -> setPower(transferOffSpeed));
+        return Commands.instant(this::transferOff);
     }
 
     public CommandBuilder on() {
-        return Commands.instant(() -> setPower(transferOnSpeed));
+        return Commands.instant(this::transferOn);
     }
 
     public CommandBuilder reverse() {
-        return Commands.instant(() -> setPower(transferReverseSpeed));
+        return Commands.instant(this::transferReverse);
     }
 
     public String getCurrent() {
-        return "Transfer Motor: " + transferMotor.getCurrent(CurrentUnit.AMPS);
+        return "Transfer Front Motor: " + frontMotor.getCurrent(CurrentUnit.AMPS)
+                + ", Back Motor: " + backMotor.getCurrent(CurrentUnit.AMPS);
     }
 }

@@ -65,10 +65,7 @@ public class CloseStart2Tip extends OpMode {
 
 
     private Command startIntake() {
-        return Commands.instant(() -> {
-            robot.latch.close();
-            robot.feed();
-        });
+        return Commands.instant(robot::intake);
     }
 
 

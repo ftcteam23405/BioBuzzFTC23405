@@ -127,8 +127,8 @@ public class ShooterTester extends OpMode {
             current = shooter.getCurrent();
             // no goal here, so no distance
             shotLog.add(readNanos, shooter.getTargetVelocity(), shooter.getVelocity(), shooter.getPower(),
-                    shooter.getBatteryVoltage(), shooter.getHoodPos(), Double.NaN, transfer.getPower() > 0,
-                    turret.getAngle(), transfer.isFull(), shooter.getPosition(), current,
+                    shooter.getBatteryVoltage(), shooter.getHoodPos(), Double.NaN, transfer.getBackPower() > 0,
+                    turret.getAngle(), transfer.ballAtFront(), shooter.getPosition(), current,
                     controlHubVolts, expansionHubVolts);
         }
         logToFile(readNanos, current);
@@ -148,7 +148,10 @@ public class ShooterTester extends OpMode {
         log.number("Shooter/EncoderTicks", shooter.getPosition());
         log.number("Shooter/CurrentAmps", current); // NaN while the shooter is off, it is not read then
         log.number("Intake/Power", intake.getPower());
-        log.number("Transfer/Power", transfer.getPower());
+        log.number("Transfer/FrontPower", transfer.getFrontPower());
+        log.number("Transfer/BackPower", transfer.getBackPower());
+        log.bool("Transfer/BallAtFront", transfer.ballAtFront());
+        log.bool("Transfer/BallAtBack", transfer.ballAtBack());
         log.bool("Transfer/Full", transfer.isFull());
         log.bool("Latch/Open", latch.isOpen());
         log.number("Turret/AngleDeg", turret.getAngle());
