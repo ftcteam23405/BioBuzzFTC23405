@@ -26,7 +26,7 @@ public class Transfer {
 
     public Transfer(HardwareMap hardwareMap) {
         frontMotor = hardwareMap.get(DcMotorEx.class, "transferFront");
-        frontMotor.setDirection(DcMotorSimple.Direction.FORWARD);
+        frontMotor.setDirection(DcMotorSimple.Direction.REVERSE);
         frontMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
 
         backMotor = hardwareMap.get(DcMotorEx.class, "transferBack");
